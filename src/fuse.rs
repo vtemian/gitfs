@@ -483,6 +483,9 @@ pub fn mount(fs: Filesystem, cfg: &Config) -> Result<()> {
     if cfg.allow_root {
         args.push(c"-oallow_root".to_owned());
     }
+    for flag in &cfg.mount_flags {
+        args.push(CString::new(format!("-o{flag}"))?);
+    }
     args.push(CString::new(cfg.mount.as_os_str().as_bytes())?);
     let mut strings: Vec<_> = args.into_iter().map(CString::into_bytes_with_nul).collect();
     let mut argv: Vec<*mut c_char> = strings.iter_mut().map(|s| s.as_mut_ptr().cast()).collect();

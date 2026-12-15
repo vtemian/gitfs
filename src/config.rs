@@ -23,7 +23,7 @@ pub struct Cli {
     version: (),
     remote_url: String,
     mount_point: PathBuf,
-    /// Comma-separated key=value options. May be repeated.
+    /// Comma-separated mount flags and key=value options. May be repeated.
     #[arg(short = 'o', value_name = "OPTIONS")]
     options: Vec<String>,
 }
@@ -60,6 +60,7 @@ pub struct Config {
     pub debug: bool,
     pub allow_root: bool,
     pub allow_other: bool,
+    pub mount_flags: Vec<String>,
     pub log: String,
     pub level: log::LevelFilter,
     pub sentry: Option<String>,
@@ -126,6 +127,7 @@ impl Cli {
             foreground: false,
             allow_root: true,
             allow_other: false,
+            mount_flags: Vec::new(),
             debug: false,
             log: "syslog".into(),
             level: log::LevelFilter::Warn,
@@ -136,7 +138,19 @@ impl Cli {
             min_idle: 10,
         };
         for item in self.options.iter().flat_map(|s| s.split(',')) {
-            let (key, value) = item.split_once('=').context("expected -o key=value")?;
+            // mount.fuse supplies rw (or ro) and often appends dev,suid.
+            // Keep libfuse's safer nodev,nosuid defaults even for those hints.
+            let Some((key, value)) = item.split_once('=') else {
+                match item {
+                    "defaults" | "_netdev" | "dev" | "suid" | "nodev" | "nosuid" => (),
+                    "rw" | "ro" | "exec" | "noexec" | "atime" | "noatime" | "sync" | "async"
+                    | "dirsync" => opts.mount_flags.push(item.to_owned()),
+                    "allow_other" => opts.allow_other = true,
+                    "allow_root" => opts.allow_root = true,
+                    _ => bail!("expected a supported mount flag or key=value"),
+                }
+                continue;
+            };
             match key {
                 "repo_path" => opts.repo = Some(std::path::absolute(value)?),
                 "branch" => opts.branch = value.into(),
@@ -287,6 +301,18 @@ mod tests {
         assert_eq!(c.name, "Test");
         assert_eq!(c.merge, Duration::from_millis(100));
         assert_eq!(c.branch, "main");
+    }
+
+    #[test]
+    fn mount_fuse_flags() {
+        let c = config("rw,branch=demo,dev,suid").unwrap();
+        assert_eq!(c.branch, "demo");
+        assert_eq!(c.mount_flags, ["rw"]);
+        let c = config("ro,nodev,nosuid,noexec,allow_other,branch=demo").unwrap();
+        assert_eq!(c.mount_flags, ["ro", "noexec"]);
+        assert!(c.allow_other && !c.allow_root);
+        assert!(config("ro,unknown_flag").is_err());
+        assert!(config("ro=false").is_err());
     }
 
     #[test]
