@@ -20,6 +20,7 @@ use std::{
 use crate::{
     config::Config,
     history::History,
+    lfs::Pointer,
     repository::{self, Batch},
 };
 
@@ -66,6 +67,7 @@ enum Handle {
         dirty: Option<String>,
     },
     Snapshot(Arc<[u8]>),
+    Object(File),
 }
 
 pub struct Filesystem {
@@ -227,8 +229,23 @@ impl Filesystem {
     pub fn stat(&mut self, path: &Path) -> io::Result<libc::stat> {
         let mut s = match self.view(path)? {
             View::Root => virtual_stat(libc::S_IFDIR | 0o555, self.mounted),
-            View::History(p) => self.history.stat(&self.repo, p, self.mounted)?,
-            View::Current(p) => lstat(&self.local(p)?)?,
+            View::History(p) => {
+                self.history
+                    .stat(&self.repo, p, self.mounted, self.config.lfs.enabled)?
+            }
+            View::Current(p) => {
+                let full = self.local(p)?;
+                let mut s = lstat(&full)?;
+                if self.config.lfs.enabled
+                    && s.st_mode & libc::S_IFMT == libc::S_IFREG
+                    && Pointer::candidate(s.st_size as u64)
+                    && let Some(ptr) = Pointer::from_path(&full)?
+                {
+                    s.st_size = ptr.size as i64;
+                    s.st_blocks = ptr.size.div_ceil(512) as i64;
+                }
+                s
+            }
         };
         s.st_uid = self.config.uid;
         s.st_gid = self.config.gid;
@@ -297,7 +314,14 @@ impl Filesystem {
             || create.is_some()
             || flags & (libc::O_TRUNC | libc::O_CREAT | libc::O_APPEND) != 0;
         let handle = if !writable && let View::History(p) = self.view(path)? {
-            Handle::Snapshot(self.history.blob(&self.repo, p, false)?)
+            let data = self.history.blob(&self.repo, p, false)?;
+            if self.config.lfs.enabled
+                && let Some(ptr) = Pointer::parse(&data)
+            {
+                Handle::Object(ptr.open(&self.repo, self.config.lfs.auto_fetch)?)
+            } else {
+                Handle::Snapshot(data)
+            }
         } else {
             let (relative, full) = if writable {
                 self.writable(path)?
@@ -307,6 +331,16 @@ impl Filesystem {
                 };
                 (p, self.local(p)?)
             };
+            let mut expanded = false;
+            if writable
+                && create.is_none()
+                && flags & libc::O_TRUNC == 0
+                && self.config.lfs.enabled
+                && let Some(ptr) = Pointer::from_path(&full)?
+            {
+                ptr.expand(&self.repo, &full, self.config.lfs.auto_fetch)?;
+                expanded = true;
+            }
             let mut opts = OpenOptions::new();
             opts.read(access != libc::O_WRONLY)
                 .write(writable)
@@ -323,18 +357,25 @@ impl Filesystem {
             }
             let dirty = if create.is_some() {
                 Some(format!("Created /{}", relative.display()))
-            } else if flags & libc::O_TRUNC != 0 {
+            } else if flags & libc::O_TRUNC != 0 || expanded {
                 self.batch.track_links(&file.metadata()?);
                 Some(format!("Update /{}", relative.display()))
             } else {
                 None
             };
-            Handle::Working {
-                file,
-                path: relative.into(),
-                writable,
-                append: flags & libc::O_APPEND != 0,
-                dirty,
+            if !writable
+                && self.config.lfs.enabled
+                && let Some(ptr) = Pointer::read(&file, file.metadata()?.len())?
+            {
+                Handle::Object(ptr.open(&self.repo, self.config.lfs.auto_fetch)?)
+            } else {
+                Handle::Working {
+                    file,
+                    path: relative.into(),
+                    writable,
+                    append: flags & libc::O_APPEND != 0,
+                    dirty,
+                }
             }
         };
         let id = self.next;
@@ -345,7 +386,7 @@ impl Filesystem {
 
     pub fn read(&self, id: u64, buf: &mut [u8], offset: u64) -> io::Result<usize> {
         match self.handles.get(&id).ok_or_else(|| errno(libc::EBADF))? {
-            Handle::Working { file, .. } => file.read_at(buf, offset),
+            Handle::Working { file, .. } | Handle::Object(file) => file.read_at(buf, offset),
             Handle::Snapshot(data) => {
                 let tail = data.get(offset as usize..).unwrap_or_default();
                 let len = buf.len().min(tail.len());
@@ -397,7 +438,7 @@ impl Filesystem {
                 Ok(n)
             }
             Handle::Working { .. } => Err(errno(libc::EBADF)),
-            Handle::Snapshot(_) => Err(errno(libc::EROFS)),
+            Handle::Snapshot(_) | Handle::Object(_) => Err(errno(libc::EROFS)),
         }
     }
 
@@ -460,6 +501,12 @@ impl Filesystem {
                 _ => return Err(errno(libc::EBADF)),
             }
         } else {
+            if size > 0
+                && self.config.lfs.enabled
+                && let Some(ptr) = Pointer::from_path(&full)?
+            {
+                ptr.expand(&self.repo, &full, self.config.lfs.auto_fetch)?;
+            }
             let file = OpenOptions::new()
                 .write(true)
                 .custom_flags(libc::O_NOFOLLOW)

@@ -130,7 +130,13 @@ impl History {
         Ok(Entry { oid, mode, time })
     }
 
-    pub fn stat(&mut self, repo: &Repository, path: &Path, mounted: i64) -> io::Result<libc::stat> {
+    pub fn stat(
+        &mut self,
+        repo: &Repository,
+        path: &Path,
+        mounted: i64,
+        lfs: bool,
+    ) -> io::Result<libc::stat> {
         let mut it = path.iter();
         let Some(day) = it.next() else {
             return Ok(virtual_stat(libc::S_IFDIR | 0o555, mounted));
@@ -152,7 +158,15 @@ impl History {
                 .and_then(|db| db.read_header(e.oid))
                 .map_err(git_error)?
                 .0 as i64;
-            stat.st_blocks = (stat.st_size + 511) / 512;
+            if lfs
+                && e.mode & libc::S_IFMT == libc::S_IFREG
+                && crate::lfs::Pointer::candidate(stat.st_size as u64)
+                && let Some(ptr) =
+                    crate::lfs::Pointer::parse(repo.find_blob(e.oid).map_err(git_error)?.content())
+            {
+                stat.st_size = ptr.size as i64;
+            }
+            stat.st_blocks = stat.st_size.div_euclid(512) + i64::from(stat.st_size % 512 != 0);
         }
         Ok(stat)
     }

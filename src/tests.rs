@@ -1117,3 +1117,85 @@ fn parallel_writers_and_rejected_push_recover_without_a_partial_commit() {
     assert_eq!(git(remote, &["rev-list", "--count", "main"]), "4");
     git(remote, &["fsck", "--strict", "--full"]);
 }
+
+#[test]
+fn lfs_attributes_partial_writes_and_history() {
+    let mut f = fixture("lfs_size_threshold=0");
+    let fs = &mut f.fs;
+    let path = Path::new("/current/data.bin");
+    write(
+        fs,
+        "/current/.gitattributes",
+        b"*.bin filter=lfs diff=lfs merge=lfs -text\n",
+    );
+    write(fs, "/current/data.bin", b"abc");
+    fs.commit().unwrap();
+    let pointer = content(&fs.repo, "data.bin");
+    assert_eq!(pointer,b"version https://git-lfs.github.com/spec/v1\noid sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\nsize 3\n");
+    assert_eq!(read(fs, path), b"abc");
+    let snapshot = snapshot(fs, "/history").join("data.bin");
+    assert_eq!(fs.stat(&snapshot).unwrap().st_size, 3);
+    let handle = fs.open(path, libc::O_RDWR, None).unwrap();
+    fs.write(handle, b"X", 1).unwrap();
+    fs.release(handle).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(read(fs, path), b"aXc");
+    fs.truncate(path, 2, None).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(read(fs, path), b"aX");
+    assert_eq!(read(fs, &snapshot), b"abc");
+    assert_eq!(fs.stat(path).unwrap().st_size, 2);
+    assert!(fs.repo.statuses(None).unwrap().is_empty());
+}
+
+#[test]
+fn lfs_size_threshold_and_disabled_mode() {
+    for enabled in [true, false] {
+        let mut f = fixture(&format!(
+            "lfs_enabled={enabled},lfs_size_threshold=0.0009765625"
+        ));
+        let fs = &mut f.fs;
+        write(fs, "/current/at-limit", &[1; 1024]);
+        write(fs, "/current/below", &[2; 1023]);
+        fs.commit().unwrap();
+        let blob = content(&fs.repo, "at-limit");
+        assert_eq!(lfs::Pointer::parse(&blob).is_some(), enabled);
+        assert_eq!(content(&fs.repo, "below"), vec![2; 1023]);
+        assert_eq!(
+            fs.stat(Path::new("/current/at-limit")).unwrap().st_size,
+            1024
+        );
+    }
+}
+
+#[test]
+fn lfs_missing_and_corrupt_payloads_fail_closed() {
+    let mut f = fixture("lfs_auto_fetch=false");
+    let fs = &mut f.fs;
+    write(fs, "/current/.gitattributes", b"*.bin filter=lfs\n");
+    write(fs, "/current/a.bin", b"abc");
+    fs.commit().unwrap();
+    let obj = fs
+        .repo
+        .path()
+        .join("lfs/objects/ba/78/ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    std::fs::write(&obj, "bad").unwrap();
+    let path = Path::new("/current/a.bin");
+    assert_eq!(
+        fs.open(path, libc::O_RDONLY, None)
+            .unwrap_err()
+            .raw_os_error(),
+        Some(libc::EIO)
+    );
+    std::fs::remove_file(obj).unwrap();
+    assert_eq!(
+        fs.open(path, libc::O_RDWR, None)
+            .unwrap_err()
+            .raw_os_error(),
+        Some(libc::EIO)
+    );
+    assert_eq!(
+        std::fs::read(fs.root.join("a.bin")).unwrap(),
+        content(&fs.repo, "a.bin")
+    );
+}
