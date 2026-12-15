@@ -1,6 +1,6 @@
 # Contributing to GitFS
 
-Use current stable Rust, rustfmt, Clippy, Git and the [platform dependencies](README.md#build-and-install). Work on a branch and keep Cargo.lock in sync with Cargo.toml.
+Use current stable Rust, rustfmt, Clippy, Git and the [platform dependencies](docs/usage.md#installation). Work on a branch and keep Cargo.lock in sync with Cargo.toml.
 
 Run these checks before opening a pull request.
 
