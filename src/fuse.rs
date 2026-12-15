@@ -464,10 +464,12 @@ const OPERATIONS: Operations = Operations {
 
 pub fn mount(fs: Filesystem, cfg: &Config) -> Result<()> {
     let fuse_main_real = load()?;
+    let ttl = cfg.metadata_timeout.as_secs_f64();
     let mut args = vec![
         c"gitfs".to_owned(),
-        c"-ofsname=gitfs,subtype=gitfs,default_permissions,attr_timeout=0,entry_timeout=0"
-            .to_owned(),
+        CString::new(format!(
+            "-ofsname=gitfs,subtype=gitfs,default_permissions,attr_timeout={ttl},entry_timeout={ttl}"
+        ))?,
     ];
     if cfg.foreground {
         args.push(c"-f".to_owned());

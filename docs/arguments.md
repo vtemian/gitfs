@@ -18,6 +18,7 @@ Run `gitfs REMOTE_URL MOUNT_POINT -o key=value,key=value`. Repeat `-o` to supply
 | `history_path` | `history` | Read-only directory name. This name is reserved at the root, including in root mode |
 | `max_size` | 10 | Maximum resulting write end or truncate length in MiB. Zero disables the limit |
 | `max_offset` | 0 | Maximum write start in MiB. Zero disables the additional offset limit |
+| `metadata_timeout` | 0 | Optional kernel entry and attribute cache lifetime in seconds (0 to 1). Speeds repeated lookups. After a remote checkout, names, permissions and sizes can remain stale for this interval. Leave at zero when immediate visibility matters. |
 | `cache_size` | 800 | Number of cached snapshot path lookups. Zero disables caching |
 | `ignore_file` | Empty | Extra Git ignore rules loaded at startup |
 | `hard_ignore` | Empty | Additional glob patterns separated by a vertical bar, for example `*.bak&#124;cache` |
