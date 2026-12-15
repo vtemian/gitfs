@@ -102,7 +102,7 @@ Ten paired trials on the same host used a 1,536-document fixture with 96 commits
 | Create, commit and push 64 files | 967.57 ms | 954.23 ms |
 | Peak resident memory | 44.04 MiB | 19.25 MiB |
 
-Warm sequential reads were 8.38× faster. Metadata lookup took 1.69× as long with the Rust release’s zero kernel cache lifetimes. See [all sizes, p95, throughput, controls and limitations](BENCHMARKS.md) and the [Rust harness](benchmarks/fuse.rs).
+Warm sequential reads were 8.38× faster and historical reads were 2.28× faster. Metadata lookup took 1.69× as long with the Rust release’s zero kernel cache lifetimes. See [all sizes, p95, throughput, controls and limitations](BENCHMARKS.md) and the [Rust harness](benchmarks/fuse.rs).
 
 ## Recovery
 
