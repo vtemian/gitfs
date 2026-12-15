@@ -5,6 +5,12 @@ All notable changes to GitFS will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.0.2 - 2026-12-15
+
+- Support Linux `mount -t fuse.gitfs` with the flags supplied by `mount.fuse`. Honor read-only mounts and retain the FUSE defaults for device files and setuid bits.
+- Add optional kernel metadata caching with `metadata_timeout` up to one second. The default remains zero.
+- Document the WordPress mount and publish the 2.0.1 FUSE benchmarks, recordings and reproduction scripts.
+
 ## 2.0.1 - 2026-12-15
 
 - Honor append mode and file limits across concurrent handles. Keep unrelated checkout changes out of commits, including when a tracked hard link changes.

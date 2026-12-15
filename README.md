@@ -2,7 +2,7 @@
 
 Mount a Git branch as a directory. Edit files in `current/` and GitFS commits and pushes your changes. Browse earlier versions in `history/` without switching branches.
 
-Mount WordPress read-only on Linux. This requires a [build from main](docs/usage.md#linux-mount) with FUSE 3.
+Mount WordPress read-only on Linux with [GitFS 2.0.2 or later](docs/usage.md#installation) and FUSE 3.
 
 ```sh
 mkdir wp

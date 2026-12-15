@@ -10,7 +10,16 @@ menu:
 
 Download the archive for your CPU and OS from [GitHub Releases](https://github.com/vtemian/gitfs/releases) and verify it against `SHA256SUMS`. Linux builds require FUSE 3 and OpenSSL 3. macOS builds require macFUSE and are not notarized. Extract the archive and install `gitfs` on your PATH.
 
-Ubuntu packages are maintained in [gitfs-builder](https://github.com/vtemian/gitfs-builder). Check `apt-cache policy gitfs` for a 2.x candidate when upgrading from the Python implementation.
+On Ubuntu 22.04, 24.04 or 26.04, install from the [GitFS PPA](https://launchpad.net/~vladtemian/+archive/ubuntu/gitfs).
+
+```sh
+sudo add-apt-repository ppa:vladtemian/gitfs
+sudo apt-get update
+sudo apt-get install gitfs
+gitfs --version
+```
+
+If `add-apt-repository` is missing, install `software-properties-common` first. Standalone Ubuntu packages and checksums are available from [gitfs-builder](https://github.com/vtemian/gitfs-builder/releases).
 
 ### Build from source
 
@@ -35,12 +44,7 @@ For a local build run `cargo build --release --locked`. The executable is `targe
 
 ## Linux mount
 
-GitFS on the main branch accepts the flags that Linux `mount` passes through `mount.fuse`. The published 2.0.1 package rejects these flags. On Ubuntu with the build dependencies above, run these commands from the GitFS source tree to put the updated executable on the system path.
-
-```sh
-cargo build --release --locked
-sudo install -m 0755 target/release/gitfs /usr/local/bin/gitfs
-```
+Use GitFS 2.0.2 or later with FUSE 3. Linux `mount` calls `mount.fuse`, which looks for `gitfs` on the system path. The Ubuntu package installs it in `/usr/bin`. For a source build, run `sudo install -m 0755 target/release/gitfs /usr/local/bin/gitfs` only if you are managing the executable yourself.
 
 The public WordPress example uses `ro` to prevent writes and `allow_other` so users other than root can read the mounted files. Use this combination only for content you intend to share with local users.
 
