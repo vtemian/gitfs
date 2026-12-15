@@ -8,6 +8,8 @@ menu:
 
 Run `gitfs REMOTE_URL MOUNT_POINT -o key=value,key=value`. Repeat `-o` to supply additional options. Later values override earlier ones. Values can contain equals signs. Commas separate options. Use `true` or `false` for booleans. Unknown options and invalid values are rejected.
 
+On Linux, [mount -t fuse.gitfs](usage.md#linux-mount) accepts GitFS options together with `ro`, `rw`, `exec`, `noexec`, `atime`, `noatime`, `sync`, `async` and `dirsync`. Bare `allow_other` and `allow_root` enable their respective options. GitFS keeps FUSE’s `nodev,nosuid` defaults when the helper supplies `dev,suid`.
+
 ## Checkout and views
 
 | Option | Default | Meaning |
