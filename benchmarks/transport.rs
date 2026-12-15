@@ -1,6 +1,5 @@
 //! Run only under unshare -n with the loopback interface up.
 use super::*;
-use std::net::TcpStream;
 
 struct Daemon(Child);
 impl Drop for Daemon {
@@ -16,12 +15,17 @@ pub fn compare(root: &Path, files: usize, commits: usize, rounds: usize) {
         fs::read_link("/proc/self/ns/net").unwrap(),
         fs::read_link("/proc/1/ns/net").unwrap()
     );
-    assert_eq!(names(Path::new("/sys/class/net")), ["lo"]);
+    let net = fs::read_to_string("/proc/self/net/dev").unwrap();
+    let interfaces: Vec<_> = net
+        .lines()
+        .skip(2)
+        .map(|l| l.split_once(':').unwrap().0.trim())
+        .collect();
+    assert_eq!(interfaces, ["lo"]);
     let mut server = Daemon(
-        Command::new("git")
+        Command::new(Path::new(&git(root, &["--exec-path"])).join("git-daemon"))
             .current_dir(root)
             .args([
-                "daemon",
                 "--listen=127.0.0.1",
                 "--port=19418",
                 "--export-all",
@@ -33,7 +37,14 @@ pub fn compare(root: &Path, files: usize, commits: usize, rounds: usize) {
             .unwrap(),
     );
     let t = Instant::now();
-    while TcpStream::connect("127.0.0.1:19418").is_err() {
+    while !fs::read_to_string("/proc/self/net/tcp")
+        .unwrap()
+        .lines()
+        .any(|l| {
+            let f: Vec<_> = l.split_whitespace().collect();
+            f.get(1) == Some(&"0100007F:4BDA") && f.get(3) == Some(&"0A")
+        })
+    {
         assert!(server.0.try_wait().unwrap().is_none() && t.elapsed().as_secs() < 5);
         pause();
     }

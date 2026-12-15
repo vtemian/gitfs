@@ -261,6 +261,8 @@ fn trial(root: &Path, bin: &str, files: usize, commits: usize, round: usize, eng
         "merge_timeout=0.3,fetch_timeout=2,idle_fetch_timeout=2,",
         "cache_size=800,committer_name=Reader,committer_email=test@example.org"
     );
+    let cached = format!("{options},metadata_timeout=1");
+    let options = if engine == "cached" { &cached } else { options };
     let child = Command::new(bin)
         .arg(&remote)
         .arg(&m)
@@ -453,9 +455,13 @@ fn main() {
         for round in 0..=rounds {
             for j in 0..2 {
                 let idx = (round + j) % 2;
-                let engine = ["python", "rust"][idx];
+                let (engine, bin) = if args[1] == "--metadata" {
+                    (["default", "cached"][idx], &args[2])
+                } else {
+                    (["python", "rust"][idx], &args[idx + 1])
+                };
                 eprintln!("{files} files, round {round}, {engine}");
-                trial(&root, &args[idx + 1], files, commits, round, engine);
+                trial(&root, bin, files, commits, round, engine);
             }
         }
         fs::remove_dir_all(root.join("seed")).unwrap();
