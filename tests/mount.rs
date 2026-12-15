@@ -107,6 +107,24 @@ fn mounted_roundtrip() {
     roundtrip(&seeded_project());
 }
 
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
+fn cached_metadata_tracks_remote_changes_after_expiry() {
+    let project = seeded_project();
+    let mut m = Mounted::start_with_options(&project, &["-o", "metadata_timeout=1"]);
+    let path = m.mount.join("current/seed");
+    m.until(|| path.is_file());
+    assert_eq!(fs::metadata(&path).unwrap().len(), 6);
+    fs::write(project.peer.join("seed"), b"new").unwrap();
+    project.publish("shorten seed");
+    m.until(|| fs::metadata(&path).is_ok_and(|s| s.len() == 3));
+    assert_eq!(fs::read(&path).unwrap(), b"new");
+    fs::remove_file(project.peer.join("seed")).unwrap();
+    project.publish("delete seed");
+    m.until(|| fs::metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound));
+    m.finish();
+}
+
 fn seeded_project() -> Project {
     let project = Project::empty();
     fs::write(project.peer.join("seed"), "before").unwrap();
@@ -163,8 +181,12 @@ mod github;
 
 impl Mounted {
     fn start(project: &Project) -> Self {
+        Self::start_with_options(project, &[])
+    }
+
+    fn start_with_options(project: &Project, options: &[&str]) -> Self {
         let mut cmd = Command::new(BIN);
-        cmd.args(project.args());
+        cmd.args(project.args()).args(options);
         let timeout = if project.upstream.is_some() {
             if let Ok(key) = std::env::var("GITFS_GITHUB_KEY") {
                 cmd.arg("-o").arg(format!("ssh_key={key}"));
