@@ -22,12 +22,15 @@ pub fn compare(root: &Path, files: usize, commits: usize, rounds: usize) {
         .map(|l| l.split_once(':').unwrap().0.trim())
         .collect();
     assert_eq!(interfaces, ["lo"]);
+    // Avoid reusing a TCP endpoint still in TIME_WAIT from another size.
+    let port = 19418 + commits;
+    let endpoint = format!("0100007F:{port:04X}");
     let mut server = Daemon(
         Command::new(Path::new(&git(root, &["--exec-path"])).join("git-daemon"))
             .current_dir(root)
             .args([
                 "--listen=127.0.0.1",
-                "--port=19418",
+                &format!("--port={port}"),
                 "--export-all",
                 "--enable=receive-pack",
                 &format!("--base-path={}", path(root)),
@@ -42,7 +45,7 @@ pub fn compare(root: &Path, files: usize, commits: usize, rounds: usize) {
         .lines()
         .any(|l| {
             let f: Vec<_> = l.split_whitespace().collect();
-            f.get(1) == Some(&"0100007F:4BDA") && f.get(3) == Some(&"0A")
+            f.get(1) == Some(&endpoint.as_str()) && f.get(3) == Some(&"0A")
         })
     {
         assert!(server.0.try_wait().unwrap().is_none() && t.elapsed().as_secs() < 5);
@@ -59,7 +62,7 @@ pub fn compare(root: &Path, files: usize, commits: usize, rounds: usize) {
             let url = if idx == 0 {
                 format!("file://{}", path(&remote))
             } else {
-                "git://127.0.0.1:19418/remote.git".to_string()
+                format!("git://127.0.0.1:{port}/remote.git")
             };
             let clone = timed(|| {
                 git(root, &["clone", "-q", &url, "peer"]);
