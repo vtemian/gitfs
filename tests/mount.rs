@@ -252,3 +252,71 @@ fn merge_and_build(project: &Project) {
     project.exercise(&mut m);
     m.finish();
 }
+
+#[test]
+#[ignore = "requires FUSE and git-lfs"]
+fn mounted_lfs_roundtrip() {
+    use std::os::unix::fs::FileExt;
+    let project = Project::empty();
+    let peer = &project.peer;
+    git(peer, &["lfs", "install", "--local"]);
+    fs::write(
+        peer.join(".gitattributes"),
+        "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+    )
+    .unwrap();
+    let original = vec![0xab; 2 * 1024 * 1024];
+    fs::write(peer.join("asset.bin"), &original).unwrap();
+    let initial = project.publish("add LFS asset");
+    let mut m = Mounted::start(&project);
+    let path = m.mount.join("current/asset.bin");
+    m.until(|| path.is_file());
+    assert_eq!(fs::metadata(&path).unwrap().len(), original.len() as u64);
+    let day = m
+        .mount
+        .join("history")
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let snapshot = day
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("asset.bin");
+    assert_eq!(
+        fs::metadata(&snapshot).unwrap().len(),
+        original.len() as u64
+    );
+    assert_eq!(fs::read(&snapshot).unwrap(), original);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let mut edited = original.clone();
+    edited[123..126].copy_from_slice(b"new");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .write_all_at(b"new", 123)
+        .unwrap();
+    m.until(|| git(&project.remote, &["rev-parse", "main"]) != initial);
+    let pointer = git(&project.remote, &["show", "main:asset.bin"]);
+    assert!(pointer.starts_with("version https://git-lfs.github.com/spec/v1\noid sha256:"));
+    assert!(pointer.ends_with("size 2097152"));
+    project.pull(peer);
+    assert_eq!(fs::read(peer.join("asset.bin")).unwrap(), edited);
+    fs::write(peer.join("asset.bin"), b"from peer").unwrap();
+    project.publish("replace LFS payload");
+    m.until(|| fs::read(&path).as_deref().ok() == Some(b"from peer"));
+    assert_eq!(fs::read(&snapshot).unwrap(), original);
+    m.finish();
+    // A persistent checkout must also serve cached bytes with fetching disabled.
+    let mut m = Mounted::start_with_options(&project, &["-o", "lfs_auto_fetch=false"]);
+    m.until(|| path.is_file());
+    assert_eq!(fs::read(&path).unwrap(), b"from peer");
+    m.finish();
+}
