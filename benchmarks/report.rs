@@ -38,8 +38,18 @@ fn main() {
             || labels == ["file", "tcp"]
             || labels == ["default", "cached"]
     );
-    for (files, commits) in [("128", "12"), ("1536", "96"), ("12288", "384")] {
-        println!("\n### {files} documents and {commits} commits\n");
+    let fixtures: &[(&str, &str)] = if rows.keys().any(|k| k.0 == "5359") {
+        &[("5359", "55162")]
+    } else {
+        &[("128", "12"), ("1536", "96"), ("12288", "384")]
+    };
+    for &(files, commits) in fixtures {
+        let unit = if files == "5359" {
+            "WordPress files"
+        } else {
+            "documents"
+        };
+        println!("\n### {files} {unit} and {commits} commits\n");
         let (a, b) = (labels[0], labels[1]);
         println!("| Metric | {a} median | {a} p95 | {b} median | {b} p95 | {a} / {b} | {a} per s | {b} per s |\n|---|---:|---:|---:|---:|---:|---:|---:|");
         for &m in &metrics {
@@ -69,5 +79,8 @@ fn main() {
             println!("| {m} ({u}) | {ma:.prec$} | {pa:.prec$} | {mb:.prec$} | {pb:.prec$} | {:.2}× | {} | {} |",ma/mb,rate(ma),rate(mb));
         }
     }
-    assert_eq!(rows.len(), 3 * 2 * (rounds + 1) * metrics.len());
+    assert_eq!(
+        rows.len(),
+        fixtures.len() * 2 * (rounds + 1) * metrics.len()
+    );
 }

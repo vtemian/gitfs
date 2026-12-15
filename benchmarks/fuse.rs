@@ -1,5 +1,6 @@
 //! Linux, std only. Build with rustc --edition 2021 -O benchmarks/fuse.rs.
 mod transport;
+mod wordpress;
 use std::{
     env,
     fs::{self, File},
@@ -165,11 +166,14 @@ fn names(dir: &Path) -> Vec<String> {
 // Limit each sequential request to one FUSE block. Speculative reads can
 // race the legacy lseek/read pair on a shared handle.
 fn open_asset(cur: &Path) -> File {
+    open_read(&cur.join("asset.bin"))
+}
+fn open_read(p: &Path) -> File {
     use std::os::fd::AsRawFd;
     extern "C" {
         fn posix_fadvise(fd: i32, offset: i64, len: i64, advice: i32) -> i32;
     }
-    let file = File::open(cur.join("asset.bin")).unwrap();
+    let file = File::open(p).unwrap();
     // POSIX_FADV_RANDOM on Linux, for both access patterns.
     assert_eq!(unsafe { posix_fadvise(file.as_raw_fd(), 0, 0, 1) }, 0);
     file
@@ -445,6 +449,9 @@ fn main() {
     let root = fs::canonicalize(&args[3]).unwrap();
     assert!(!path(&root).contains([' ', ',']));
     println!("files,commits,round,engine,metric,value,unit,work");
+    if let Some(seed) = env::var_os("WORDPRESS_SEED") {
+        return wordpress::compare(&root, Path::new(&seed), &args[1..3], rounds);
+    }
     for (files, commits) in [(128, 12), (1536, 96), (12288, 384)] {
         fixture(&root.join("seed"), files, commits);
         if args[1] == "--transport" {
