@@ -6,6 +6,14 @@ GitFS mounts a Git branch as a filesystem. Edit files under `current/` to create
 
 The application and tests are written in Rust. Git operations use the `git2` bindings to libgit2. Mounting uses the system FUSE runtime. The original implementation was developed by [Presslabs](https://www.presslabs.com/).
 
+## WordPress benchmarks
+
+On the full WordPress history, GitFS 2.0.1 read 12 revisions of `wp-includes/version.php` in **10.39 ms**. Python took **333.22 ms**. A two-file theme edit through local push took **480.98 ms** in Rust and **2,831.62 ms** in Python. The Rust release also took **1.81× as long** for 1,024 metadata lookups.
+
+These are medians from ten alternating pairs on Ubuntu with real FUSE mounts and fresh local bare remotes. The seed contains 55,162 commits and 5,359 files. The push includes a 300 ms quiet period. The GitHub demonstration below uses a live network connection and separate synchronization settings.
+
+[Benchmark PNG](benchmarks/WordPress.png) · [Raw trials](benchmarks/wordpress.csv) · [All workloads, p95, throughput and limitations](BENCHMARKS.md) · [Rust harness](benchmarks/fuse.rs)
+
 ## Build and install
 
 Download the archive for your CPU and OS from [GitHub Releases](https://github.com/vtemian/gitfs/releases) and verify it against `SHA256SUMS`. Linux builds require FUSE 3 and OpenSSL 3. macOS builds require macFUSE and are not notarized. Extract the archive and install `gitfs` on your PATH.
@@ -33,78 +41,46 @@ cargo install --locked --path .
 
 For a local build run `cargo build --release --locked`. The executable is `target/release/gitfs`. The CLI accepts the original two positional arguments and comma-separated `-o` options.
 
-## Try it
+## WordPress on GitHub
 
-Use a repository that has at least one commit on the selected branch. A local bare repository also works. Edits are automatically pushed, so start with a test remote.
-
-```sh
-mkdir -p "$HOME/mnt/project"
-gitfs git@example.org:team/project.git "$HOME/mnt/project" \
-  -o branch=main,foreground=true,allow_root=false,log=-,log_level=info
-```
-
-In another terminal
-
-```sh
-cd "$HOME/mnt/project"
-ls current
-ls history
-printf 'first draft\n' > current/notes.txt
-```
-
-Close writers and wait for the quiet period, five seconds by default. The worker commits the batch, fetches upstream, integrates incoming changes, and pushes. **Local content wins on conflicting files**, including local deletions. The merge commit keeps both parents.
-
-To unmount, leave the mount directory in every shell and press Ctrl-C in foreground mode. For background mounts use `fusermount3 -u "$HOME/mnt/project"` on Linux or `umount "$HOME/mnt/project"` on macOS.
-
-### WordPress on GitHub
-
-The [terminal recording](recordings/wordpress.cast) shows GitFS 2.0.1 mounting a [WordPress fork](https://github.com/vtemian/WordPress/tree/gitfs-demo-tree), editing files, checking the pushed commits, reading the first draft through history and receiving a peer edit. It includes the full initial clone. The mount command in that session was
+The [recorded session](recordings/wordpress.cast) installs the published Ubuntu package, mounts [the WordPress fork](https://github.com/vtemian/WordPress/tree/gitfs-demo-search) and adds a search block to Twenty Twenty-Five. The full mount command appears at 1m34s.
 
 ```sh
 mkdir wp
 gitfs git@github.com:vtemian/WordPress.git wp \
-  -o branch=gitfs-demo-tree,repo_path=checkout,fetch_timeout=5 \
+  -o branch=gitfs-demo-search,repo_path=checkout,fetch_timeout=5 \
   -o merge_timeout=1,committer_name=GitFS,committer_email=gitfs@example.org
 ```
 
-GitFS cloned the full WordPress history. The separate verification peer used a shallow clone. At 2m50s the recording walks the date directories back to April 2003, lists four revisions on the demo date and opens the WordPress tree at the first demo commit.
+GitFS committed [search.html](https://github.com/vtemian/WordPress/commit/6396d8e8abcd94175c84b91a26bb17fd553696ff) and [header.html](https://github.com/vtemian/WordPress/commit/2aed8fe8c7ff2f4fe3c427467ed071948bf2d428) separately. At 4m02s a second full checkout fetches the GitHub branch and verifies the commits with `git log` and `git show`. At 4m14s the session explores the dates back to April 2003, lists the WordPress root and reads the header from before both edits.
 
 ```sh
 cd wp
-tree -d -L 1 history | sed -n '1,6p;$p'
-tree -L 1 history/2026-12-15
-tree -L 1 history/2026-12-15/17-58-57-83d8121625
-cat history/2026-12-15/17-58-57-83d8121625/notes.md
+tree -n -d -L 1 history | sed -n '1,6p;$p'
+tree -n -L 1 history/2026-12-15
+cd history/2026-12-15/17-17-51-aa85e6640d
+tree -n -L 1
+cd wp-content/themes/twentytwentyfive/parts
+tree -n
+cat header.html
 ```
 
-The [debug recording](recordings/wordpress-debug.cast) continues on that branch. It shows a two-parent conflict merge, concurrent writes, rename, delete, an SSH authentication failure and automatic recovery.
+The second checkout then changes the search button to “Find posts”. The script checks that the mounted file matches the new version before unmounting. The [debug recording](recordings/wordpress-debug.cast) continues on the same branch with competing edits to the search block, concurrent writes, a two-parent merge, a rename, a deletion and recovery after an SSH failure.
 
-Play either file locally with `asciinema play`. To reproduce the sessions on Linux, use a WordPress fork you can push to, SSH access, GitFS 2.0.1 and the `tree` package. The [walkthrough](script/demo.sh) creates a fresh gitfs-demo branch with a timestamp and leaves it on the fork. Set GITFS_DEMO_WORK to a new absolute directory to retain the checkout for the [debug run](script/wordpress-debug.sh). The debug script starts a private SSH agent with the supplied key and removes the identity from that agent temporarily. The examples below assume the key is already available to your regular agent for the first run.
+Play either recording with `asciinema play`. To repeat the [walkthrough](script/demo.sh) on Ubuntu 24.04 amd64, use a WordPress fork with an unmodified Twenty Twenty-Five theme, Git, FUSE 3, curl, tree and an SSH agent with write access to your fork. The install step checks the package hash and runs `apt-get install -y --reinstall ./gitfs.deb`. Skip it if GitFS 2.0.1 is installed.
 
 ```sh
+sudo script/demo.sh --install
 export GITFS_DEMO_WORK="$HOME/wp-demo-$(date +%s)"
 script/demo.sh --wordpress YOUR_GITHUB_LOGIN
 script/wordpress-debug.sh "$HOME/.ssh/id_ed25519"
 ```
 
-On Ubuntu 24.04 amd64 the optional `--install` prefix verifies and installs the published package via APT as root. The script also supports a disposable local remote without GitHub for automated testing.
+The script leaves a new timestamped branch on your fork. Setting `GITFS_DEMO_WORK` to a new absolute directory retains both clones for the [debug run](script/wordpress-debug.sh). That script temporarily removes the supplied key from its own private agent to interrupt synchronization, then restores it and checks the pushed file.
 
-## Linux performance
+## Synchronization and recovery
 
-Ten paired trials on the same host used a 1,536-document fixture with 96 commits and a local bare remote. These are medians, including the 300 ms quiet period for pushes.
-
-| Workload | Python 1.0.0 | Rust 2.0.1 |
-|---|---:|---:|
-| Clone and mount | 277.04 ms | 161.65 ms |
-| Sequential reads, 32 MiB warm | 400.07 ms | 47.76 ms |
-| Read 12 historical versions | 6.34 ms | 2.78 ms |
-| 1,024 metadata lookups | 90.22 ms | 152.85 ms |
-| Create, commit and push 64 files | 967.57 ms | 954.23 ms |
-| Peak resident memory | 44.04 MiB | 19.25 MiB |
-
-Warm sequential reads were 8.38× faster and historical reads were 2.28× faster. Metadata lookup took 1.69× as long with the Rust release’s zero kernel cache lifetimes. See [all sizes, p95, throughput, controls and limitations](BENCHMARKS.md) and the [Rust harness](benchmarks/fuse.rs).
-
-## Recovery
+After writers close, GitFS waits for the quiet period (five seconds by default), commits the batch, fetches and integrates upstream changes, then pushes. **Local content wins on conflicting files**, including local deletions. The merge commit keeps both parents. To unmount, leave the mount directory in every shell. Use Ctrl-C in foreground mode, or run `fusermount3 -u wp` on Linux or `umount wp` on macOS for background mounts.
 
 By default GitFS creates a temporary checkout and removes it after clean shutdown. With `-o repo_path=/path/to/checkout` the checkout persists and can be reused. Reserve it for GitFS. If the final sync fails, the error reports the recovery path. Inspect the worktree and unpushed commits before remounting. For important data, choose a persistent path outside temporary storage.
 

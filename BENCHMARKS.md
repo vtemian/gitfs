@@ -1,10 +1,37 @@
 # GitFS 2.0.1 on Linux FUSE
 
-On December 15, 2026, the published Rust binary read 32 MiB sequentially in **47.76 ms** on the medium fixture. Python took **400.07 ms**. Reading 12 revisions took **2.78 vs 6.34 ms**. The tradeoff was metadata freshness. For 1,024 stat calls Rust took **152.85 ms** and Python took **90.22 ms**.
+## WordPress on Bastion
 
-These are medians from ten paired rounds on one machine. The speedups apply to these workloads and cache settings. The WordPress demo used GitHub separately. None of the numbers below measure GitHub latency.
+On December 15, 2026, GitFS 2.0.1 read 12 historical versions of WordPress’s `wp-includes/version.php` **32.07× faster** than the Python release. A two-file edit to Twenty Twenty-Five through local push was **5.89× faster**. The Rust release took **1.81× as long** for 1,024 metadata lookups. These ratios apply to this checkout and access pattern. The documentation fixtures below showed much smaller gains on historical reads.
 
-## Setup
+[Raw WordPress measurements](benchmarks/wordpress.csv) · [PNG summary](benchmarks/WordPress.png) · [Workload code](benchmarks/wordpress.rs) · [Reproduction](#reproduction)
+
+### 5359 WordPress files and 55162 commits
+
+| Metric | python median | python p95 | rust median | rust p95 | python / rust | python per s | rust per s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| mount (ms) | 3635.58 | 3801.95 | 3056.15 | 3182.27 | 1.19× | 0.28 | 0.33 |
+| warm_read (ms) | 336.52 | 354.18 | 93.48 | 120.04 | 3.60× | 95.09 | 342.32 |
+| history (ms) | 333.22 | 372.90 | 10.39 | 16.17 | 32.07× | 36.01 | 1155.01 |
+| stat (ms) | 215.49 | 242.59 | 389.87 | 657.14 | 0.55× | 4752.02 | 2626.49 |
+| theme_push (ms) | 2831.62 | 3006.60 | 480.98 | 505.69 | 5.89× | 0.35 | 2.08 |
+| peak_rss (MiB) | 262.15 | 263.30 | 208.09 | 208.32 | 1.26× | — | — |
+| unmount (ms) | 747.46 | 807.88 | 421.45 | 490.70 | 1.77× | 1.34 | 2.37 |
+
+Both implementations mounted fresh local bare clones of [the exact WordPress revision](https://github.com/vtemian/WordPress/tree/aa85e6640dfae24653c34d58bfa7a18a1ae28df7) used to start the GitHub demo. All 22 runs used real Linux FUSE mounts. Round zero warmed up both versions. Ten measured pairs alternated the first engine, starting with Rust in round one. Each median and nearest-rank p95 uses ten observations, so p95 is the observed maximum. Rates divide work by median time. Ratios divide unrounded medians.
+
+- Before each mount the harness read the packed objects into the host page cache. Each process used master, foreground mode, the same author, allow_root, cache_size=800, a 300 ms quiet period and 60 s fetch intervals. The released Rust binary uses zero entry and attribute cache lifetimes. No global cache flush or kernel tuning was performed.
+- Mount includes cloning and checkout through the first correct read of `current/index.php`. The harness confirms a FUSE mount in mountinfo. Unmount includes process exit and requires the mount to disappear. Rates count mounts and unmounts per second.
+- Warm read repeats the first 4 MiB of `wp-includes/js/dist/block-editor.js` eight times after a primer. Each pass opens the file and checks the contents in memory. Reads use 64 KiB requests and Linux POSIX_FADV_RANDOM to limit readahead on both engines. Rates are MiB/s.
+- History reads the last 12 commits changing `wp-includes/version.php` through their UTC timestamp and short hash paths. Timing includes path lookups and byte comparisons with precomputed Git blobs. Listing all history directories is excluded. Rates are revisions/s. The metadata test checks file type and size for 1,024 distinct tracked paths, taking every fifth file in Git index order. Rates are calls/s.
+- Theme push starts before creating `search.html` and appending the block reference to `header.html` in `wp-content/themes/twentytwentyfive/parts`. It includes both writes, scheduling, the quiet period, commit and local push until the remote ref moves, polled every 2 ms. Rates count complete batches/s. The benchmark requires one commit with the seed as its sole parent and compares the entire remote tree against an independently edited checkout. It rechecks the head after unmount. Peak RSS is the GitFS process high-water mark before shutdown.
+- The lab used a shared host. Reinstallation of the same GitFS package and a separate WordPress download overlapped later trials. This is a warm local comparison with validation costs. The live [GitHub recording](recordings/wordpress.cast) uses a one-second quiet period and slower, separate edits to show two commits. GitHub transfer time is excluded from all benchmark results.
+
+## Additional workloads and host details
+
+The following suite uses three controlled repository sizes to isolate other operations, including random reads, parallel writes, CPU and idle behavior. These results are separate from the WordPress charts.
+
+### Host and setup
 
 - Bastion ran Ubuntu 24.04.2 LTS, Linux 6.8.0-60-generic x86_64, FUSE 3.14.0, Git 2.43.0 and rustc 1.75.0 for the harness. AMD Ryzen 5 3600, six cores, twelve hardware threads, schedutil governor, 62.7 GiB RAM. Both the temporary checkouts and remotes were on ext4 over non-rotating RAID1.
 - The [Python source](https://github.com/vtemian/gitfs/tree/6c27079dcacd5f6c3d3d5933ce08e4740cf517f9) ran from an isolated Python 3.12.3 environment with mfusepy 3.0.0, pygit2 1.21.0 and libgit2 1.9.7. GitFS 1.0.0 is the package version for this revision.
@@ -14,7 +41,7 @@ These are medians from ten paired rounds on one machine. The speedups apply to t
 - The harness warms the packed Git objects with a plain local clone and explicit reads, without dropping system caches. A new mount resets its FUSE state. The first sequential pass still benefits from checkout and the backing page cache. Subsequent reads reopen the asset and each implementation controls its kernel cache policy. Timing includes syscall and validation costs. The host was shared and had no core pinning, service shutdown or frequency lock. A separate WordPress download overlapped the final large pair.
 - A preliminary Python mount failed byte equality during an unrestricted whole-file read. Python uses separate lseek/read calls on one descriptor, which could race with readahead. The cause was not conclusively established. The measured protocol uses POSIX_FADV_RANDOM on both implementations to suppress speculative reads and fixed 64 KiB sequential requests. This is a controlled comparison, not a default readahead test. An earlier setup attempt also needed the legacy /var/lib/gitfs directory restored after the package upgrade. Neither setup attempt contributed samples.
 
-## Reading the tables
+### Reading the documentation fixture tables
 
 Each row gives the median and nearest-rank p95 of trial totals. For ten measured rounds p95 is the slowest observed trial and is a poor estimate of rare tail events. Ratios divide the Python median by the Rust median, using unrounded values. Values below 1 mean Rust took longer or consumed more. Per-second rates are work divided by median elapsed time. Small differences near parity are inconclusive.
 
@@ -35,7 +62,7 @@ Each row gives the median and nearest-rank p95 of trial totals. For ten measured
 
 For every push the harness checks the new commit has exactly the preceding head as parent and compares the entire remote tree ID to an independently updated Git index. This catches missing, extra and corrupted files, unexpected modes and split commits. It checks the final head again after shutdown and runs git fsck --strict. Rows are emitted only after these checks pass.
 
-## Published implementations
+## Documentation fixtures
 
 ### 128 documents and 12 commits
 
@@ -170,6 +197,11 @@ sudo mkdir -p /var/lib/gitfs
 rustc --edition 2021 -O benchmarks/fuse.rs -o "$out/bench"
 rustc --edition 2021 -O benchmarks/report.rs -o "$out/report"
 cd "$out"
+git clone --bare --single-branch -b master https://github.com/vtemian/WordPress.git WordPress.git
+# Pin only the fresh disposable clone if the fork has advanced.
+git -C WordPress.git update-ref refs/heads/master aa85e6640dfae24653c34d58bfa7a18a1ae28df7
+WORDPRESS_SEED=WordPress.git ./bench ./py/bin/gitfs /usr/bin/gitfs wordpress-run 10 >wordpress.csv
+./report wordpress.csv 10
 ./bench ./py/bin/gitfs /usr/bin/gitfs mounts 10 >results.csv
 ./report results.csv 10
 sudo unshare -n bash -ec 'ip link set lo up; ./bench --transport - transport 6' >transport.csv
