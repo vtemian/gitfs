@@ -107,6 +107,24 @@ fn mounted_roundtrip() {
     roundtrip(&seeded_project());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
+fn mount_fuse_flags_enforce_read_only() {
+    let project = seeded_project();
+    // Arguments emitted by mount.fuse when called by mount -t fuse.gitfs.
+    let mut m = Mounted::start_with_options(&project, &["-o", "ro,branch=main,dev,suid"]);
+    let seed = m.mount.join("current/seed");
+    m.until(|| seed.is_file());
+    assert_eq!(fs::read(&seed).unwrap(), b"before");
+    assert_eq!(
+        fs::write(&seed, b"forbidden").unwrap_err().raw_os_error(),
+        Some(libc::EROFS)
+    );
+    m.finish();
+    assert_eq!(git(&project.remote, &["show", "main:seed"]), "before");
+}
+
 #[test]
 #[ignore = "requires permission to mount a FUSE filesystem"]
 fn cached_metadata_tracks_remote_changes_after_expiry() {

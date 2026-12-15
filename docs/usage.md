@@ -33,6 +33,28 @@ cargo install --locked --path .
 
 For a local build run `cargo build --release --locked`. The executable is `target/release/gitfs`. The CLI accepts the original two positional arguments and comma-separated `-o` options.
 
+## Linux mount
+
+GitFS on the main branch accepts the flags that Linux `mount` passes through `mount.fuse`. The published 2.0.1 package rejects these flags. On Ubuntu with the build dependencies above, run these commands from the GitFS source tree to put the updated executable on the system path.
+
+```sh
+cargo build --release --locked
+sudo install -m 0755 target/release/gitfs /usr/local/bin/gitfs
+```
+
+The public WordPress example uses `ro` to prevent writes and `allow_other` so users other than root can read the mounted files. Use this combination only for content you intend to share with local users.
+
+```sh
+mkdir wp
+sudo mount -t fuse.gitfs -o ro,allow_other,branch=gitfs-demo-search \
+  https://github.com/vtemian/WordPress.git wp
+ls wp/current
+ls wp/history | head
+sudo umount wp
+```
+
+For a writable mount with a local bare remote, run `sudo mount -t fuse.gitfs -o branch=main /srv/project.git /mnt/project` as the administrator. The mount point must exist and be empty. With `sudo`, GitFS uses root’s credentials. For personal SSH keys or private data, use the direct command as your own user.
+
 ## Local example
 
 This creates a temporary bare remote with a main branch and a single initial commit. Git must have a committer name and email configured.

@@ -2,17 +2,19 @@
 
 Mount a Git branch as a directory. Edit files in `current/` and GitFS commits and pushes your changes. Browse earlier versions in `history/` without switching branches.
 
+Mount WordPress read-only on Linux. This requires a [build from main](docs/usage.md#linux-mount) with FUSE 3.
+
 ```sh
 mkdir wp
-gitfs https://github.com/vtemian/WordPress.git wp -o branch=gitfs-demo-search
+sudo mount -t fuse.gitfs -o ro,allow_other,branch=gitfs-demo-search \
+  https://github.com/vtemian/WordPress.git wp
 
 ls wp/current
 ls wp/history | head
+sudo umount wp
 ```
 
-The first mount clones the full WordPress history. For writes, use a repository you can push to. GitFS defaults to `main`.
-
-Unmount with `fusermount3 -u wp` on Linux or `umount wp` on macOS.
+The first mount clones the full history. For a private, writable mount, use a remote you can push to and `-o rw,branch=main`. With `sudo`, GitFS runs as root.
 
 [Install GitFS](docs/usage.md#installation) · [Mount options](docs/arguments.md) · [Git LFS](docs/usage.md#git-lfs) · [SSH walkthrough](docs/usage.md#wordpress-on-github) · [Recovery](docs/usage.md#shutdown-and-recovery)
 
