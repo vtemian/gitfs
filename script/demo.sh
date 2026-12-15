@@ -7,7 +7,13 @@ export LC_ALL=C TZ=UTC GIT_PAGER=cat GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSY
 export GIT_AUTHOR_NAME=Editor GIT_AUTHOR_EMAIL=editor@example.org
 export GIT_COMMITTER_NAME=Editor GIT_COMMITTER_EMAIL=editor@example.org
 unset SENTRY_DSN GIT_DIR GIT_WORK_TREE
-work=$(mktemp -d)
+if [[ -n ${GITFS_DEMO_WORK:-} ]]; then
+    [[ $GITFS_DEMO_WORK = /* ]]
+    mkdir -m 700 -- "$GITFS_DEMO_WORK"
+    work=$GITFS_DEMO_WORK
+else
+    work=$(mktemp -d)
+fi
 cd "$work"
 cleanup() {
     cd "$work"
@@ -16,7 +22,7 @@ cleanup() {
     if [[ -n ${pid:-} ]]; then wait "$pid" || true; fi
     if [[ -s debug.log && -n ${DEBUG_LOG:-} ]]; then cp debug.log "$DEBUG_LOG"; fi
     cd /
-    rm -rf -- "$work"
+    if [[ -z ${GITFS_DEMO_WORK:-} ]]; then rm -rf -- "$work"; fi
 }
 trap cleanup EXIT
 # Echo each command at reading speed, then run that exact command.
@@ -67,6 +73,8 @@ if [[ $mode = --wordpress ]]; then
     branch=${3:-gitfs-demo-$(date +%s)}
     [[ $owner =~ ^[a-zA-Z0-9-]+$ && $branch =~ ^gitfs-demo[-a-zA-Z0-9]*$ ]]
     [[ ${owner,,} != wordpress ]]
+    command -v tree >/dev/null
+    export LC_ALL=C.UTF-8
     repo="git@github.com:$owner/WordPress.git"
     run "git clone -q --depth=1 $repo peer"
     [[ -d peer/wp-includes && ! -e peer/notes.md && ! -e peer/version.txt ]]
@@ -76,7 +84,7 @@ if [[ $mode = --wordpress ]]; then
     run "git -C peer push -q -u --force-with-lease=refs/heads/$branch: origin $branch"
     snapshot=$(git -C peer log -1 --format=%cd --date=format-local:%Y-%m-%d/%H-%M-%S)-$(git -C peer rev-parse HEAD | cut -c1-10)
     run 'mkdir wp'
-    run "gitfs $repo wp \\"$'\n'"  -o branch=$branch,fetch_timeout=5,merge_timeout=1 \\"$'\n'"  -o committer_name=GitFS,committer_email=gitfs@example.org"
+    run "gitfs $repo wp \\"$'\n'"  -o branch=$branch,repo_path=checkout,fetch_timeout=5 \\"$'\n'"  -o merge_timeout=1,committer_name=GitFS,committer_email=gitfs@example.org"
     until_ok test -f wp/current/index.php
     run 'cd wp && ls'
     run 'head -n 5 current/index.php'
@@ -97,6 +105,10 @@ if [[ $mode = --wordpress ]]; then
     run 'git -C ../peer log --oneline -3 FETCH_HEAD'
     run 'git -C ../peer show FETCH_HEAD:notes.md'
     [[ $(git -C ../peer show FETCH_HEAD:notes.md) = 'Ready to ship' ]]
+    run 'tree -n -d -L 1 history | sed -n "1,6p;\$p"'
+    run "tree -n -L 1 history/${snapshot%/*}"
+    run "tree -n -L 1 history/$snapshot"
+    cmp "history/$snapshot/index.php" current/index.php
     run "cat history/$snapshot/notes.md"
     [[ $(cat "history/$snapshot/notes.md") = 'First draft' ]]
     run 'cd .. && git -C peer merge -q --ff-only FETCH_HEAD'
