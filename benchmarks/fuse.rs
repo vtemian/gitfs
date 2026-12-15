@@ -1,4 +1,5 @@
 //! Linux, std only. Build with rustc --edition 2021 -O benchmarks/fuse.rs.
+mod transport;
 use std::{
     env,
     fs::{self, File},
@@ -255,8 +256,19 @@ fn trial(root: &Path, bin: &str, files: usize, commits: usize, round: usize, eng
     let note = fs::read(seed.join("README.md")).unwrap();
     let log = File::create(run.join("mount.log")).unwrap();
     let t = Instant::now();
-    let child=Command::new(bin).arg(&remote).arg(&m).args(["-o","branch=main,foreground=true,allow_root=true,log=-,merge_timeout=0.3,fetch_timeout=2,idle_fetch_timeout=2,cache_size=800,committer_name=Reader,committer_email=test@example.org"])
- .stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap();
+    let options = concat!(
+        "branch=main,foreground=true,allow_root=true,log=-,",
+        "merge_timeout=0.3,fetch_timeout=2,idle_fetch_timeout=2,",
+        "cache_size=800,committer_name=Reader,committer_email=test@example.org"
+    );
+    let child = Command::new(bin)
+        .arg(&remote)
+        .arg(&m)
+        .args(["-o", options])
+        .stdout(log.try_clone().unwrap())
+        .stderr(log)
+        .spawn()
+        .unwrap();
     let mut mount = Mount(child, m.clone());
     let pid = mount.0.id();
     let cur = m.join("current");
@@ -433,6 +445,11 @@ fn main() {
     println!("files,commits,round,engine,metric,value,unit,work");
     for (files, commits) in [(128, 12), (1536, 96), (12288, 384)] {
         fixture(&root.join("seed"), files, commits);
+        if args[1] == "--transport" {
+            transport::compare(&root, files, commits, rounds);
+            fs::remove_dir_all(root.join("seed")).unwrap();
+            continue;
+        }
         for round in 0..=rounds {
             for j in 0..2 {
                 let idx = (round + j) % 2;
