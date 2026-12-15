@@ -94,6 +94,12 @@ script/wordpress-debug.sh "$HOME/.ssh/id_ed25519"
 
 The script leaves a new timestamped branch on your fork. Setting `GITFS_DEMO_WORK` to a new absolute directory retains both clones for the [debug run](script/wordpress-debug.sh). That script temporarily removes the supplied key from its own private agent to interrupt synchronization, then restores it and checks the pushed file.
 
+## Git LFS
+
+Source builds after 2.0.1 support Git LFS in both `current/` and `history/`. Install `git-lfs` for transfers and commit your `.gitattributes` tracking rules. GitFS fetches payloads on demand, verifies their SHA-256 hashes and uploads new objects before pushing commits.
+
+The default write limit is 10 MiB. For files up to 512 MiB and selection by tracking rules alone, add `-o max_size=512,lfs_size_threshold=0`. See [LFS setup and recovery](docs/usage.md#git-lfs) and [all four options](docs/arguments.md#git-lfs).
+
 ## Synchronization and recovery
 
 After writers close, GitFS waits for the quiet period (five seconds by default), commits the batch, fetches and integrates upstream changes, then pushes. **Local content wins on conflicting files**, including local deletions. The merge commit keeps both parents. To unmount, leave the mount directory in every shell. Use Ctrl-C in foreground mode, or run `fusermount3 -u wp` on Linux or `umount wp` on macOS for background mounts.
@@ -110,7 +116,7 @@ make test-mount
 make all
 ```
 
-The standard tests exercise local repositories, FUSE callbacks and offline Cargo builds. On macOS, `make test-protocol` sends requests through macFUSE 2.9 in debug mode over an in-memory channel. The separate `make test-mount` suite needs Git, FUSE, and permission to mount. Linux CI runs it against isolated bare repositories.
+The standard tests exercise local repositories, FUSE callbacks and offline Cargo builds. On macOS, `make test-protocol` sends requests through macFUSE 2.9 in debug mode over an in-memory channel. The separate `make test-mount` suite needs Git, Git LFS, FUSE, and permission to mount. Linux CI runs it against isolated bare repositories.
 
 To run both debug mounts over SSH against a dedicated GitHub repository, use `make test-github GITFS_GITHUB_REPO=owner/sandbox`. For a remote Linux runner, see [GitHub end-to-end tests](CONTRIBUTING.md#github-end-to-end-tests).
 
