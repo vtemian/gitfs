@@ -4,7 +4,7 @@ use std::{
     os::unix::net::UnixDatagram,
     path::PathBuf,
     sync::{
-        Mutex, OnceLock,
+        Mutex,
         mpsc::{self, SyncSender},
     },
     time::Duration,
@@ -55,7 +55,13 @@ impl Output {
                 if *date != now.date_naive() {
                     let mut archived = path.as_os_str().to_owned();
                     archived.push(format!(".{date}"));
-                    std::fs::rename(&*path, archived)?;
+                    // A previous rotation may have renamed the file but failed
+                    // to open its replacement. Retry the open in that case.
+                    if let Err(e) = std::fs::rename(&*path, archived)
+                        && e.kind() != io::ErrorKind::NotFound
+                    {
+                        return Err(e);
+                    }
                     *file = OpenOptions::new().create(true).append(true).open(&*path)?;
                     *date = now.date_naive();
                 }
@@ -67,7 +73,12 @@ impl Output {
 
 struct Reporter {
     endpoint: Url,
-    tx: OnceLock<SyncSender<String>>,
+    worker: Mutex<Option<ReporterWorker>>,
+}
+
+struct ReporterWorker {
+    tx: SyncSender<&'static str>,
+    done: mpsc::Receiver<()>,
 }
 
 impl Reporter {
@@ -94,24 +105,61 @@ impl Reporter {
             .append_pair("sentry_version", "7");
         Ok(Self {
             endpoint,
-            tx: OnceLock::new(),
+            worker: Mutex::new(None),
         })
     }
 
-    fn send(&self, msg: &str) {
-        let tx=self.tx.get_or_init(||{
-            let (tx,rx)=mpsc::sync_channel::<String>(16);
-            let endpoint=self.endpoint.clone();
+    fn send(&self, record: &Record<'_>) {
+        // Never send formatted errors or arbitrary targets. Either may contain
+        // private checkout paths, remote credentials or repository contents.
+        let category = match record.target() {
+            "gitfs::worker" => "GitFS synchronization failed",
+            "gitfs::fs" => "GitFS object lookup failed",
+            _ => "GitFS operation failed",
+        };
+        let Ok(mut worker) = self.worker.lock() else {
+            return;
+        };
+        let worker = worker.get_or_insert_with(|| {
+            let (tx, rx) = mpsc::sync_channel(16);
+            let (finished, done) = mpsc::channel();
+            let endpoint = self.endpoint.clone();
             std::thread::spawn(move || {
-                let Ok(client)=reqwest::blocking::Client::builder().timeout(Duration::from_secs(5)).build() else { return };
+                let client = match reqwest::blocking::Client::builder()
+                    .timeout(Duration::from_secs(2))
+                    .build()
+                {
+                    Ok(client) => client,
+                    Err(error) => {
+                        eprintln!("gitfs: could not initialize Sentry client: {error}");
+                        return;
+                    }
+                };
                 for message in rx {
-                    let event=serde_json::json!({"message":message,"level":"error","platform":"native","logger":"gitfs","timestamp":chrono::Utc::now().to_rfc3339()});
-                    let _=client.post(endpoint.clone()).json(&event).send();
+                    let event = serde_json::json!({
+                        "message": message,
+                        "level": "error",
+                        "platform": "native",
+                        "logger": "gitfs",
+                        "release": env!("CARGO_PKG_VERSION"),
+                        "timestamp": chrono::Utc::now().to_rfc3339(),
+                    });
+                    let _ = client.post(endpoint.clone()).json(&event).send();
                 }
+                let _ = finished.send(());
             });
-            tx
+            ReporterWorker { tx, done }
         });
-        let _ = tx.try_send(msg.to_owned());
+        let _ = worker.tx.try_send(category);
+    }
+
+    fn flush(&self) {
+        let Some(worker) = self.worker.lock().ok().and_then(|mut slot| slot.take()) else {
+            return;
+        };
+        drop(worker.tx);
+        // Bound total shutdown time even if all queued requests time out.
+        let _ = worker.done.recv_timeout(Duration::from_secs(3));
     }
 }
 
@@ -137,10 +185,14 @@ impl Log for Logger {
         if record.level() == Level::Error
             && let Some(reporter) = &self.reporter
         {
-            reporter.send(&msg);
+            reporter.send(record);
         }
     }
-    fn flush(&self) {}
+    fn flush(&self) {
+        if let Some(reporter) = &self.reporter {
+            reporter.flush();
+        }
+    }
 }
 
 pub fn init(cfg: &Config) -> Result<()> {
@@ -160,4 +212,49 @@ pub fn init(cfg: &Config) -> Result<()> {
     }))?;
     log::set_max_level(cfg.level);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reporter_sends_only_categories_and_drains_before_exit() {
+        let reporter = Reporter::new("https://public@example.invalid/123").unwrap();
+        let (tx, rx) = mpsc::sync_channel(1);
+        let (finished, done) = mpsc::channel();
+        *reporter.worker.lock().unwrap() = Some(ReporterWorker { tx, done });
+        reporter.send(
+            &Record::builder()
+                .level(Level::Error)
+                .target("gitfs::worker")
+                .args(format_args!(
+                    "https://user:secret@example.invalid /private/checkout"
+                ))
+                .build(),
+        );
+        let worker = std::thread::spawn(move || {
+            assert_eq!(rx.recv().unwrap(), "GitFS synchronization failed");
+            assert!(rx.recv().is_err());
+            finished.send(()).unwrap();
+        });
+        reporter.flush();
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn log_reopens_after_a_failed_rotation() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("log");
+        let file = File::create(&path).unwrap();
+        let date = NaiveDate::from_ymd_opt(2000, 1, 1).unwrap();
+        let mut output = Output::Daily {
+            path: path.clone(),
+            date,
+            file,
+        };
+        std::fs::rename(&path, root.path().join("log.2000-01-01")).unwrap();
+        output.write(Level::Info, "recovered").unwrap();
+        assert!(std::fs::read_to_string(path).unwrap().contains("recovered"));
+    }
 }

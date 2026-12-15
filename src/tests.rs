@@ -344,6 +344,95 @@ fn unlimited_size_and_empty_creates() {
 }
 
 #[test]
+fn append_handles_use_the_current_end_and_enforce_limits() {
+    let mut f = fixture("");
+    Arc::make_mut(&mut f.fs.config).max_size = 12;
+    let fs = &mut f.fs;
+    let path = Path::new("/current/file");
+    let flags = libc::O_WRONLY | libc::O_APPEND;
+    let a = fs.open(path, flags, None).unwrap();
+    let b = fs.open(path, flags, None).unwrap();
+    fs.write(a, b"12", 0).unwrap();
+    fs.write(b, b"34", 0).unwrap();
+    assert_errno(fs.write(a, b"5", 0), libc::EFBIG);
+    fs.release(a).unwrap();
+    fs.release(b).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(content(&fs.repo, "file"), b"original1234");
+}
+
+#[test]
+fn batch_does_not_publish_unrelated_worktree_edits_or_deletions() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    std::fs::write(fs.root.join("file"), b"private change").unwrap();
+    std::fs::remove_file(fs.root.join("remove")).unwrap();
+    std::fs::write(fs.root.join("secret"), b"local only").unwrap();
+    write(fs, "/current/public", b"accepted");
+    fs.commit().unwrap();
+    push(&fs.repo, &fs.config).unwrap();
+    assert_eq!(content(&f.remote, "file"), b"original");
+    assert_eq!(content(&f.remote, "remove"), b"remove");
+    assert!(!exists(&f.remote, "secret"));
+    assert_eq!(content(&f.remote, "public"), b"accepted");
+    assert_eq!(
+        std::fs::read(fs.root.join("file")).unwrap(),
+        b"private change"
+    );
+    assert!(!fs.root.join("remove").exists());
+}
+
+#[test]
+fn staged_external_changes_are_preserved_for_recovery() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    std::fs::write(fs.root.join("file"), b"staged").unwrap();
+    let mut index = fs.repo.index().unwrap();
+    index.add_path(Path::new("file")).unwrap();
+    index.write().unwrap();
+    write(fs, "/current/public", b"accepted");
+    assert!(fs.commit().is_err());
+    assert_eq!(content(&fs.repo, "file"), b"original");
+    assert!(!fs.batch.is_empty());
+    index.read(true).unwrap();
+    let staged = index.get_path(Path::new("file"), 0).unwrap();
+    assert_eq!(fs.repo.find_blob(staged.id).unwrap().content(), b"staged");
+}
+
+#[test]
+fn write_then_unlink_updates_surviving_hard_link() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    fs.link("/current/file".as_ref(), "/current/copy".as_ref())
+        .unwrap();
+    fs.commit().unwrap();
+    write(fs, "/current/copy", b"changed");
+    fs.unlink("/current/copy".as_ref()).unwrap();
+    fs.commit().unwrap();
+    assert!(!exists(&fs.repo, "copy"));
+    assert_eq!(content(&fs.repo, "file"), b"changed");
+}
+
+#[test]
+fn explicit_clone_reserves_an_empty_checkout_and_unlocks_on_error() {
+    let f = fixture("");
+    let mut cfg = (*f.fs.config).clone();
+    let path = f._tmp.path().join("reserved");
+    std::fs::create_dir(&path).unwrap();
+    cfg.repo = Some(path.clone());
+    let reservation = std::fs::File::open(&path).unwrap();
+    reservation.try_lock().unwrap();
+    assert!(Checkout::clone(&cfg).is_err());
+    assert!(path.read_dir().unwrap().next().is_none());
+    drop(reservation);
+    cfg.branch = "missing".into();
+    assert!(Checkout::clone(&cfg).is_err());
+    cfg.branch = "main".into();
+    let (_checkout, repo) = Checkout::clone(&cfg).unwrap();
+    assert_eq!(content(&repo, "file"), b"original");
+}
+
+#[test]
 fn ignore_rules_and_symlink_boundaries() {
     let mut f = fixture("hard_ignore=*.secret|internal");
     let fs = &mut f.fs;
@@ -351,6 +440,9 @@ fn ignore_rules_and_symlink_boundaries() {
         ".git/config",
         ".GIT/index",
         ".gitmodules",
+        ".GITMODULES",
+        ".KeeP",
+        "file.KEEP",
         "test.tmp",
         "data.secret",
         "internal",
@@ -382,6 +474,7 @@ fn ignore_rules_and_symlink_boundaries() {
     );
     assert_errno(fs.chmod("/current/link".as_ref(), 0o755), libc::ELOOP);
     fs.mkdir("/current/sub".as_ref(), 0o755).unwrap();
+    assert_errno(fs.stat("/current/sub/.KEEP".as_ref()), libc::ENOENT);
     fs.symlink("../file".as_ref(), "/current/sub/link".as_ref())
         .unwrap();
     fs.commit().unwrap();

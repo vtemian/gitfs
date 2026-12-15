@@ -49,6 +49,7 @@ Close open files and leave the mount point. Use Ctrl-C in the foreground, `fuser
 If the final push or commit fails, inspect the path in the error or log. Preserve a copy before resolving divergent histories. These commands show pending work, including any edits that did not reach a commit.
 
 ```sh
+checkout="$work/checkout"
 git -C "$checkout" status --short
 git -C "$checkout" diff HEAD
 git -C "$checkout" log --oneline --branches --not --remotes

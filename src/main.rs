@@ -19,7 +19,12 @@ fn run() -> Result<()> {
     logging::init(&cfg)?;
     let cfg = Arc::new(cfg);
     let (checkout, repo) = Checkout::clone(&cfg)?;
-    let fs = Filesystem::new(repo, cfg.clone())?;
+    let fs = Filesystem::new(repo, cfg.clone()).with_context(|| {
+        format!(
+            "filesystem initialization failed, checkout retained at {}",
+            checkout.path.display()
+        )
+    })?;
     fuse::mount(fs, &cfg).with_context(|| {
         format!(
             "mount stopped, checkout retained at {}",
@@ -37,6 +42,7 @@ fn main() -> std::process::ExitCode {
     } else {
         0
     };
+    log::logger().flush();
     #[cfg(target_os = "macos")]
     if fuse::loaded() {
         // macFUSE 2.9 can call CFRelease(NULL) in its process destructor

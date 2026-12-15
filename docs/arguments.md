@@ -51,4 +51,4 @@ The legacy spellings `commiter_name`, `commiter_email`, `key` and `fetch_delay` 
 | `debug` | false | Enable verbose FUSE diagnostics and debug logging. FUSE runs in the foreground |
 | `log` | syslog | System log, a daily rotated file, or `-` for stdout in foreground mode |
 | `log_level` | warning | error, warning, info or debug |
-| `sentry_dsn` | SENTRY_DSN environment variable | Optional asynchronous error reporting. An empty value disables it |
+| `sentry_dsn` | SENTRY_DSN environment variable | Send fixed error categories and the GitFS version asynchronously. Detailed messages stay local. An empty value disables reporting |

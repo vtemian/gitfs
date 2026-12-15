@@ -15,7 +15,7 @@ The standard tests use disposable local repositories. They require no credential
 
 For mount changes run `make test-mount` on a host that permits FUSE mounts. The tests in `tests/mount.rs` start the compiled executable in debug mode, verify both directions of synchronization, and check the final push on unmount. They need Git and either fusermount3 or umount. A blocked mount is an unverified integration test.
 
-On macOS with macFUSE 2.9, `make test-protocol` drives the library's debug session through its channel API. It checks request decoding, inode handling, paginated directory reads and the application callbacks without a kernel mount. Set `GITFS_TEST_BUNDLE` to a new absolute file path to retain a verified bundle of the fixture's Git history.
+On macOS with macFUSE 2.9, `make test-protocol` drives the library's debug session through its channel API. It checks request decoding, inode handling, paginated directory reads and the application callbacks without a kernel mount. The hosted macOS jobs skip this check when the library is absent. A green build alone does not establish native ABI coverage. Set `GITFS_TEST_BUNDLE` to a new absolute file path to retain a verified bundle of the fixture's Git history.
 
 The worker, protocol and mounted suites share the workflow in `src/workflow.rs`. It builds a Rust application with a local dependency, creates divergent commits, checks both merge parents and reads historical blobs. It also disconnects the remote, tests retry, reproduces a cross-file build failure and restores the missing function from history. All fixture builds run offline with their own target directories.
 
@@ -29,7 +29,7 @@ To test the working tree from a Mac or Linux workstation, run the following comm
 make test-github-bastion GITFS_GITHUB_REPO=vtemian/gitfs-e2e
 ```
 
-This requires a local GitHub CLI login with permission to manage deploy keys, plus SSH access to `bastion`. Set `GITFS_TEST_HOST` to select another Linux SSH host. The runner needs Docker, OpenSSH, access to GitHub over SSH, and permission to use `/dev/fuse` with `SYS_ADMIN` and an unconfined AppArmor profile. The script uploads the build context, creates a temporary write-enabled deploy key on the runner and registers its public half with GitHub. On exit it revokes that key and removes the temporary directory and image tag. The GitHub CLI token stays on the workstation.
+This requires jq and a local GitHub CLI login with permission to manage deploy keys, plus SSH access to `bastion`. Set `GITFS_TEST_HOST` to select another Linux SSH host. The runner needs Docker, OpenSSH, access to GitHub over SSH, and permission to use `/dev/fuse` with `SYS_ADMIN` and an unconfined AppArmor profile. The script uploads the build context, creates a temporary write-enabled deploy key on the runner and registers its public half with GitHub. On exit it stops the named container, revokes that key and removes the temporary directory and image tag. The GitHub CLI token stays on the workstation.
 
 On a FUSE-capable host with an existing SSH setup, use the direct target instead. Verify GitHub's host keys in `~/.ssh/known_hosts` first. Use an agent or set `GITFS_GITHUB_KEY` to the absolute path of an unencrypted sandbox key for both Git and GitFS.
 

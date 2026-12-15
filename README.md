@@ -14,7 +14,7 @@ Ubuntu packages are maintained in [gitfs-builder](https://github.com/vtemian/git
 
 ### Build from source
 
-Use a current stable Rust toolchain with Cargo, a C compiler and pkg-config. The native Git and TLS dependencies also need development libraries. Linux requires FUSE 3. On macOS install macFUSE and enable its filesystem support.
+Use Rust 1.91 or later with Cargo, a C compiler and pkg-config. The native Git and TLS dependencies also need development libraries. Linux requires FUSE 3. On macOS install macFUSE and enable its filesystem support.
 
 Ubuntu or Debian
 

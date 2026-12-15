@@ -5,9 +5,16 @@ All notable changes to GitFS will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.0.1 - 2026-12-15
+
+- Honor append mode and file limits across concurrent handles. Keep unrelated checkout changes out of commits, including when a tracked hard link changes.
+- Lock explicit checkouts before cloning. Protect case variants of reserved files and report the retained path on initialization failures.
+- Send only fixed error categories to Sentry, allow a bounded shutdown flush and recover from failed log rotation.
+
 ## 2.0.0 - 2026-12-15
 
-- Replaced the application, packaging and tests with Rust and Cargo.
+- **BREAKING** The native Rust executable replaces the Python package. Python imports and virtual environment entry points are no longer available.
+- **BREAKING** Linux release binaries require FUSE 3 and OpenSSL 3. macOS requires macFUSE and the release binaries include OpenSSL.
 - Preserved the gitfs CLI, writable current tree, read-only snapshots and local conflict preference.
 - Explicit checkouts persist and can be reopened after a clean shutdown. Failed final syncs retain local work.
 - Invalid options are rejected. Directory removal requires an empty directory apart from its placeholder.

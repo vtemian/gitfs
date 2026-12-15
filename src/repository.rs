@@ -1,7 +1,7 @@
 use std::{
     collections::HashSet,
     ffi::OsStr,
-    os::unix::ffi::OsStrExt,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
 };
 
@@ -109,6 +109,9 @@ impl Checkout {
     }
 
     pub fn clone(cfg: &Config) -> Result<(Self, Repository)> {
+        // Lock the directory itself before checking for an existing checkout.
+        // libgit2 needs an empty destination, so a lock file cannot live in it yet.
+        let reservation;
         let path = if let Some(path) = &cfg.repo {
             ensure!(!path.starts_with(&cfg.mount), "checkout inside mount point");
             std::fs::create_dir_all(path)?;
@@ -117,6 +120,8 @@ impl Checkout {
                 !cfg.mount.starts_with(&path) && !path.starts_with(&cfg.mount),
                 "checkout and mount point must not overlap"
             );
+            reservation = std::fs::File::open(&path)?;
+            reservation.try_lock().context("repo_path already in use")?;
             if path.read_dir()?.next().is_some() {
                 return Self::reopen(path, cfg);
             }
@@ -220,12 +225,19 @@ pub fn push(repo: &Repository, cfg: &Config) -> Result<()> {
 #[derive(Default)]
 pub struct Batch {
     paths: HashSet<PathBuf>,
+    links: HashSet<(u64, u64)>,
     added: usize,
     removed: usize,
     first: Option<String>,
 }
 
 impl Batch {
+    pub fn track_links(&mut self, metadata: &std::fs::Metadata) {
+        if metadata.is_file() && metadata.nlink() > 1 {
+            self.links.insert((metadata.dev(), metadata.ino()));
+        }
+    }
+
     pub fn change(&mut self, add: Option<&Path>, remove: Option<&Path>, message: String) {
         self.first = self.is_empty().then_some(message);
         if let Some(path) = add {
@@ -262,9 +274,27 @@ impl Batch {
         }
         let mut index = repo.index()?;
         index.read(true)?;
-        // Only gitfs writes to the private checkout. Refresh all tracked paths
-        // together so a directory move or a write through a hard link is atomic.
-        index.update_all(["*"], None)?;
+        let head = repo.head()?.peel_to_commit()?;
+        let root = repo.workdir().context("missing checkout")?;
+        let touched = |path: &Path| path.ancestors().any(|parent| self.paths.contains(parent));
+        let tracked = |path: &Path| {
+            touched(path)
+                || (!self.links.is_empty()
+                    && root
+                        .join(path)
+                        .symlink_metadata()
+                        .is_ok_and(|m| self.links.contains(&(m.dev(), m.ino()))))
+        };
+        // Refuse to publish or discard changes staged by another process.
+        let staged = repo.diff_tree_to_index(Some(&head.tree()?), Some(&index), None)?;
+        ensure!(
+            staged
+                .deltas()
+                .all(|d| d.new_file().path().is_some_and(tracked)),
+            "checkout has unrelated staged changes"
+        );
+        // Include tracked aliases of changed inodes, even after an unlink.
+        index.update_all(["*"], Some(&mut |path, _| i32::from(!tracked(path))))?;
         // Check ignores when accepting mutations. A subsequent .gitignore edit
         // in this batch must not silently discard already accepted writes or
         // the .keep files of renamed directories. Don't sweep unrelated files
@@ -272,13 +302,9 @@ impl Batch {
         index.add_all(
             ["*"],
             IndexAddOption::FORCE,
-            Some(&mut |path, _| {
-                let touched = path.ancestors().any(|parent| self.paths.contains(parent));
-                i32::from(!touched)
-            }),
+            Some(&mut |path, _| i32::from(!touched(path))),
         )?;
         let tree = repo.find_tree(index.write_tree()?)?;
-        let head = repo.head()?.peel_to_commit()?;
         index.write()?;
         if tree.id() != head.tree_id() {
             let sig = Signature::now(&cfg.name, &cfg.email)?;

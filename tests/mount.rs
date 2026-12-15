@@ -32,6 +32,7 @@ fn cli() {
 struct Mounted {
     child: Child,
     mount: PathBuf,
+    unmounted: bool,
     timeout: Duration,
 }
 
@@ -70,6 +71,7 @@ impl Mounted {
 
     fn finish(mut self) {
         self.unmount().expect("failed to unmount gitfs");
+        self.unmounted = true;
         // The mount can disappear before the worker finishes its final push.
         let start = Instant::now();
         loop {
@@ -89,8 +91,10 @@ impl Mounted {
 
 impl Drop for Mounted {
     fn drop(&mut self) {
-        if let Ok(None) = self.child.try_wait() {
+        if !self.unmounted {
             let _ = self.unmount();
+        }
+        if let Ok(None) = self.child.try_wait() {
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
@@ -122,7 +126,15 @@ fn roundtrip(project: &Project) {
     assert!(fs::write(snapshot.join("seed"), "illegal").is_err());
     assert!(!current.join(".git").exists());
     fs::create_dir(current.join("new dir")).unwrap();
-    fs::write(current.join("new dir/edited"), "mounted").unwrap();
+    use std::io::Write;
+    let edited = current.join("new dir/edited");
+    let mut file = fs::File::create(&edited).unwrap();
+    file.write_all(b"mount").unwrap();
+    let mut append = fs::OpenOptions::new().append(true).open(&edited).unwrap();
+    append.write_all(b"ed").unwrap();
+    drop(append);
+    drop(file);
+    assert_eq!(fs::read(&edited).unwrap(), b"mounted");
     m.until(|| {
         project.refresh();
         git(&project.remote, &["ls-tree", "-r", "--name-only", "main"])
@@ -164,6 +176,7 @@ impl Mounted {
         Self {
             child: cmd.spawn().unwrap(),
             mount: project.mount.clone(),
+            unmounted: false,
             timeout,
         }
     }

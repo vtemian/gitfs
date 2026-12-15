@@ -7,7 +7,7 @@ use std::{
     collections::HashMap,
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
-    io,
+    io::{self, Write},
     os::unix::{
         ffi::{OsStrExt, OsStringExt},
         fs::{DirBuilderExt, FileExt, OpenOptionsExt, PermissionsExt},
@@ -62,6 +62,7 @@ enum Handle {
         file: File,
         path: PathBuf,
         writable: bool,
+        append: bool,
         dirty: Option<String>,
     },
     Snapshot(Arc<[u8]>),
@@ -168,7 +169,7 @@ impl Filesystem {
         let mut full = self.root.clone();
         let mut parts = relative.iter().peekable();
         while let Some(part) = parts.next() {
-            if part.as_bytes().eq_ignore_ascii_case(b".git") || part == ".keep" {
+            if part.eq_ignore_ascii_case(".git") || part.eq_ignore_ascii_case(".keep") {
                 return Err(errno(libc::ENOENT));
             }
             full.push(part);
@@ -194,10 +195,12 @@ impl Filesystem {
             _ => return Err(errno(libc::EROFS)),
         };
         let full = self.local(relative)?;
-        if relative
-            .iter()
-            .any(|p| p.as_bytes().ends_with(b".keep") || p.as_bytes().ends_with(b".gitmodules"))
-            || self.submodules.iter().any(|p| relative.starts_with(p))
+        if relative.iter().any(|p| {
+            let name = p.as_bytes();
+            [b".keep".as_slice(), b".gitmodules"].iter().any(|suffix| {
+                name[name.len().saturating_sub(suffix.len())..].eq_ignore_ascii_case(suffix)
+            })
+        }) || self.submodules.iter().any(|p| relative.starts_with(p))
             || self.hard_ignore.iter().any(|pat| {
                 relative.ancestors().any(|p| {
                     pat.matches_path(p)
@@ -261,12 +264,13 @@ impl Filesystem {
                 let mut names = Vec::new();
                 for item in full.read_dir()? {
                     let name = item?.file_name();
-                    if name != ".git"
-                        && name != ".keep"
-                        && !(overlay && name == OsStr::new(&self.config.history))
+                    if name.eq_ignore_ascii_case(".git")
+                        || name.eq_ignore_ascii_case(".keep")
+                        || (overlay && name == OsStr::new(&self.config.history))
                     {
-                        names.push(name);
+                        continue;
                     }
+                    names.push(name);
                 }
                 if overlay {
                     names.push(self.config.history.clone().into());
@@ -306,7 +310,9 @@ impl Filesystem {
             let mut opts = OpenOptions::new();
             opts.read(access != libc::O_WRONLY)
                 .write(writable)
-                .custom_flags(libc::O_NOFOLLOW | (flags & (libc::O_SYNC | libc::O_NONBLOCK)))
+                .custom_flags(
+                    libc::O_NOFOLLOW | (flags & (libc::O_SYNC | libc::O_NONBLOCK | libc::O_APPEND)),
+                )
                 .truncate(flags & libc::O_TRUNC != 0);
             if let Some(mode) = create {
                 opts.create_new(true).mode(mode & 0o777);
@@ -318,6 +324,7 @@ impl Filesystem {
             let dirty = if create.is_some() {
                 Some(format!("Created /{}", relative.display()))
             } else if flags & libc::O_TRUNC != 0 {
+                self.batch.track_links(&file.metadata()?);
                 Some(format!("Update /{}", relative.display()))
             } else {
                 None
@@ -326,6 +333,7 @@ impl Filesystem {
                 file,
                 path: relative.into(),
                 writable,
+                append: flags & libc::O_APPEND != 0,
                 dirty,
             }
         };
@@ -347,22 +355,14 @@ impl Filesystem {
         }
     }
 
-    fn check_size(&self, len: u64) -> io::Result<()> {
-        if self.config.max_size > 0 && len > self.config.max_size || len > i64::MAX as u64 {
+    fn check_size(config: &Config, len: u64) -> io::Result<()> {
+        if config.max_size > 0 && len > config.max_size || len > i64::MAX as u64 {
             return Err(errno(libc::EFBIG));
         }
         Ok(())
     }
 
     pub fn write(&mut self, id: u64, data: &[u8], offset: u64) -> io::Result<usize> {
-        self.check_size(
-            offset
-                .checked_add(data.len() as u64)
-                .ok_or_else(|| errno(libc::EFBIG))?,
-        )?;
-        if self.config.max_offset > 0 && offset > self.config.max_offset {
-            return Err(errno(libc::EFBIG));
-        }
         match self
             .handles
             .get_mut(&id)
@@ -372,9 +372,27 @@ impl Filesystem {
                 file,
                 path,
                 writable: true,
+                append,
                 dirty,
             } => {
-                let n = file.write_at(data, offset)?;
+                let metadata = file.metadata()?;
+                let offset = if *append { metadata.len() } else { offset };
+                Self::check_size(
+                    &self.config,
+                    offset
+                        .checked_add(data.len() as u64)
+                        .ok_or_else(|| errno(libc::EFBIG))?,
+                )?;
+                if self.config.max_offset > 0 && offset > self.config.max_offset {
+                    return Err(errno(libc::EFBIG));
+                }
+                // pwrite does not honor O_APPEND on every supported OS.
+                let n = if *append {
+                    file.write(data)?
+                } else {
+                    file.write_at(data, offset)?
+                };
+                self.batch.track_links(&metadata);
                 *dirty = Some(format!("Update /{}", path.display()));
                 Ok(n)
             }
@@ -425,7 +443,7 @@ impl Filesystem {
 
     pub fn truncate(&mut self, path: &Path, size: u64, handle: Option<u64>) -> io::Result<()> {
         let (p, full) = self.writable(path)?;
-        self.check_size(size)?;
+        Self::check_size(&self.config, size)?;
         if let Some(id) = handle {
             match self.handles.get_mut(&id) {
                 Some(Handle::Working {
@@ -434,17 +452,21 @@ impl Filesystem {
                     dirty,
                     ..
                 }) => {
+                    let metadata = file.metadata()?;
                     file.set_len(size)?;
+                    self.batch.track_links(&metadata);
                     *dirty = Some(format!("Update /{}", p.display()));
                 }
                 _ => return Err(errno(libc::EBADF)),
             }
         } else {
-            OpenOptions::new()
+            let file = OpenOptions::new()
                 .write(true)
                 .custom_flags(libc::O_NOFOLLOW)
-                .open(full)?
-                .set_len(size)?;
+                .open(full)?;
+            let metadata = file.metadata()?;
+            file.set_len(size)?;
+            self.batch.track_links(&metadata);
             self.record(Some(p), None, format!("Update /{}", p.display()));
         }
         Ok(())
@@ -575,10 +597,12 @@ impl Filesystem {
         if !matches!(mode, 0o644 | 0o755) {
             return Err(errno(libc::EINVAL));
         }
-        if full.symlink_metadata()?.is_symlink() {
+        let metadata = full.symlink_metadata()?;
+        if metadata.is_symlink() {
             return Err(errno(libc::ELOOP));
         }
         fs::set_permissions(full, fs::Permissions::from_mode(mode))?;
+        self.batch.track_links(&metadata);
         self.record(
             Some(p),
             None,

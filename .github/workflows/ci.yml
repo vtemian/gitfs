@@ -36,6 +36,14 @@ jobs:
           echo "OPENSSL_STATIC=1" >> "$GITHUB_ENV"
       - run: make verify-lint
       - run: make test
+      - name: Check the native macFUSE protocol when the runtime is installed
+        if: runner.os == 'macOS'
+        run: |
+          if test -r /usr/local/lib/libfuse.2.dylib; then
+            make test-protocol
+          else
+            echo "::notice::macFUSE unavailable. This job checks the build and standard tests only."
+          fi
       - name: Mount a local bare repository and check two-way synchronization
         if: runner.os == 'Linux'
         timeout-minutes: 5

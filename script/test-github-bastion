@@ -5,6 +5,7 @@ set -euo pipefail
 repo=${GITFS_GITHUB_REPO:?Set GITFS_GITHUB_REPO=owner/repo to a dedicated GitHub sandbox}
 [[ $repo =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_-][a-zA-Z0-9._-]*$ ]] || exit 2
 host=${GITFS_TEST_HOST:-bastion}
+command -v jq >/dev/null || { echo "jq is required for deploy key cleanup" >&2; exit 1; }
 runner() { ssh -o BatchMode=yes -o ConnectTimeout=15 "$host" "$@"; }
 
 gh api --hostname github.com "repos/$repo" --jq '.permissions.admin' | grep -qx true || {
@@ -14,10 +15,33 @@ gh api --hostname github.com "repos/$repo" --jq '.permissions.admin' | grep -qx 
 dir=$(runner 'mktemp -d /var/tmp/gitfs-e2e.XXXXXXXX')
 [[ $dir =~ ^/var/tmp/gitfs-e2e\.[a-zA-Z0-9]{8}$ ]] || exit 1
 tag="gitfs-e2e:${dir##*.}"
+container="gitfs-e2e-${dir##*.}"
 key_id=
+key_requested=0
+test_started=0
 cleanup() {
     local rc=$?
-    if [[ -n $key_id ]]; then
+    trap '' INT TERM HUP
+    if ((test_started)); then
+        runner "if docker container inspect '$container' >/dev/null 2>&1; then docker rm -f '$container'; fi" </dev/null || rc=1
+    fi
+    # GitHub may have created the key even when the POST response was lost.
+    # Only revoke a key matching both our unique title and public key.
+    if ((key_requested)) && [[ ! $key_id =~ ^[0-9]+$ ]]; then
+        local attempt
+        for attempt in 1 2 3; do
+            key_id=$(gh api --hostname github.com --paginate "repos/$repo/keys" |
+                jq -r --arg title "$tag" --arg key "$public_key" \
+                '.[] | select(.title == $title and (.key | split(" ")[0:2]) == ($key | split(" ")[0:2])) | .id') || key_id=
+            [[ $key_id =~ ^[0-9]+$ ]] && break
+            sleep "$attempt"
+        done
+        if [[ ! $key_id =~ ^[0-9]+$ ]]; then
+            echo "Could not confirm deploy key cleanup for $tag in $repo" >&2
+            rc=1
+        fi
+    fi
+    if [[ $key_id =~ ^[0-9]+$ ]]; then
         gh api --hostname github.com -X DELETE "repos/$repo/keys/$key_id" || {
             echo "Could not revoke deploy key $key_id in $repo" >&2
             rc=1
@@ -35,11 +59,13 @@ COPYFILE_DISABLE=1 tar --format=ustar -cf - Dockerfile.test .dockerignore Makefi
 runner "cd '$dir' && mkdir ssh && ssh-keygen -q -t ed25519 -N '' -C '$tag' -f ssh/id_ed25519"
 gh api --hostname github.com meta --jq '.ssh_keys[] | "github.com " + .' |
     runner "cat > '$dir/ssh/known_hosts'"
-key_id=$(runner "cat '$dir/ssh/id_ed25519.pub'" |
-    gh api --hostname github.com --method POST "repos/$repo/keys" -f title="$tag" -F key=@- -F read_only=false --jq .id)
+public_key=$(runner "cat '$dir/ssh/id_ed25519.pub'")
+key_requested=1
+key_id=$(gh api --hostname github.com --method POST "repos/$repo/keys" -f title="$tag" -f key="$public_key" -F read_only=false --jq .id)
 [[ $key_id =~ ^[0-9]+$ ]] || exit 1
 
-runner "docker run --rm --device=/dev/fuse --cap-add=SYS_ADMIN --security-opt apparmor=unconfined \
+test_started=1
+runner "docker run --name '$container' --rm --device=/dev/fuse --cap-add=SYS_ADMIN --security-opt apparmor=unconfined \
     --mount type=bind,src=$dir/ssh,dst=/root/.ssh,readonly \
     -e GITFS_GITHUB_REPO='$repo' -e GITFS_GITHUB_KEY=/root/.ssh/id_ed25519 \
     -e CARGO_NET_OFFLINE=true '$tag' timeout -k 10s 480s make test-github"
