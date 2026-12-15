@@ -6,13 +6,29 @@ GitFS mounts a Git branch as a filesystem. Edit files under `current/` to create
 
 The application and tests are written in Rust. Git operations use the `git2` bindings to libgit2. Mounting uses the system FUSE runtime. The original implementation was developed by [Presslabs](https://www.presslabs.com/).
 
+[![Watch GitFS 2.0.1 mount WordPress and push a theme edit to GitHub (90 seconds)](recordings/gitfs-2.0.1.png)](recordings/GitFS-2.0.1.mp4?raw=true)
+
+[Watch the release video](recordings/GitFS-2.0.1.mp4?raw=true) · [Full terminal recording](recordings/wordpress.cast) · [WordPress commits](https://github.com/vtemian/WordPress/commits/gitfs-demo-search/)
+
+The 90-second video opens with the benchmarks. At **0:30**, GitFS mounts WordPress from GitHub. At **0:49**, a second checkout verifies the two commits that added a search block to Twenty Twenty-Five. At **0:57**, the demo walks the `history/` tree and reads the original header.
+
 ## WordPress benchmarks
 
-On the full WordPress history, GitFS 2.0.1 read 12 revisions of `wp-includes/version.php` in **10.39 ms**. Python took **333.22 ms**. A two-file theme edit through local push took **480.98 ms** in Rust and **2,831.62 ms** in Python. The Rust release also took **1.81× as long** for 1,024 metadata lookups.
+GitFS 2.0.1 read 12 historical versions of `wp-includes/version.php` **32.07× faster** than the Python release. Metadata lookups took **1.81× as long** with the Rust release’s zero entry and attribute cache timeouts.
 
-These are medians from ten alternating pairs on Ubuntu with real FUSE mounts and fresh local bare remotes. The seed contains 55,162 commits and 5,359 files. The push includes a 300 ms quiet period. The GitHub demonstration below uses a live network connection and separate synchronization settings.
+| Workload | Python 1.0.0 | Rust 2.0.1 | Rust vs. Python |
+|---|---:|---:|---:|
+| Read 12 historical versions | 333.22 ms | 10.39 ms | **32.07× faster** |
+| Read 32 MiB sequentially, warm cache | 336.52 ms | 93.48 ms | 3.60× faster |
+| Edit two theme files, commit and push locally | 2,831.62 ms | 480.98 ms | 5.89× faster |
+| Clone and mount through first read | 3,635.58 ms | 3,056.15 ms | 1.19× faster |
+| Unmount through process exit | 747.46 ms | 421.45 ms | 1.77× faster |
+| Peak resident memory | 262.15 MiB | 208.09 MiB | 21% less |
+| Look up metadata for 1,024 files | 215.49 ms | 389.87 ms | **1.81× as long** |
 
-[Benchmark PNG](benchmarks/WordPress.png) · [Raw trials](benchmarks/wordpress.csv) · [All workloads, p95, throughput and limitations](BENCHMARKS.md) · [Rust harness](benchmarks/fuse.rs)
+These medians come from ten alternating pairs of Linux FUSE mounts on one Ubuntu host. Each run used a fresh local copy of the same WordPress repository with **55,162 commits and 5,359 files**. The push includes a 300 ms quiet period. The demo uses GitHub, while the timed runs use local Git remotes to exclude network latency.
+
+[Benchmark chart (PNG)](benchmarks/WordPress.png) · [Raw trials (CSV)](benchmarks/wordpress.csv) · [Methodology, p95 and throughput](BENCHMARKS.md) · [Rust harness](benchmarks/fuse.rs)
 
 ## Build and install
 
