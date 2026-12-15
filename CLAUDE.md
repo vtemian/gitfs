@@ -37,85 +37,25 @@ git push -u origin HEAD  # Push current branch to remote
 
 ## Project Overview
 
-GitFS is a Python FUSE (Filesystem in Userspace) filesystem that integrates with Git repositories. It allows mounting remote repositories as local filesystems where file changes are automatically committed and synchronized with the remote.
+GitFS is a Rust filesystem for a writable Git branch and historical snapshots. See [the architecture notes](docs/how-it-works.md) and [contributor workflow](CONTRIBUTING.md).
 
-## Development Commands
+## Development commands
 
-### Testing
-- **Run all tests**: `make test` (sets up test environment and runs pytest with coverage)
-- **Test environment setup**: `make testenv` (creates virtual environment and installs test dependencies)
-- **Clean test artifacts**: `make clean` (removes build and test directories)
+- `make format` runs rustfmt.
+- `make verify-lint` checks formatting and runs Clippy with warnings denied.
+- `make test` runs Rust tests against temporary repositories without kernel privileges.
+- `make test-mount` starts the executable and mounts a disposable repository using the host FUSE runtime.
+- `make all` builds `target/release/gitfs`.
+- `make docs` builds private module documentation with rustdoc.
 
-### Code Quality
-- **Format code**: `make format` (runs ruff formatter with Python 3.11+ compatibility)
-- **Lint code**: `make lint` (checks code formatting with ruff)
-- **Verify formatting**: `make verify-lint` (ensures code is properly formatted)
+## Code map
 
-### Building
-- **Build executable**: `make all` (creates build/gitfs executable using pex)
-- **Install**: `make install` (installs to /usr/local/bin)
+- `src/config.rs` and `src/logging.rs` handle CLI options and diagnostics.
+- `src/fuse.rs` owns the Linux FUSE 3 and macFUSE callback boundary.
+- `src/fs.rs` handles path routing, metadata, handles, and working tree mutations.
+- `src/history.rs` indexes reachable commits and reads immutable Git trees.
+- `src/repository.rs` handles transport, checkout, staging, commits, and conflict resolution.
+- `src/worker.rs` schedules sync and coordinates shutdown.
+- `src/tests.rs` exercises filesystem and Git behavior. `tests/mount.rs` tests the CLI and the actual mount.
 
-### Documentation
-- **Build docs**: `make docs` (builds MkDocs documentation)
-
-## Architecture
-
-### Core Components
-
-**Filesystem Views** (`gitfs/views/`):
-- `IndexView`: Root view exposing `current/` and `history/` directories
-- `CurrentView`: Read-write view of working directory with git staging
-- `HistoryView`: Read-only hierarchical view organized by date (YYYY-MM-DD)
-- `CommitView`: Read-only view of specific commits via `history/date/time-hash` paths
-- `ReadOnlyView`/`PassthroughView`: Base classes for filesystem operations
-
-**Background Workers** (`gitfs/worker/`):
-- `FetchWorker`: Periodic `git fetch` operations with configurable timeouts
-- `SyncWorker`: Commit batching, merging, and push operations with retry logic
-- `CommitQueue`: Thread-safe queue for batching filesystem operations into commits
-
-**Caching System** (`gitfs/cache/`):
-- `LRUCache`: Thread-safe LRU cache with size limits
-- `CommitCache`: Specialized cache for git commits organized by date
-- Decorators for method-level caching
-
-**Repository Interface** (`gitfs/repository.py`):
-- Central git operations facade wrapping pygit2
-- Handles cloning, branching, commits, and synchronization
-
-**Routing System** (`gitfs/routes.py`, `gitfs/router.py`):
-- URL-based view routing with regex pattern matching
-- Caches view instances to avoid repeated instantiation
-
-### Key Decorators (`gitfs/utils/decorators/`)
-
-- `@write_operation`: Ensures write safety and tracks active writers
-- `@not_in`: Validates operations against gitignore patterns
-- `@retry`: Exponential backoff for failed operations
-- `@lru_cache`: Method-level LRU caching
-
-### Data Flow
-
-**Read Operations**: Path → Router → View → Repository/Cache → FUSE Response
-**Write Operations**: Write → Validation → Filesystem → Git Staging → Commit Queue → Background Sync
-
-## Testing Structure
-
-- **Unit tests**: `tests/` mirrors `gitfs/` structure
-- **Integration tests**: `tests/integrations/` tests complete filesystem operations
-- **Test fixtures**: Uses temporary git repositories and mount points
-- **Coverage**: Configured in `.coveragerc` with pytest-cov
-
-## Development Setup
-
-The test system uses:
-- Temporary directories for git repositories and mount points
-- Background GitFS process managed via PID file
-- Clean teardown with forced unmounting
-
-## Key Dependencies
-
-- `mfusepy`: FUSE bindings for Python (FUSE3 compatible)
-- `pygit2>=1.18.0`: Git operations via libgit2 v1.8.1
-- `atomiclong`: Thread-safe counters
-- `sentry-sdk`: Error reporting (Sentry)
+Use an isolated local bare repository for integration work. Avoid logging credentials. Keep network operations outside the filesystem mutex and retain the checkout when a final push fails.

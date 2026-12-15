@@ -1,0 +1,408 @@
+use std::{
+    collections::HashSet,
+    ffi::OsStr,
+    os::unix::ffi::OsStrExt,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context, Result, ensure};
+use git2::{
+    Cred, CredentialType, Error, FetchOptions, IndexAddOption, MergeOptions, Oid, PushOptions,
+    RemoteCallbacks, Repository, Signature,
+    build::{CheckoutBuilder, RepoBuilder},
+};
+
+use crate::config::{Config, Credentials};
+
+impl Credentials {
+    fn callbacks(&self) -> RemoteCallbacks<'_> {
+        let mut cb = RemoteCallbacks::new();
+        let mut attempts = 0;
+        cb.credentials(move |url, user, types| {
+            attempts += 1;
+            if attempts > 4 {
+                return Err(Error::from_str("authentication failed"));
+            }
+            let ssh = if self.ssh_user.is_empty() {
+                user.unwrap_or("git")
+            } else {
+                &self.ssh_user
+            };
+            if types.contains(CredentialType::SSH_KEY) {
+                if let Some(key) = &self.ssh_key {
+                    return Cred::ssh_key(ssh, None, key, None);
+                }
+                return Cred::ssh_key_from_agent(ssh);
+            }
+            if types.contains(CredentialType::USER_PASS_PLAINTEXT) {
+                if !self.password.is_empty() {
+                    let name = if self.username.is_empty() {
+                        user.unwrap_or("")
+                    } else {
+                        &self.username
+                    };
+                    return Cred::userpass_plaintext(name, &self.password);
+                }
+                return Cred::credential_helper(&git2::Config::open_default()?, url, user);
+            }
+            if types.contains(CredentialType::USERNAME) {
+                return Cred::username(ssh);
+            }
+            Cred::default()
+        });
+        cb
+    }
+}
+
+/// A checkout survives abnormal termination. Removing it is an explicit last step,
+/// only after the worker reports that all local work is on the remote.
+pub struct Checkout {
+    pub path: PathBuf,
+    temporary: bool,
+    _lock: Option<std::fs::File>,
+}
+
+impl Checkout {
+    fn clean_and_synced(repo: &Repository) -> Result<bool> {
+        let mut status = git2::StatusOptions::new();
+        status.include_ignored(true).include_untracked(true);
+        let head = repo.head()?;
+        let branch = head.shorthand().context("missing local branch")?;
+        let remote = repo.refname_to_id(&format!("refs/remotes/origin/{branch}"))?;
+        Ok(head.is_branch()
+            && head.target() == Some(remote)
+            && repo.statuses(Some(&mut status))?.is_empty())
+    }
+
+    // The marker is created only for dedicated checkouts made by this binary.
+    // Never adopt an arbitrary repository, or merge into a recovery copy.
+    fn reopen(path: PathBuf, cfg: &Config) -> Result<(Self, Repository)> {
+        let lock = std::fs::File::open(path.join(".git/gitfs.lock"))
+            .context("repo_path must be empty or a clean gitfs checkout")?;
+        lock.try_lock().context("repo_path already in use")?;
+        let repo = Repository::open(&path)?;
+        ensure!(
+            repo.workdir().context("bare checkout")?.canonicalize()? == path
+                && repo.find_remote("origin")?.url() == Some(&cfg.remote)
+                && repo.head()?.shorthand() == Some(&cfg.branch),
+            "repo_path belongs to another branch or remote"
+        );
+        ensure!(
+            Self::clean_and_synced(&repo)?,
+            "repo_path contains unsynchronized work, recover it before remounting"
+        );
+        let tracking = repo.refname_to_id(&format!("refs/remotes/origin/{}", cfg.branch))?;
+        let upstream = fetch(&repo, cfg)?;
+        ensure!(
+            upstream == tracking || repo.graph_descendant_of(upstream, tracking)?,
+            "upstream history was rewritten, use a fresh checkout"
+        );
+        integrate(&repo, cfg, upstream)?;
+        Ok((
+            Self {
+                path,
+                temporary: false,
+                _lock: Some(lock),
+            },
+            repo,
+        ))
+    }
+
+    pub fn clone(cfg: &Config) -> Result<(Self, Repository)> {
+        let path = if let Some(path) = &cfg.repo {
+            ensure!(!path.starts_with(&cfg.mount), "checkout inside mount point");
+            std::fs::create_dir_all(path)?;
+            let path = path.canonicalize()?;
+            ensure!(
+                !cfg.mount.starts_with(&path) && !path.starts_with(&cfg.mount),
+                "checkout and mount point must not overlap"
+            );
+            if path.read_dir()?.next().is_some() {
+                return Self::reopen(path, cfg);
+            }
+            path
+        } else {
+            let base = Path::new("/var/lib/gitfs");
+            let mut builder = tempfile::Builder::new();
+            builder.prefix("gitfs-");
+            let tmp = if base.is_dir() {
+                builder.tempdir_in(base).or_else(|_| builder.tempdir())?
+            } else {
+                builder.tempdir()?
+            };
+            let canonical = tmp.path().canonicalize()?;
+            ensure!(
+                !canonical.starts_with(&cfg.mount),
+                "temporary checkout inside mount point"
+            );
+            let _ = tmp.keep();
+            canonical
+        };
+        let mut checkout = Self {
+            path,
+            temporary: cfg.repo.is_none(),
+            _lock: None,
+        };
+        log::info!(
+            "Cloning branch {} into {}",
+            cfg.branch,
+            checkout.path.display()
+        );
+        let mut opts = FetchOptions::new();
+        opts.remote_callbacks(cfg.credentials.callbacks());
+        let repo = RepoBuilder::new()
+            .branch(&cfg.branch)
+            .fetch_options(opts)
+            .clone(&cfg.remote, &checkout.path)
+            .map_err(|e| {
+                if checkout.temporary {
+                    let _ = std::fs::remove_dir_all(&checkout.path);
+                }
+                // Transport messages can contain a password from the URL.
+                anyhow::anyhow!(
+                    "could not clone branch {} ({:?}, {:?})",
+                    cfg.branch,
+                    e.class(),
+                    e.code()
+                )
+            })?;
+        ensure!(repo.head()?.is_branch(), "expected a checked-out branch");
+        if !checkout.temporary {
+            let lock = std::fs::File::create_new(repo.path().join("gitfs.lock"))?;
+            lock.try_lock()?;
+            checkout._lock = Some(lock);
+        }
+        Ok((checkout, repo))
+    }
+
+    pub fn clean(self) -> Result<()> {
+        if self.temporary {
+            let repo = Repository::open(&self.path)?;
+            ensure!(
+                Self::clean_and_synced(&repo)?,
+                "checkout retained at {} because there are unsynchronized changes",
+                self.path.display()
+            );
+            drop(repo);
+            std::fs::remove_dir_all(self.path)?;
+        }
+        Ok(())
+    }
+}
+
+pub fn fetch(repo: &Repository, cfg: &Config) -> Result<Oid> {
+    let mut opts = FetchOptions::new();
+    opts.remote_callbacks(cfg.credentials.callbacks());
+    let reference = format!("refs/remotes/origin/{}", cfg.branch);
+    let spec = format!("+refs/heads/{}:{reference}", cfg.branch);
+    repo.find_remote("origin")?
+        .fetch(&[&spec], Some(&mut opts), None)
+        .map_err(|e| anyhow::anyhow!("fetch failed ({:?}, {:?})", e.class(), e.code()))?;
+    Ok(repo.refname_to_id(&reference)?)
+}
+
+pub fn push(repo: &Repository, cfg: &Config) -> Result<()> {
+    let mut cb = cfg.credentials.callbacks();
+    cb.push_update_reference(|_, reason| match reason {
+        Some(_) => Err(Error::from_str("remote rejected update")),
+        None => Ok(()),
+    });
+    let mut opts = PushOptions::new();
+    opts.remote_callbacks(cb);
+    let name = format!("refs/heads/{}", cfg.branch);
+    repo.find_remote("origin")?
+        .push(&[&format!("{name}:{name}")], Some(&mut opts))
+        .map_err(|e| anyhow::anyhow!("push failed ({:?}, {:?})", e.class(), e.code()))?;
+    log::info!("Pushed {}", cfg.branch);
+    Ok(())
+}
+
+#[derive(Default)]
+pub struct Batch {
+    paths: HashSet<PathBuf>,
+    added: usize,
+    removed: usize,
+    first: Option<String>,
+}
+
+impl Batch {
+    pub fn change(&mut self, add: Option<&Path>, remove: Option<&Path>, message: String) {
+        self.first = self.is_empty().then_some(message);
+        if let Some(path) = add {
+            self.added += 1;
+            self.paths.insert(path.into());
+        }
+        if let Some(path) = remove {
+            self.removed += 1;
+            self.paths.insert(path.into());
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty()
+    }
+
+    fn message(&self) -> String {
+        if let Some(msg) = &self.first {
+            return msg.clone();
+        }
+        let mut msg = format!("Update {} items.", self.paths.len());
+        if self.added > 0 {
+            msg += &format!(" Added {} items.", self.added);
+        }
+        if self.removed > 0 {
+            msg += &format!(" Removed {} items.", self.removed);
+        }
+        msg
+    }
+
+    pub fn commit(&mut self, repo: &Repository, cfg: &Config) -> Result<()> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        let mut index = repo.index()?;
+        index.read(true)?;
+        // Only gitfs writes to the private checkout. Refresh all tracked paths
+        // together so a directory move or a write through a hard link is atomic.
+        index.update_all(["*"], None)?;
+        // Check ignores when accepting mutations. A subsequent .gitignore edit
+        // in this batch must not silently discard already accepted writes or
+        // the .keep files of renamed directories. Don't sweep unrelated files
+        // from an explicit checkout into the commit.
+        index.add_all(
+            ["*"],
+            IndexAddOption::FORCE,
+            Some(&mut |path, _| {
+                let touched = path.ancestors().any(|parent| self.paths.contains(parent));
+                i32::from(!touched)
+            }),
+        )?;
+        let tree = repo.find_tree(index.write_tree()?)?;
+        let head = repo.head()?.peel_to_commit()?;
+        index.write()?;
+        if tree.id() != head.tree_id() {
+            let sig = Signature::now(&cfg.name, &cfg.email)?;
+            let msg = self.message();
+            let id = repo.commit(Some("HEAD"), &sig, &sig, &msg, &tree, &[&head])?;
+            log::info!("Committed {id} {msg}");
+        }
+        *self = Self::default();
+        Ok(())
+    }
+}
+
+/// Resolve entire conflicting files from the local tree, including binary blobs,
+/// symlinks, modes and local deletions. Non-conflicting edits merge normally.
+fn merge_tree(
+    repo: &Repository,
+    local: &git2::Commit<'_>,
+    remote: &git2::Commit<'_>,
+) -> Result<Oid> {
+    let mut options = MergeOptions::new();
+    options.find_renames(false);
+    let mut index = repo.merge_commits(local, remote, Some(&options))?;
+    let conflicts = index.conflicts()?.collect::<Result<Vec<_>, _>>()?;
+    if !conflicts.is_empty() {
+        log::warn!(
+            "Resolving {} conflicts using local versions (local {}, upstream {})",
+            conflicts.len(),
+            local.id(),
+            remote.id()
+        );
+    }
+    for c in conflicts {
+        let entry = c
+            .our
+            .as_ref()
+            .or(c.their.as_ref())
+            .or(c.ancestor.as_ref())
+            .context("empty merge conflict")?;
+        log::debug!(
+            "Conflict at {:?}, {}",
+            OsStr::from_bytes(&entry.path),
+            if c.our.is_some() {
+                "keeping local file"
+            } else {
+                "omitting incoming file"
+            }
+        );
+        for (stage, entry) in [(1, &c.ancestor), (2, &c.our), (3, &c.their)] {
+            if let Some(entry) = entry {
+                index.remove(Path::new(OsStr::from_bytes(&entry.path)), stage)?;
+            }
+        }
+        if let Some(mut ours) = c.our {
+            // In a file/directory collision libgit2 can leave incoming children
+            // at stage zero. Otherwise write_tree silently prefers that tree.
+            index.remove_dir(Path::new(OsStr::from_bytes(&ours.path)), 0)?;
+            ours.flags &= !0x3000; // clear the two index stage bits
+            index.add(&ours)?;
+        }
+    }
+    ensure!(!index.has_conflicts(), "unresolved merge conflicts");
+    Ok(index.write_tree_to(repo)?)
+}
+
+/// Fast-forward or create a two-parent commit. Never force-push over a race.
+pub fn integrate(repo: &Repository, cfg: &Config, upstream: Oid) -> Result<bool> {
+    let mut head = repo.head()?;
+    ensure!(
+        head.shorthand() == Some(&cfg.branch),
+        "checkout changed branches"
+    );
+    let local = head.peel_to_commit()?;
+    if upstream == local.id() {
+        return Ok(false);
+    }
+    let (ahead, behind) = repo.graph_ahead_behind(local.id(), upstream)?;
+    log::debug!(
+        "Syncing {} with {upstream}: {ahead} ahead, {behind} behind",
+        local.id()
+    );
+    if behind == 0 {
+        return Ok(ahead > 0);
+    }
+    let remote = repo.find_commit(upstream)?;
+    let target = if ahead == 0 {
+        upstream
+    } else {
+        repo.merge_base(local.id(), upstream)
+            .context("unrelated histories")?;
+        let tree = repo.find_tree(merge_tree(repo, &local, &remote)?)?;
+        let sig = Signature::now(&cfg.name, &cfg.email)?;
+        let msg = format!("Merge origin/{} into {}", cfg.branch, cfg.branch);
+        repo.commit(None, &sig, &sig, &msg, &tree, &[&local, &remote])?
+    };
+    let next = repo.find_commit(target)?;
+    repo.checkout_tree(next.as_object(), Some(CheckoutBuilder::new().safe()))?;
+    head.set_target(target, "gitfs sync")?;
+    log::info!("Updated checkout to {target}");
+    Ok(ahead > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn temporary_cleanup_checks_for_uncommitted_and_unpushed_data() {
+        let f = crate::tests::fixture("");
+        let mut cfg = (*f.fs.config).clone();
+        for case in ["clean", "ignored", "unpushed"] {
+            cfg.repo = Some(f.fs.root.parent().unwrap().join(case));
+            let (mut checkout, repo) = Checkout::clone(&cfg).unwrap();
+            checkout.temporary = true;
+            let path = checkout.path.clone();
+            if case == "ignored" {
+                std::fs::write(path.join("important.tmp"), b"saved").unwrap();
+            } else if case == "unpushed" {
+                let mut batch = Batch::default();
+                std::fs::write(path.join("file"), b"local").unwrap();
+                batch.change(Some(Path::new("file")), None, "local".into());
+                batch.commit(&repo, &cfg).unwrap();
+            }
+            drop(repo);
+            assert_eq!(checkout.clean().is_ok(), case == "clean");
+            assert_eq!(path.exists(), case != "clean");
+        }
+    }
+}

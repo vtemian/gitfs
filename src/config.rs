@@ -1,0 +1,299 @@
+use std::{
+    env,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use anyhow::{Context, Result, bail, ensure};
+use clap::{ArgAction, Parser};
+use nix::{
+    sys::resource::{Resource, getrlimit, setrlimit},
+    unistd::{Gid, Group, Uid, User, gethostname},
+};
+
+#[derive(Parser)]
+#[command(
+    version,
+    disable_version_flag = true,
+    about,
+    after_help = "Example: gitfs /srv/data.git /mnt/data -o branch=main,foreground=true\nSee docs/arguments.md for mount options."
+)]
+pub struct Cli {
+    #[arg(short='v', long, action=ArgAction::Version)]
+    version: (),
+    remote_url: String,
+    mount_point: PathBuf,
+    /// Comma-separated key=value options. May be repeated.
+    #[arg(short = 'o', value_name = "OPTIONS")]
+    options: Vec<String>,
+}
+
+#[derive(Clone, Default)]
+pub struct Credentials {
+    pub username: String,
+    pub password: String,
+    pub ssh_user: String,
+    pub ssh_key: Option<PathBuf>,
+}
+
+#[derive(Clone)]
+pub struct Config {
+    pub remote: String,
+    pub mount: PathBuf,
+    pub repo: Option<PathBuf>,
+    pub branch: String,
+    pub current: String,
+    pub history: String,
+    pub credentials: Credentials,
+    pub uid: u32,
+    pub gid: u32,
+    pub name: String,
+    pub email: String,
+    pub max_size: u64,
+    pub max_offset: u64,
+    pub max_open_files: Option<u64>,
+    pub ignore: String,
+    pub hard_ignore: Vec<String>,
+    pub cache_size: usize,
+    pub foreground: bool,
+    pub debug: bool,
+    pub allow_root: bool,
+    pub allow_other: bool,
+    pub log: String,
+    pub level: log::LevelFilter,
+    pub sentry: Option<String>,
+    pub fetch: Duration,
+    pub idle_fetch: Duration,
+    pub merge: Duration,
+    pub min_idle: u32,
+}
+
+fn interval(s: &str) -> Result<Duration> {
+    let d = Duration::try_from_secs_f64(s.parse()?)?;
+    ensure!(
+        !d.is_zero() && d.as_secs() <= u32::MAX as u64,
+        "invalid interval"
+    );
+    Ok(d)
+}
+
+fn size(s: &str) -> Result<u64> {
+    let n = s.parse::<f64>()? * 1048576.0;
+    ensure!(
+        n == 0.0 || (1.0..i64::MAX as f64).contains(&n),
+        "invalid size in MiB"
+    );
+    Ok(n as u64)
+}
+
+fn flag(s: &str) -> Result<bool> {
+    match s.to_ascii_lowercase().as_str() {
+        "true" | "1" => Ok(true),
+        "false" | "0" => Ok(false),
+        _ => bail!("expected true or false"),
+    }
+}
+
+fn directory_name(s: &str) -> bool {
+    !matches!(s, "" | "." | ".." | ".keep") && !s.eq_ignore_ascii_case(".git") && !s.contains('/')
+}
+
+impl Cli {
+    pub fn config(self) -> Result<Config> {
+        let uid = Uid::effective();
+        let user = User::from_uid(uid)?.context("unknown user")?;
+        let mut owner = user.name;
+        let mut opts = Config {
+            remote: self.remote_url,
+            mount: self.mount_point,
+            repo: None,
+            branch: "main".into(),
+            current: "current".into(),
+            history: "history".into(),
+            credentials: Credentials::default(),
+            uid: uid.as_raw(),
+            gid: Gid::effective().as_raw(),
+            name: String::new(),
+            email: String::new(),
+            max_size: 10 * 1024 * 1024,
+            max_offset: 0,
+            max_open_files: None,
+            ignore: String::new(),
+            hard_ignore: Vec::new(),
+            cache_size: 800,
+            foreground: false,
+            allow_root: true,
+            allow_other: false,
+            debug: false,
+            log: "syslog".into(),
+            level: log::LevelFilter::Warn,
+            sentry: env::var("SENTRY_DSN").ok().filter(|s| !s.is_empty()),
+            fetch: Duration::from_secs(30),
+            idle_fetch: Duration::from_secs(1800),
+            merge: Duration::from_secs(5),
+            min_idle: 10,
+        };
+        for item in self.options.iter().flat_map(|s| s.split(',')) {
+            let (key, value) = item.split_once('=').context("expected -o key=value")?;
+            match key {
+                "repo_path" => opts.repo = Some(std::path::absolute(value)?),
+                "branch" => opts.branch = value.into(),
+                "current_path" => opts.current = value.into(),
+                "history_path" => opts.history = value.into(),
+                "username" => opts.credentials.username = value.into(),
+                "password" => opts.credentials.password = value.into(),
+                "ssh_user" => opts.credentials.ssh_user = value.into(),
+                "ssh_key" | "key" => opts.credentials.ssh_key = Some(std::path::absolute(value)?),
+                "user" => {
+                    let u = User::from_name(value)?.context("unknown user")?;
+                    opts.uid = u.uid.as_raw();
+                    owner = u.name;
+                }
+                "group" => {
+                    opts.gid = Group::from_name(value)?
+                        .context("unknown group")?
+                        .gid
+                        .as_raw()
+                }
+                "committer_name" | "commiter_name" => opts.name = value.into(),
+                "committer_email" | "commiter_email" => opts.email = value.into(),
+                "max_size" => opts.max_size = size(value)?,
+                "max_offset" => opts.max_offset = size(value)?,
+                "max_open_files" => {
+                    opts.max_open_files = match value {
+                        "-1" => None,
+                        _ => Some(value.parse()?),
+                    };
+                }
+                "cache_size" => opts.cache_size = value.parse()?,
+                "ignore_file" => {
+                    opts.ignore = std::fs::read_to_string(value).context("reading ignore_file")?
+                }
+                "hard_ignore" => {
+                    opts.hard_ignore = value
+                        .split('|')
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                        .collect()
+                }
+                "foreground" => opts.foreground = flag(value)?,
+                "allow_other" => opts.allow_other = flag(value)?,
+                "allow_root" => opts.allow_root = flag(value)?,
+                "debug" => opts.debug = flag(value)?,
+                "log" => opts.log = value.into(),
+                "log_level" => {
+                    opts.level = if value.eq_ignore_ascii_case("warning") {
+                        log::LevelFilter::Warn
+                    } else {
+                        value.parse()?
+                    }
+                }
+                "sentry_dsn" => opts.sentry = (!value.is_empty()).then(|| value.into()),
+                "fetch_timeout" | "fetch_delay" => opts.fetch = interval(value)?,
+                "idle_fetch_timeout" => opts.idle_fetch = interval(value)?,
+                "merge_timeout" => opts.merge = interval(value)?,
+                "min_idle_times" => opts.min_idle = value.parse()?,
+                _ => bail!("unknown mount option {key}"),
+            }
+        }
+        if opts.debug {
+            opts.level = log::LevelFilter::Debug;
+        }
+        if opts.allow_other {
+            opts.allow_root = false;
+        }
+        if opts.name.is_empty() {
+            opts.name = owner.clone();
+        }
+        if opts.email.is_empty() {
+            opts.email = format!("{}@{}", owner, gethostname()?.to_string_lossy());
+        }
+        if opts.credentials.ssh_user.is_empty() {
+            let authority = opts
+                .remote
+                .split_once("://")
+                .map_or(opts.remote.as_str(), |(_, s)| s);
+            if let Some((username, _)) = authority.split('/').next().unwrap_or("").split_once('@') {
+                opts.credentials.ssh_user = username.split(':').next().unwrap_or("").to_owned();
+            }
+        }
+        if opts.credentials.ssh_key.is_none() {
+            let path = env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or(user.dir)
+                .join(".ssh/id_rsa");
+            opts.credentials.ssh_key = path.is_file().then_some(path);
+        }
+        ensure!(git2::Branch::name_is_valid(&opts.branch)?, "invalid branch");
+        ensure!(
+            directory_name(&opts.history)
+                && (directory_name(&opts.current) || opts.current == "/")
+                && opts.current != opts.history,
+            "current_path and history_path must be distinct directory names, or current_path=/"
+        );
+        git2::Signature::now(&opts.name, &opts.email).context("invalid committer")?;
+        Ok(opts)
+    }
+}
+
+impl Config {
+    pub fn prepare(&mut self) -> Result<()> {
+        self.mount = self.mount.canonicalize().context("resolving mount point")?;
+        ensure!(
+            self.mount.read_dir()?.next().is_none(),
+            "mount point must be an empty directory"
+        );
+        if let Some(limit) = self.max_open_files {
+            let (_, hard) = getrlimit(Resource::RLIMIT_NOFILE)?;
+            ensure!(limit > 0 && limit <= hard, "invalid max_open_files");
+            setrlimit(Resource::RLIMIT_NOFILE, limit, hard)?;
+        }
+        if Path::new(&self.remote).exists() {
+            let path = Path::new(&self.remote).canonicalize()?;
+            ensure!(
+                !path.starts_with(&self.mount),
+                "mount point overlaps local remote"
+            );
+            self.remote = path.to_str().context("non-UTF-8 remote")?.into();
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn config(options: &str) -> Result<Config> {
+        Cli::try_parse_from(["gitfs", "-o", options, "git@example.test:org/repo", "/mnt"])?.config()
+    }
+
+    #[test]
+    fn legacy_options_and_credentials() {
+        let c = config("max_size=0.5,debug=True,password=a=b,allow_other=true,commiter_name=Test,merge_timeout=0.1").unwrap();
+        assert_eq!(c.max_size, 524288);
+        assert!(c.allow_other && !c.allow_root && c.debug);
+        assert_eq!(c.credentials.password, "a=b");
+        assert_eq!(c.credentials.ssh_user, "git");
+        assert_eq!(c.name, "Test");
+        assert_eq!(c.merge, Duration::from_millis(100));
+        assert_eq!(c.branch, "main");
+    }
+
+    #[test]
+    fn invalid_options() {
+        for o in [
+            "current_path=history",
+            "current_path=../x",
+            "history_path=/",
+            "branch=..",
+            "fetch_timeout=0",
+            "merge_timeout=NaN",
+            "max_size=-2",
+            "typo=bad",
+            "debug=foo",
+            "bad",
+        ] {
+            assert!(config(o).is_err(), "{o}");
+        }
+    }
+}

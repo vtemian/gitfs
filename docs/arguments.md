@@ -1,45 +1,54 @@
 ---
-title: Arguments
+title: Mount options
 linktitle: Arguments
-description: A list with all arguments for Gitfs
-keywords: [gitfs, arguments, usage]
 menu:
   global:
     weight: 3
 ---
 
-## Using options
+Run `gitfs REMOTE_URL MOUNT_POINT -o key=value,key=value`. Repeat `-o` to supply additional options. Later values override earlier ones. Values can contain equals signs. Commas separate options. Use `true` or `false` for booleans. Unknown options and invalid values are rejected.
 
-In order to use options when mounting gitfs, you need to append the options as an argument when using the mount command like this:
+## Checkout and views
 
-```
--o option1=value1,option2=value2,option3=value3...
-```
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `branch` | `main` | Existing branch to clone, fetch and push |
+| `repo_path` | Temporary | Dedicated checkout. Initially empty or absent. Explicit paths persist and can be reused after a clean shutdown |
+| `current_path` | `current` | Writable directory name. Use `/` to put the working tree at the mount root |
+| `history_path` | `history` | Read-only directory name. This name is reserved at the root, including in root mode |
+| `max_size` | 10 | Maximum resulting write end or truncate length in MiB. Zero disables the limit |
+| `max_offset` | 0 | Maximum write start in MiB. Zero disables the additional offset limit |
+| `cache_size` | 800 | Number of cached snapshot path lookups. Zero disables caching |
+| `ignore_file` | Empty | Extra Git ignore rules loaded at startup |
+| `hard_ignore` | Empty | Additional glob patterns separated by a vertical bar, for example `*.bak&#124;cache` |
+| `max_open_files` | -1 | Process soft file descriptor limit. -1 leaves it unchanged |
 
-## All available options
+## Synchronization and identity
 
-<div class="formated_table col-1-25 col-2-25"></div>
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `committer_name` | User name | Git author and committer name |
+| `committer_email` | user@hostname | Git author and committer email |
+| `merge_timeout` | 5 | Quiet period in seconds before processing writes |
+| `fetch_timeout` | 30 | Active polling interval in seconds |
+| `min_idle_times` | 10 | Number of quiet periods without filesystem requests before idle polling |
+| `idle_fetch_timeout` | 1800 | Idle polling interval in seconds |
+| `username` | URL user | Username for HTTP authentication with a password |
+| `password` | Empty | HTTP password or token. Prefer a Git credential helper to keep secrets out of process arguments |
+| `ssh_user` | URL user or git | SSH login |
+| `ssh_key` | ~/.ssh/id_rsa if present | SSH private key. With no key file configured GitFS uses the SSH agent |
 
-| **Name**             | **Default**                | **Description**                                                                                                                                                                                                                                                                                                       |
-|----------------------|----------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `remote_url`         |                            | the URL of the remote. The accepted formats are: <ul><li>`https://username:password@hostname.com/repo.git` – for HTTP</li><li>`username@hostname.com:repo.git` – for SSH</li></ul>                                                                                                                                    |
-| `branch`             | `master`                   | the branch name to follow                                                                                                                                                                                                                                                                                             |
-| `repo_path`          | `/var/lib/gitfs/repo_path` | the location where the repositories will be cloned                                                                                                                                                                                                                                                                    |
-| `max_size`           | `10MB`                     | the maximum file size in MBs allowed for an individual file. If set to 0, then allow any file size                                                                                                                                                                                                                    |
-| `user`               | `root`                     | the user that will mount the file system                                                                                                                                                                                                                                                                              |
-| `group`              | `root`                     | the group that will mount the file system                                                                                                                                                                                                                                                                             |
-| `commiter_name`     | `user`                     | the name that will be displayed for all the commits                                                                                                                                                                                                                                                                   |
-| `commiter_email`    | `user@FQDN`                | the email that will be displayed for all the commits                                                                                                                                                                                                                                                                  |
-| `merge_timeout`      | `5 sec`                    | the interval between idle state and commits/pushes                                                                                                                                                                                                                                                                    |
-| `fetch_timeout`      | `30 sec`                   | the interval between fetches                                                                                                                                                                                                                                                                                          |
-| `min_idle_times`     | `10`                       | idle cycles until gitfs will go to idle mode                                                                                                                                                                                                                                                                          |
-| `idle_fetch_timeout` | `30 min`                   | the interval between fetches, when in idle mode                                                                                                                                                                                                                                                                       |
-| `log`                | `syslog`                   | the path of the log file. Special name `syslog` will log to the system logger                                                                                                                                                                                                                                         |
-| `log_level`          | `warning`                  | the logging level. One of `error`, `warning`, `info`, `debug`                                                                                                                                                                                                                                                         |
-| `debug`              | `false`                    | the switch that sets the log level to `debug` and also enables FUSE’s debug                                                                                                                                                                                                                                           |
-| `foreground`         | `true`                     | the switch that specifies whether FUSE will work in the foreground or not                                                                                                                                                                                                                                             |
-| `allow_other`        | `true`                     | the switch that overrides the security measure restricting file access to the user mounting the file system. So, all users, including root, can access the files. This option is, by default, only allowed to root, but this restriction can be removed with a configuration option described in the previous section |
-| `allow_root`         | `false`                    | the switch that’s similar to `allow_other` but file access is limited to the user mounting the file system and root. This option and `allow_other` are mutually exclusive                                                                                                                                             |
-| `username`           |                            | the username for HTTP basic auth                                                                                                                                                                                                                                                                                      |
-| `password`           |                            | the password for HTTP basic auth                                                                                                                                                                                                                                                                                      |
-| `key`                | `$HOME/.ssh/id_rsa`        | the path of the SSH private key. **NOTE**: the public key is constructed by appending .pub to this path and the file **MUST** exist                                                                                                                                                                                   |
+The legacy spellings `commiter_name`, `commiter_email`, `key` and `fetch_delay` are accepted. Timeouts accept positive fractional seconds.
+
+## FUSE and logging
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `user`, `group` | Effective user and group | Names used for the ownership displayed by FUSE. Process privileges stay unchanged |
+| `foreground` | false | Keep the mount in this terminal |
+| `allow_root` | true | Allow the mounting user and root |
+| `allow_other` | false | Allow other users subject to kernel permissions. Takes precedence over allow_root |
+| `debug` | false | Enable verbose FUSE diagnostics and debug logging. FUSE runs in the foreground |
+| `log` | syslog | System log, a daily rotated file, or `-` for stdout in foreground mode |
+| `log_level` | warning | error, warning, info or debug |
+| `sentry_dsn` | SENTRY_DSN environment variable | Optional asynchronous error reporting. An empty value disables it |

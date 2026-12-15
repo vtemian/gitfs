@@ -1,77 +1,94 @@
 name: CI
-
 on:
   push:
-    branches: [ master, main ]
+    branches: [main, master]
   pull_request:
-    branches: [ master, main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  lint:
-    name: Code Quality
-    runs-on: ubuntu-latest
-    
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    env:
+      LIBGIT2_NO_PKG_CONFIG: "1"
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-      
-    - name: Install uv
-      uses: astral-sh/setup-uv@v3
-      
-    - name: Set up Python 3.11
-      run: uv python install 3.11
-      
-    - name: Run linting
-      run: make verify-lint
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install 1.94.0 --profile minimal --component rustfmt,clippy
+          rustup default 1.94.0
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fuse3 libssl-dev pkg-config
+      - name: Link OpenSSL statically on macOS
+        if: runner.os == 'macOS'
+        run: |
+          echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+          echo "OPENSSL_STATIC=1" >> "$GITHUB_ENV"
+      - run: make verify-lint
+      - run: make test
+      - name: Mount a local bare repository and check two-way synchronization
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: |
+          sudo modprobe fuse || test -c /dev/fuse
+          sudo chmod a+rw /dev/fuse
+          make test-mount
+      - run: make all
+      - name: Check and archive the release build
+        shell: bash
+        run: |
+          version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')
+          platform=$(rustc -vV | awk '/^host:/ { print $2 }')
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            otool -L target/release/gitfs | tee libraries.txt
+            if grep -Eq '/opt/homebrew/|/usr/local/' libraries.txt; then exit 1; fi
+          fi
+          mkdir dist smoke
+          archive="dist/gitfs-$version-$platform.tar.gz"
+          COPYFILE_DISABLE=1 tar -czf "$archive" LICENSE README.md -C target/release gitfs
+          tar -xzf "$archive" -C smoke
+          test "$(smoke/gitfs --version)" = "gitfs $version"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gitfs-${{ matrix.os }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
 
-  test:
-    name: Test (Python 3.11)
-    runs-on: ubuntu-latest
-    
+  release:
+    needs: rust
+    if: >-
+      github.repository == 'vtemian/gitfs' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'release:'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-      
-    - name: Install uv
-      uses: astral-sh/setup-uv@v3
-      
-    - name: Set up Python 3.11
-      run: uv python install 3.11
-        
-    - name: Install system dependencies
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y \
-          build-essential \
-          software-properties-common \
-          fuse3 \
-          libfuse3-dev \
-          git \
-          libffi-dev \
-          libgit2-dev \
-          python3-pip
-          
-    - name: Configure FUSE
-      run: |
-        sudo chmod 666 /dev/fuse
-        echo 'user_allow_other' | sudo tee -a /etc/fuse.conf > /dev/null
-        sudo chmod 644 /etc/fuse.conf
-        
-    - name: Configure Git
-      run: |
-        git config --global user.email "github-actions@example.com"
-        git config --global user.name "GitHub Actions"
-        git config --global init.defaultBranch main
-        
-    - name: Install Python dependencies
-      run: |
-        uv sync --extra test
-        uv sync --extra dev
-        
-    - name: Set environment variables
-      run: |
-        echo "UV_CACHE_DIR=/tmp/.uv-cache" >> $GITHUB_ENV
-        echo "PYTHON=3.11" >> $GITHUB_ENV
-        
-    - name: Run tests
-      run: make test
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gitfs-*
+          merge-multiple: true
+      - name: Publish four verified binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -- gitfs-*.tar.gz
+          test "$#" -eq 4
+          version=$(cut -d- -f2 <<< "$1")
+          for platform in {x86_64,aarch64}-{unknown-linux-gnu,apple-darwin}; do
+            test -s "gitfs-$version-$platform.tar.gz"
+          done
+          sha256sum "$@" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          gh release create "v$version" "$@" SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "GitFS $version" --generate-notes \
+            --notes "Linux requires FUSE 3 and OpenSSL 3. macOS requires macFUSE. The macOS builds are not notarized."

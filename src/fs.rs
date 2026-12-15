@@ -1,0 +1,610 @@
+use git2::Repository;
+use nix::sys::{
+    stat::{UtimensatFlags, lstat, utimensat},
+    time::TimeSpec,
+};
+use std::{
+    collections::HashMap,
+    ffi::{OsStr, OsString},
+    fs::{self, File, OpenOptions},
+    io,
+    os::unix::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::{DirBuilderExt, FileExt, OpenOptionsExt, PermissionsExt},
+    },
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+    time::Instant,
+};
+
+use crate::{
+    config::Config,
+    history::History,
+    repository::{self, Batch},
+};
+
+pub fn errno(code: i32) -> io::Error {
+    io::Error::from_raw_os_error(code)
+}
+pub fn git_error(e: git2::Error) -> io::Error {
+    if e.code() == git2::ErrorCode::NotFound {
+        return errno(libc::ENOENT);
+    }
+    log::error!("Git object lookup failed: {e}");
+    errno(libc::EIO)
+}
+
+pub fn virtual_stat(mode: libc::mode_t, time: i64) -> libc::stat {
+    // All fields of the system stat record are numeric, including padding.
+    let mut s: libc::stat = unsafe { std::mem::zeroed() };
+    s.st_mode = mode;
+    s.st_nlink = if mode & libc::S_IFMT == libc::S_IFDIR {
+        2
+    } else {
+        1
+    };
+    s.st_mtime = time;
+    s.st_atime = time;
+    s.st_ctime = time;
+    s.st_blksize = 4096;
+    s
+}
+
+#[derive(Debug, PartialEq)]
+enum View<'a> {
+    Root,
+    Current(&'a Path),
+    History(&'a Path),
+}
+
+enum Handle {
+    Working {
+        file: File,
+        path: PathBuf,
+        writable: bool,
+        dirty: Option<String>,
+    },
+    Snapshot(Arc<[u8]>),
+}
+
+pub struct Filesystem {
+    pub config: Arc<Config>,
+    pub repo: Repository,
+    pub root: PathBuf,
+    history: History,
+    mounted: i64,
+    hard_ignore: Vec<glob::Pattern>,
+    submodules: Vec<PathBuf>,
+    handles: HashMap<u64, Handle>,
+    next: u64,
+    pub batch: Batch,
+    pub last_change: Instant,
+    pub last_access: Instant,
+}
+
+impl Filesystem {
+    pub fn new(repo: Repository, config: Arc<Config>) -> anyhow::Result<Self> {
+        let root = repo.workdir().unwrap().to_path_buf();
+        let history = History::new(&repo, config.cache_size)?;
+        let hard_ignore = config
+            .hard_ignore
+            .iter()
+            .map(|p| glob::Pattern::new(p.trim_start_matches('/')))
+            .collect::<Result<_, _>>()?;
+        if !config.ignore.is_empty() {
+            repo.add_ignore_rule(&config.ignore)?;
+        }
+        let mut state = Self {
+            root,
+            repo,
+            config,
+            history,
+            hard_ignore,
+            submodules: vec![],
+            mounted: chrono::Local::now().timestamp(),
+            handles: HashMap::new(),
+            next: 1,
+            batch: Batch::default(),
+            last_change: Instant::now(),
+            last_access: Instant::now(),
+        };
+        state.update_submodules()?;
+        Ok(state)
+    }
+
+    fn update_submodules(&mut self) -> anyhow::Result<()> {
+        self.submodules = self
+            .repo
+            .submodules()?
+            .iter()
+            .map(|s| s.path().to_owned())
+            .collect();
+        Ok(())
+    }
+
+    pub fn busy(&self) -> bool {
+        self.handles
+            .values()
+            .any(|h| matches!(h, Handle::Working { writable: true, .. }))
+    }
+
+    pub fn commit(&mut self) -> anyhow::Result<()> {
+        self.batch.commit(&self.repo, &self.config)?;
+        self.history.refresh(&self.repo)
+    }
+
+    pub fn integrate(&mut self, upstream: git2::Oid) -> anyhow::Result<bool> {
+        let push = repository::integrate(&self.repo, &self.config, upstream)?;
+        self.history.refresh(&self.repo)?;
+        self.update_submodules()?;
+        Ok(push)
+    }
+
+    fn view<'a>(&self, path: &'a Path) -> io::Result<View<'a>> {
+        let path = path.strip_prefix("/").map_err(|_| errno(libc::EINVAL))?;
+        if path
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_)))
+        {
+            return Err(errno(libc::EACCES));
+        }
+        if let Ok(p) = path.strip_prefix(&self.config.history) {
+            return Ok(View::History(p));
+        }
+        if self.config.current == "/" {
+            return Ok(View::Current(path));
+        }
+        if path.as_os_str().is_empty() {
+            return Ok(View::Root);
+        }
+        path.strip_prefix(&self.config.current)
+            .map(View::Current)
+            .map_err(|_| errno(libc::ENOENT))
+    }
+
+    // FUSE supplies normalized paths. Check every parent again because a remote
+    // checkout can replace a directory by a symlink between two kernel requests.
+    fn local(&self, relative: &Path) -> io::Result<PathBuf> {
+        let mut full = self.root.clone();
+        let mut parts = relative.iter().peekable();
+        while let Some(part) = parts.next() {
+            if part.as_bytes().eq_ignore_ascii_case(b".git") || part == ".keep" {
+                return Err(errno(libc::ENOENT));
+            }
+            full.push(part);
+            if parts.peek().is_some() && !full.symlink_metadata()?.is_dir() {
+                return Err(errno(libc::ENOTDIR));
+            }
+            #[cfg(target_os = "macos")]
+            if let Ok(m) = full.symlink_metadata() {
+                // APFS accepts aliases that differ in case or Unicode normalization.
+                use std::os::unix::fs::MetadataExt;
+                if m.is_dir() && m.ino() == self.root.join(".git").symlink_metadata()?.ino() {
+                    return Err(errno(libc::ENOENT));
+                }
+            }
+        }
+        Ok(full)
+    }
+
+    fn writable<'a>(&self, path: &'a Path) -> io::Result<(&'a Path, PathBuf)> {
+        let relative = match self.view(path) {
+            Ok(View::Current(p)) if !p.as_os_str().is_empty() => p,
+            Err(e) if e.raw_os_error() != Some(libc::ENOENT) => return Err(e),
+            _ => return Err(errno(libc::EROFS)),
+        };
+        let full = self.local(relative)?;
+        if relative
+            .iter()
+            .any(|p| p.as_bytes().ends_with(b".keep") || p.as_bytes().ends_with(b".gitmodules"))
+            || self.submodules.iter().any(|p| relative.starts_with(p))
+            || self.hard_ignore.iter().any(|pat| {
+                relative.ancestors().any(|p| {
+                    pat.matches_path(p)
+                        || p.file_name()
+                            .and_then(OsStr::to_str)
+                            .is_some_and(|s| pat.matches(s))
+                })
+            })
+            || self
+                .repo
+                .status_should_ignore(relative)
+                .map_err(git_error)?
+        {
+            return Err(errno(libc::EACCES));
+        }
+        Ok((relative, full))
+    }
+
+    fn record(&mut self, add: Option<&Path>, remove: Option<&Path>, message: String) {
+        self.batch.change(add, remove, message);
+        self.last_change = Instant::now();
+    }
+
+    pub fn stat(&mut self, path: &Path) -> io::Result<libc::stat> {
+        let mut s = match self.view(path)? {
+            View::Root => virtual_stat(libc::S_IFDIR | 0o555, self.mounted),
+            View::History(p) => self.history.stat(&self.repo, p, self.mounted)?,
+            View::Current(p) => lstat(&self.local(p)?)?,
+        };
+        s.st_uid = self.config.uid;
+        s.st_gid = self.config.gid;
+        Ok(s)
+    }
+
+    pub fn access(&mut self, path: &Path, mode: i32) -> io::Result<()> {
+        self.stat(path)?;
+        if mode & libc::W_OK != 0 {
+            match self.view(path)? {
+                View::Current(p) if p.as_os_str().is_empty() => (),
+                _ => {
+                    self.writable(path)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn list(&mut self, path: &Path) -> io::Result<Vec<OsString>> {
+        match self.view(path)? {
+            View::Root => Ok(vec![
+                self.config.current.clone().into(),
+                self.config.history.clone().into(),
+            ]),
+            View::History(p) => self.history.list(&self.repo, p),
+            View::Current(p) => {
+                let full = self.local(p)?;
+                if !full.symlink_metadata()?.is_dir() {
+                    return Err(errno(libc::ENOTDIR));
+                }
+                let overlay = self.config.current == "/" && p.as_os_str().is_empty();
+                let mut names = Vec::new();
+                for item in full.read_dir()? {
+                    let name = item?.file_name();
+                    if name != ".git"
+                        && name != ".keep"
+                        && !(overlay && name == OsStr::new(&self.config.history))
+                    {
+                        names.push(name);
+                    }
+                }
+                if overlay {
+                    names.push(self.config.history.clone().into());
+                }
+                names.sort();
+                Ok(names)
+            }
+        }
+    }
+
+    pub fn readlink(&mut self, path: &Path) -> io::Result<PathBuf> {
+        match self.view(path)? {
+            View::Root => Err(errno(libc::EINVAL)),
+            View::History(p) => {
+                Ok(OsString::from_vec(self.history.blob(&self.repo, p, true)?.to_vec()).into())
+            }
+            View::Current(p) => fs::read_link(self.local(p)?),
+        }
+    }
+
+    pub fn open(&mut self, path: &Path, flags: i32, create: Option<u32>) -> io::Result<u64> {
+        let access = flags & libc::O_ACCMODE;
+        let writable = access != libc::O_RDONLY
+            || create.is_some()
+            || flags & (libc::O_TRUNC | libc::O_CREAT | libc::O_APPEND) != 0;
+        let handle = if !writable && let View::History(p) = self.view(path)? {
+            Handle::Snapshot(self.history.blob(&self.repo, p, false)?)
+        } else {
+            let (relative, full) = if writable {
+                self.writable(path)?
+            } else {
+                let View::Current(p) = self.view(path)? else {
+                    return Err(errno(libc::EISDIR));
+                };
+                (p, self.local(p)?)
+            };
+            let mut opts = OpenOptions::new();
+            opts.read(access != libc::O_WRONLY)
+                .write(writable)
+                .custom_flags(libc::O_NOFOLLOW | (flags & (libc::O_SYNC | libc::O_NONBLOCK)))
+                .truncate(flags & libc::O_TRUNC != 0);
+            if let Some(mode) = create {
+                opts.create_new(true).mode(mode & 0o777);
+            }
+            let file = opts.open(&full)?;
+            if !file.metadata()?.is_file() {
+                return Err(errno(libc::EISDIR));
+            }
+            let dirty = if create.is_some() {
+                Some(format!("Created /{}", relative.display()))
+            } else if flags & libc::O_TRUNC != 0 {
+                Some(format!("Update /{}", relative.display()))
+            } else {
+                None
+            };
+            Handle::Working {
+                file,
+                path: relative.into(),
+                writable,
+                dirty,
+            }
+        };
+        let id = self.next;
+        self.next += 1;
+        self.handles.insert(id, handle);
+        Ok(id)
+    }
+
+    pub fn read(&self, id: u64, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+        match self.handles.get(&id).ok_or_else(|| errno(libc::EBADF))? {
+            Handle::Working { file, .. } => file.read_at(buf, offset),
+            Handle::Snapshot(data) => {
+                let tail = data.get(offset as usize..).unwrap_or_default();
+                let len = buf.len().min(tail.len());
+                buf[..len].copy_from_slice(&tail[..len]);
+                Ok(len)
+            }
+        }
+    }
+
+    fn check_size(&self, len: u64) -> io::Result<()> {
+        if self.config.max_size > 0 && len > self.config.max_size || len > i64::MAX as u64 {
+            return Err(errno(libc::EFBIG));
+        }
+        Ok(())
+    }
+
+    pub fn write(&mut self, id: u64, data: &[u8], offset: u64) -> io::Result<usize> {
+        self.check_size(
+            offset
+                .checked_add(data.len() as u64)
+                .ok_or_else(|| errno(libc::EFBIG))?,
+        )?;
+        if self.config.max_offset > 0 && offset > self.config.max_offset {
+            return Err(errno(libc::EFBIG));
+        }
+        match self
+            .handles
+            .get_mut(&id)
+            .ok_or_else(|| errno(libc::EBADF))?
+        {
+            Handle::Working {
+                file,
+                path,
+                writable: true,
+                dirty,
+            } => {
+                let n = file.write_at(data, offset)?;
+                *dirty = Some(format!("Update /{}", path.display()));
+                Ok(n)
+            }
+            Handle::Working { .. } => Err(errno(libc::EBADF)),
+            Handle::Snapshot(_) => Err(errno(libc::EROFS)),
+        }
+    }
+
+    pub fn flush(&mut self, id: u64, sync: bool, datasync: bool) -> io::Result<()> {
+        let handle = self.handles.get(&id).ok_or_else(|| errno(libc::EBADF))?;
+        if let Handle::Working {
+            file,
+            path,
+            writable: true,
+            ..
+        } = handle
+        {
+            if datasync {
+                file.sync_data()?;
+            } else {
+                file.sync_all()?;
+            }
+            if sync {
+                let p = path.clone();
+                self.record(Some(&p), None, format!("Fsync /{}", p.display()));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn release(&mut self, id: u64) -> io::Result<()> {
+        if let Handle::Working {
+            path,
+            dirty: Some(msg),
+            ..
+        } = self.handles.remove(&id).ok_or_else(|| errno(libc::EBADF))?
+        {
+            self.record(Some(&path), None, msg);
+        }
+        Ok(())
+    }
+
+    pub fn close_all(&mut self) {
+        for id in self.handles.keys().copied().collect::<Vec<_>>() {
+            let _ = self.release(id);
+        }
+    }
+
+    pub fn truncate(&mut self, path: &Path, size: u64, handle: Option<u64>) -> io::Result<()> {
+        let (p, full) = self.writable(path)?;
+        self.check_size(size)?;
+        if let Some(id) = handle {
+            match self.handles.get_mut(&id) {
+                Some(Handle::Working {
+                    file,
+                    writable: true,
+                    dirty,
+                    ..
+                }) => {
+                    file.set_len(size)?;
+                    *dirty = Some(format!("Update /{}", p.display()));
+                }
+                _ => return Err(errno(libc::EBADF)),
+            }
+        } else {
+            OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(full)?
+                .set_len(size)?;
+            self.record(Some(p), None, format!("Update /{}", p.display()));
+        }
+        Ok(())
+    }
+
+    pub fn mkdir(&mut self, path: &Path, mode: u32) -> io::Result<()> {
+        let (p, full) = self.writable(path)?;
+        fs::DirBuilder::new().mode(mode & 0o777).create(&full)?;
+        // Directory-only ignore rules can first match once the directory exists.
+        if let Err(e) = self.writable(path) {
+            let _ = fs::remove_dir(&full);
+            return Err(e);
+        }
+        if let Err(e) = File::create_new(full.join(".keep")) {
+            let _ = fs::remove_dir(&full);
+            return Err(e);
+        }
+        self.record(
+            Some(&p.join(".keep")),
+            None,
+            format!("Create the /{} directory", p.display()),
+        );
+        Ok(())
+    }
+
+    pub fn rmdir(&mut self, path: &Path) -> io::Result<()> {
+        let (p, full) = self.writable(path)?;
+        if !full.symlink_metadata()?.is_dir() {
+            return Err(errno(libc::ENOTDIR));
+        }
+        let mut keep = false;
+        for entry in full.read_dir()? {
+            let entry = entry?;
+            if entry.file_name() != ".keep"
+                || !entry.file_type()?.is_file()
+                || entry.metadata()?.len() != 0
+            {
+                return Err(errno(libc::ENOTEMPTY));
+            }
+            keep = true;
+        }
+        if keep {
+            fs::remove_file(full.join(".keep"))?;
+        }
+        if let Err(e) = fs::remove_dir(&full) {
+            if keep {
+                let _ = File::create_new(full.join(".keep"));
+            }
+            return Err(e);
+        }
+        self.record(
+            None,
+            Some(p),
+            format!("Delete the /{} directory", p.display()),
+        );
+        Ok(())
+    }
+
+    pub fn unlink(&mut self, path: &Path) -> io::Result<()> {
+        let (p, full) = self.writable(path)?;
+        fs::remove_file(full)?;
+        self.record(None, Some(p), format!("Deleted /{}", p.display()));
+        Ok(())
+    }
+
+    pub fn rename(&mut self, old: &Path, new: &Path) -> io::Result<()> {
+        let (p, src) = self.writable(old)?;
+        let (q, dst) = self.writable(new)?;
+        // Moving an ancestor would relocate the gitlink without also updating
+        // the protected .gitmodules mapping. Sibling paths remain writable.
+        if self
+            .submodules
+            .iter()
+            .any(|s| s.starts_with(p) || s.starts_with(q))
+        {
+            return Err(errno(libc::EACCES));
+        }
+        fs::rename(src, dst)?;
+        for handle in self.handles.values_mut() {
+            if let Handle::Working { path, .. } = handle
+                && let Ok(rest) = path.strip_prefix(p)
+            {
+                *path = if rest.as_os_str().is_empty() {
+                    q.into()
+                } else {
+                    q.join(rest)
+                };
+            }
+        }
+        self.record(
+            Some(q),
+            Some(p),
+            format!("Rename /{} to /{}", p.display(), q.display()),
+        );
+        Ok(())
+    }
+
+    pub fn symlink(&mut self, target: &Path, path: &Path) -> io::Result<()> {
+        let (p, full) = self.writable(path)?;
+        std::os::unix::fs::symlink(target, full)?;
+        self.record(
+            Some(p),
+            None,
+            format!(
+                "Create symlink to {} for /{}",
+                target.display(),
+                p.display()
+            ),
+        );
+        Ok(())
+    }
+
+    pub fn link(&mut self, old: &Path, new: &Path) -> io::Result<()> {
+        let (p, src) = self.writable(old)?;
+        let (q, dst) = self.writable(new)?;
+        fs::hard_link(src, dst)?;
+        self.record(
+            Some(q),
+            None,
+            format!("Create link to /{} for /{}", p.display(), q.display()),
+        );
+        Ok(())
+    }
+
+    pub fn chmod(&mut self, path: &Path, mode: u32) -> io::Result<()> {
+        let (p, full) = self.writable(path)?;
+        let mode = mode & 0o7777;
+        if !matches!(mode, 0o644 | 0o755) {
+            return Err(errno(libc::EINVAL));
+        }
+        if full.symlink_metadata()?.is_symlink() {
+            return Err(errno(libc::ELOOP));
+        }
+        fs::set_permissions(full, fs::Permissions::from_mode(mode))?;
+        self.record(
+            Some(p),
+            None,
+            format!("Chmod to {mode:04o} on /{}", p.display()),
+        );
+        Ok(())
+    }
+
+    pub fn chown(&self, path: &Path, uid: u32, gid: u32) -> io::Result<()> {
+        let (_, full) = self.writable(path)?;
+        std::os::unix::fs::lchown(
+            full,
+            (uid != u32::MAX).then_some(uid),
+            (gid != u32::MAX).then_some(gid),
+        )
+    }
+
+    pub fn utimens(&self, path: &Path, times: [libc::timespec; 2]) -> io::Result<()> {
+        let (_, full) = self.writable(path)?;
+        utimensat(
+            nix::fcntl::AT_FDCWD,
+            &full,
+            &TimeSpec::from(times[0]),
+            &TimeSpec::from(times[1]),
+            UtimensatFlags::NoFollowSymlink,
+        )?;
+        Ok(())
+    }
+}

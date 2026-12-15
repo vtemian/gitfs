@@ -1,0 +1,57 @@
+mod config;
+mod fs;
+mod fuse;
+mod history;
+mod logging;
+mod repository;
+mod worker;
+
+use anyhow::{Context, Result};
+use clap::Parser;
+use config::Cli;
+use fs::Filesystem;
+use repository::Checkout;
+use std::sync::Arc;
+
+fn run() -> Result<()> {
+    let mut cfg = Cli::parse().config()?;
+    cfg.prepare()?;
+    logging::init(&cfg)?;
+    let cfg = Arc::new(cfg);
+    let (checkout, repo) = Checkout::clone(&cfg)?;
+    let fs = Filesystem::new(repo, cfg.clone())?;
+    fuse::mount(fs, &cfg).with_context(|| {
+        format!(
+            "mount stopped, checkout retained at {}",
+            checkout.path.display()
+        )
+    })?;
+    checkout.clean()
+}
+
+fn main() -> std::process::ExitCode {
+    let status = if let Err(e) = run() {
+        log::error!("{e:#}");
+        eprintln!("gitfs: {e:#}");
+        1u8
+    } else {
+        0
+    };
+    #[cfg(target_os = "macos")]
+    if fuse::loaded() {
+        // macFUSE 2.9 can call CFRelease(NULL) in its process destructor
+        // after a denied mount. All workers, checkouts and Rust resources
+        // owned by run() have already been finalized here.
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stderr().flush();
+        unsafe { libc::_exit(status.into()) };
+    }
+    status.into()
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod workflow;

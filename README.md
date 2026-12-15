@@ -1,211 +1,83 @@
-gitfs [![CI](https://github.com/vtemian/gitfs/workflows/CI/badge.svg)](https://github.com/vtemian/gitfs/actions) [![Coverage Status](https://coveralls.io/repos/PressLabs/gitfs/badge.png?branch=HEAD)](https://coveralls.io/r/PressLabs/gitfs?branch=HEAD) ![PyPI](https://img.shields.io/pypi/v/gitfs)
-========
+# GitFS
 
-# Welcome to GitFS v1.0.0 🎉
+[![CI](https://github.com/vtemian/gitfs/workflows/CI/badge.svg)](https://github.com/vtemian/gitfs/actions)
 
-**gitfs** is a [FUSE](https://github.com/libfuse/libfuse) file system that fully integrates with git. You can mount a remote repository's branch locally, and any subsequent changes made to the files will be automatically committed to the remote.
+GitFS mounts a Git branch as a filesystem. Edit files under `current/` to create commits and push them to the remote. Browse read-only snapshots under `history/` without switching branches.
 
-gitfs was originally developed by the awesome engineering team at [Presslabs](https://www.presslabs.com/), a Managed WordPress Hosting provider, and is now maintained by the community with modern Python 3 support.
+The application and tests are written in Rust. Git operations use the `git2` bindings to libgit2. Mounting uses the system FUSE runtime. The original implementation was developed by [Presslabs](https://www.presslabs.com/).
 
-## 🚀 Version 1.0.0 - Major Release
+## Build and install
 
-This major release brings significant modernization:
-- **Full Python 3.11+ support** - Modern Python with type hints and improved performance
-- **FUSE 3 compatibility** - Works with latest Linux distributions
-- **Modern packaging** - Uses `uv` and `pyproject.toml` for dependency management
-- **Enhanced stability** - Comprehensive test coverage (>90%)
-- **Better maintainability** - Clean, well-structured codebase
+Download the archive for your CPU and OS from [GitHub Releases](https://github.com/vtemian/gitfs/releases) and verify it against `SHA256SUMS`. Linux builds require FUSE 3 and OpenSSL 3. macOS builds require macFUSE and are not notarized. Extract the archive and install `gitfs` on your PATH.
 
-## What's its purpose?
+Ubuntu packages are maintained in [gitfs-builder](https://github.com/vtemian/gitfs-builder). Check `apt-cache policy gitfs` for a 2.x candidate when upgrading from the Python implementation.
 
-gitfs was designed to bring the full powers of git to everyone, no matter how little they know about versioning. A user can mount any repository and all their changes will be automatically converted into commits. gitfs will also expose the history of the branch you're currently working on by simulating snapshots of every commit.
+### Build from source
 
-gitfs is useful in places where you want to keep track of all your files, but at the same time you don't have the possibility of organizing everything into commits yourself. A FUSE filesystem for git repositories, with local cache.
+Use a current stable Rust toolchain with Cargo, a C compiler and pkg-config. The native Git and TLS dependencies also need development libraries. Linux requires FUSE 3. On macOS install macFUSE and enable its filesystem support.
 
-## System Requirements
+Ubuntu or Debian
 
-- **Python 3.11 or higher**
-- **FUSE 3** (libfuse3)
-- **libgit2 1.8.1+**
-- Linux (Ubuntu 20.04+, Debian 11+, etc.) or macOS
-
-## Installing
-
-### Ubuntu (via PPA) - Recommended
-
-The easiest way to install gitfs on Ubuntu is through the official PPA:
-
-```bash
-# Add the gitfs PPA
-sudo add-apt-repository ppa:vladtemian/gitfs
-sudo apt-get update
-
-# Install gitfs
-sudo apt-get install gitfs
+```sh
+sudo apt-get install build-essential pkg-config libssl-dev fuse3 git
+cargo install --locked --path .
 ```
 
-This method automatically handles all dependencies and keeps gitfs updated.
+macOS with Homebrew and the Xcode command line tools
 
-### Ubuntu 22.04+ / Debian 12+ (via pip)
-
-```bash
-# Install system dependencies
-sudo apt-get update
-sudo apt-get install -y python3.11 python3.11-dev python3-pip
-sudo apt-get install -y libfuse3-dev fuse3 libgit2-dev
-
-# Install gitfs via pip
-pip install gitfs
-```
-
-### Ubuntu 20.04 / Debian 11 (via pip)
-
-```bash
-# Add Python 3.11 repository
-sudo add-apt-repository ppa:deadsnakes/ppa
-sudo apt-get update
-
-# Install dependencies
-sudo apt-get install -y python3.11 python3.11-dev python3.11-venv
-sudo apt-get install -y libfuse3-dev fuse3 libgit2-dev
-
-# Install gitfs
-python3.11 -m pip install gitfs
-```
-
-### macOS
-
-```bash
-# Install FUSE for macOS (macFUSE)
+```sh
+brew install pkg-config openssl@3
 brew install --cask macfuse
-
-# Install gitfs
-brew install gitfs
+cargo install --locked --path .
 ```
 
-### From Source (Development)
+For a local build run `cargo build --release --locked`. The executable is `target/release/gitfs`. The CLI accepts the original two positional arguments and comma-separated `-o` options.
 
-```bash
-# Clone the repository
-git clone https://github.com/vtemian/gitfs.git
-cd gitfs
+## Try it
 
-# Install uv package manager
-curl -LsSf https://astral.sh/uv/install.sh | sh
+Use a repository that has at least one commit on the selected branch. A local bare repository also works. Edits are automatically pushed, so start with a test remote.
 
-# Install dependencies and run tests
-uv sync --extra test --extra dev
-make test
-
-# Build and install
-make all
-sudo make install
+```sh
+mkdir -p "$HOME/mnt/project"
+gitfs git@example.org:team/project.git "$HOME/mnt/project" \
+  -o branch=main,foreground=true,allow_root=false,log=-,log_level=info
 ```
 
-### Docker
+In another terminal
 
-```bash
-docker run -it --device /dev/fuse --cap-add SYS_ADMIN \
-    -v /path/to/mount:/mnt/gitfs \
-    gitfs/gitfs:1.0.0 \
-    https://github.com/user/repo.git /mnt/gitfs
+```sh
+cd "$HOME/mnt/project"
+ls current
+ls history
+printf 'first draft\n' > current/notes.txt
 ```
 
-## Usage
+Close writers and wait for the quiet period, five seconds by default. The worker commits the batch, fetches upstream, integrates incoming changes, and pushes. **Local content wins on conflicting files**, including local deletions. The merge commit keeps both parents.
 
-Mount a remote or local repository easily:
+To unmount, leave the mount directory in every shell and press Ctrl-C in foreground mode. For background mounts use `fusermount3 -u "$HOME/mnt/project"` on Linux or `umount "$HOME/mnt/project"` on macOS.
 
-```bash
-gitfs https://github.com/user/repository.git /mount/directory
-```
+## Recovery
 
-With custom options:
-
-```bash
-gitfs git@github.com:user/repo.git /mypath -o \
-    repo_path=/tmp/repo,branch=main,fetch_timeout=30,merge_timeout=30
-```
-
-For a complete list of options, check the [arguments documentation](https://www.presslabs.com/code/gitfs/arguments/).
-
-## Features
-
-* **Automatic commit generation** - All changes are automatically converted to git commits
-* **History browsing** - Navigate through commit history as directories
-* **Smart merging** - Automatically handles merge conflicts by accepting local changes
-* **Performance optimizations** - Intelligent caching reduces memory footprint
-* **Batch operations** - Reduces push frequency by batching commits
-* **FUSE 3 support** - Compatible with modern Linux distributions
-* **Full Python 3 compatibility** - Type hints and modern Python features
+By default GitFS creates a temporary checkout and removes it after clean shutdown. With `-o repo_path=/path/to/checkout` the checkout persists and can be reused. Reserve it for GitFS. If the final sync fails, the error reports the recovery path. Inspect the worktree and unpushed commits before remounting. For important data, choose a persistent path outside temporary storage.
 
 ## Development
 
-### Prerequisites
-
-- Python 3.11+
-- FUSE 3 development headers
-- libgit2 development files
-- uv package manager
-
-### Quick Start
-
-```bash
-# Install uv
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# Clone and setup
-git clone https://github.com/vtemian/gitfs.git
-cd gitfs
-uv sync --extra test --extra dev
-
-# Run tests
-make test
-
-# Format code
+```sh
 make format
-
-# Build executable
+make verify-lint
+make test
+make test-mount
 make all
 ```
 
-### Testing with Vagrant
+The standard tests exercise local repositories, FUSE callbacks and offline Cargo builds. On macOS, `make test-protocol` sends requests through macFUSE 2.9 in debug mode over an in-memory channel. The separate `make test-mount` suite needs Git, FUSE, and permission to mount. Linux CI runs it against isolated bare repositories.
 
-```bash
-# Start VM with FUSE 3 environment
-vagrant up
+To run both debug mounts over SSH against a dedicated GitHub repository, use `make test-github GITFS_GITHUB_REPO=owner/sandbox`. For a remote Linux runner, see [GitHub end-to-end tests](CONTRIBUTING.md#github-end-to-end-tests).
 
-# SSH into VM and run tests
-vagrant ssh
-cd /vagrant
-make test
-```
+Run `make test-vagrant` to test inside Docker on an Ubuntu VirtualBox guest. This includes the live FUSE mount and requires only Vagrant, VirtualBox, Make and tar on the host. See [the test setup](CONTRIBUTING.md#vagrant-and-docker).
 
-## Documentation
-
-Full documentation is available at [gitfs homepage](https://www.presslabs.com/code/gitfs/).
-
-## Contributing
-
-Development happens at https://github.com/vtemian/gitfs
-
-Issues are tracked at https://github.com/vtemian/gitfs/issues
-
-The Python package is published at https://pypi.python.org/pypi/gitfs/
-
-We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
-
-## What's New in 1.0.0
-
-- **Python 3.11+ only** - Dropped Python 2 support
-- **FUSE 3 support** - Migrated from FUSE 2 for modern Linux compatibility
-- **mfusepy** - Replaced fusepy with mfusepy for better FUSE 3 support
-- **Modern packaging** - Uses `pyproject.toml` and `uv` for dependency management
-- **Updated dependencies** - pygit2 1.18.0, libgit2 1.8.1, sentry-sdk 2.30.0
-- **Improved testing** - 90%+ test coverage with GitHub Actions CI/CD
-- **Better development experience** - Vagrant, Makefile, and modern tooling
-
-See [CHANGELOG.md](CHANGELOG.md) for detailed release notes.
+See [usage and recovery](docs/usage.md), [options](docs/arguments.md), [internals](docs/how-it-works.md), and [contributing](CONTRIBUTING.md).
 
 ## License
 
-This project is licensed under the Apache 2.0 license. Read the [LICENSE](LICENSE) file in the top distribution directory for the full license text.
+[Apache License 2.0](LICENSE)

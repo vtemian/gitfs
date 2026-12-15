@@ -1,13 +1,11 @@
-FROM ubuntu:22.04
-
-ARG PYTHON=3.11
-
-RUN apt-get update && \
-    apt-get install -qy build-essential software-properties-common && \
-    add-apt-repository ppa:deadsnakes/ppa && \
-    add-apt-repository ppa:presslabs/gitfs && \
-    apt-get update && \
-    apt-get install -qy python${PYTHON} python${PYTHON}-dev python${PYTHON}-venv python3-pip libfuse3-dev fuse3 git libffi-dev libgit2-dev
-
-COPY test_requirements.txt requirements.txt /
-RUN pip3 install -r /test_requirements.txt
+FROM rust:1-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git openssh-client fuse3 libssl-dev pkg-config && rm -rf /var/lib/apt/lists/*
+WORKDIR /gitfs
+COPY Cargo.toml Cargo.lock Makefile ./
+COPY src/ src/
+COPY tests/mount.rs tests/mount.rs
+COPY tests/mount/github.rs tests/mount/github.rs
+RUN cargo test --locked --all-targets --no-run
+# Run all tests on each invocation, even if the build was cached.
+CMD ["timeout", "--kill-after=10s", "180s", "cargo", "test", "--offline", "--locked", "--all-targets", "--", "--include-ignored", "--nocapture"]

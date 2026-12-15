@@ -1,0 +1,625 @@
+//! The high-level FUSE ABI is path based. macFUSE exposes the 2.9 interface,
+//! Linux uses 3.x. Only the stable prefixes through fh, private_data and
+//! utimens are used here. fuse_main_real accepts the actual operations size.
+use crate::{
+    config::Config,
+    fs::{Filesystem, errno},
+    worker::{Shared, Worker},
+};
+use anyhow::{Context, Result, bail};
+use libc::{dev_t, mode_t, off_t, stat, statvfs, timespec};
+use std::{
+    ffi::{CStr, CString, OsStr, c_char, c_int, c_void},
+    io,
+    os::unix::ffi::OsStrExt,
+    path::{Path, PathBuf},
+    ptr, slice,
+    sync::{Arc, Mutex, OnceLock},
+    time::Instant,
+};
+
+#[repr(C)]
+struct FileInfo {
+    flags: c_int,
+    #[cfg(target_os = "macos")]
+    fh_old: libc::c_ulong,
+    #[cfg(target_os = "macos")]
+    writepage: c_int,
+    bits: u32,
+    #[cfg(target_os = "linux")]
+    padding2: u32,
+    fh: u64,
+}
+
+#[repr(C)]
+struct FuseContext {
+    fuse: *mut c_void,
+    uid: libc::uid_t,
+    gid: libc::gid_t,
+    pid: libc::pid_t,
+    private_data: *mut c_void,
+}
+
+type Name = *const c_char;
+type Info = *mut FileInfo;
+type Buffer = *mut c_void;
+type Unused = Option<extern "C" fn()>;
+#[cfg(target_os = "macos")]
+type Fill = unsafe extern "C" fn(Buffer, Name, *const stat, off_t) -> c_int;
+#[cfg(target_os = "linux")]
+type Fill = unsafe extern "C" fn(Buffer, Name, *const stat, off_t, c_int) -> c_int;
+
+// Keep entries in fuse.h order, including the unimplemented slots. The library
+// zero-initializes optional operations following this prefix.
+#[repr(C)]
+struct Operations {
+    #[cfg(target_os = "linux")]
+    getattr: extern "C" fn(Name, *mut stat, Info) -> c_int,
+    #[cfg(target_os = "macos")]
+    getattr: extern "C" fn(Name, *mut stat) -> c_int,
+    readlink: extern "C" fn(Name, *mut c_char, usize) -> c_int,
+    #[cfg(target_os = "macos")]
+    getdir: Unused,
+    mknod: extern "C" fn(Name, mode_t, dev_t) -> c_int,
+    mkdir: extern "C" fn(Name, mode_t) -> c_int,
+    unlink: extern "C" fn(Name) -> c_int,
+    rmdir: extern "C" fn(Name) -> c_int,
+    symlink: extern "C" fn(Name, Name) -> c_int,
+    #[cfg(target_os = "linux")]
+    rename: extern "C" fn(Name, Name, u32) -> c_int,
+    #[cfg(target_os = "macos")]
+    rename: extern "C" fn(Name, Name) -> c_int,
+    link: extern "C" fn(Name, Name) -> c_int,
+    #[cfg(target_os = "linux")]
+    chmod: extern "C" fn(Name, mode_t, Info) -> c_int,
+    #[cfg(target_os = "macos")]
+    chmod: extern "C" fn(Name, mode_t) -> c_int,
+    #[cfg(target_os = "linux")]
+    chown: extern "C" fn(Name, u32, u32, Info) -> c_int,
+    #[cfg(target_os = "macos")]
+    chown: extern "C" fn(Name, u32, u32) -> c_int,
+    #[cfg(target_os = "linux")]
+    truncate: extern "C" fn(Name, off_t, Info) -> c_int,
+    #[cfg(target_os = "macos")]
+    truncate: extern "C" fn(Name, off_t) -> c_int,
+    #[cfg(target_os = "macos")]
+    utime: Unused,
+    open: extern "C" fn(Name, Info) -> c_int,
+    read: extern "C" fn(Name, *mut c_char, usize, off_t, Info) -> c_int,
+    write: extern "C" fn(Name, *const c_char, usize, off_t, Info) -> c_int,
+    statfs: extern "C" fn(Name, *mut statvfs) -> c_int,
+    flush: extern "C" fn(Name, Info) -> c_int,
+    release: extern "C" fn(Name, Info) -> c_int,
+    fsync: extern "C" fn(Name, c_int, Info) -> c_int,
+    xattrs: [Unused; 4],
+    opendir: Unused,
+    #[cfg(target_os = "linux")]
+    readdir: extern "C" fn(Name, Buffer, Fill, off_t, Info, c_int) -> c_int,
+    #[cfg(target_os = "macos")]
+    readdir: extern "C" fn(Name, Buffer, Fill, off_t, Info) -> c_int,
+    releasedir: Unused,
+    fsyncdir: Unused,
+    #[cfg(target_os = "linux")]
+    init: extern "C" fn(Buffer, Buffer) -> Buffer,
+    #[cfg(target_os = "macos")]
+    init: extern "C" fn(Buffer) -> Buffer,
+    destroy: Unused,
+    access: extern "C" fn(Name, c_int) -> c_int,
+    create: extern "C" fn(Name, mode_t, Info) -> c_int,
+    #[cfg(target_os = "macos")]
+    ftruncate: extern "C" fn(Name, off_t, Info) -> c_int,
+    #[cfg(target_os = "macos")]
+    fgetattr: Unused,
+    lock: Unused,
+    #[cfg(target_os = "linux")]
+    utimens: extern "C" fn(Name, *const timespec, Info) -> c_int,
+    #[cfg(target_os = "macos")]
+    utimens: extern "C" fn(Name, *const timespec) -> c_int,
+}
+
+type Main =
+    unsafe extern "C" fn(c_int, *mut *mut c_char, *const Operations, usize, Buffer) -> c_int;
+type GetContext = unsafe extern "C" fn() -> *const FuseContext;
+static GET_CONTEXT: OnceLock<GetContext> = OnceLock::new();
+
+#[cfg(target_os = "macos")]
+pub fn loaded() -> bool {
+    GET_CONTEXT.get().is_some()
+}
+
+// Keep the runtime loaded for the lifetime of the process. Delaying the load
+// also lets --help, --version and core tests run on hosts without FUSE.
+fn library() -> Result<Buffer> {
+    #[cfg(target_os = "linux")]
+    let name = c"libfuse3.so.3";
+    #[cfg(target_os = "macos")]
+    let name = c"/usr/local/lib/libfuse.2.dylib";
+    unsafe {
+        let lib = libc::dlopen(name.as_ptr(), libc::RTLD_LOCAL | libc::RTLD_NOW);
+        if lib.is_null() {
+            bail!(
+                "unable to load {}. Install FUSE 3 on Linux or macFUSE on macOS",
+                name.to_string_lossy()
+            );
+        }
+        Ok(lib)
+    }
+}
+
+fn load() -> Result<Main> {
+    let lib = library()?;
+    // Both entry points have these signatures on the two supported ABIs.
+    unsafe {
+        let main = libc::dlsym(lib, c"fuse_main_real".as_ptr());
+        let context = libc::dlsym(lib, c"fuse_get_context".as_ptr());
+        if main.is_null() || context.is_null() {
+            bail!("incompatible FUSE library");
+        }
+        let _ = GET_CONTEXT.set(std::mem::transmute::<Buffer, GetContext>(context));
+        Ok(std::mem::transmute::<Buffer, Main>(main))
+    }
+}
+
+unsafe fn fuse_get_context() -> *const FuseContext {
+    unsafe { GET_CONTEXT.get().expect("FUSE runtime initialized")() }
+}
+
+struct Mount {
+    state: Shared,
+    worker: OnceLock<Result<Worker>>,
+}
+
+extern "C" fn init(_: Buffer, #[cfg(target_os = "linux")] _: Buffer) -> Buffer {
+    // libfuse invokes init after daemonizing. Never start threads before fork.
+    let mount = unsafe { (*fuse_get_context()).private_data.cast::<Mount>() };
+    let m = unsafe { &*mount };
+    let _ = m.worker.set(Worker::start(m.state.clone()));
+    mount.cast()
+}
+
+fn call(f: impl FnOnce(&mut Filesystem) -> io::Result<c_int>) -> c_int {
+    // No unwinding across the C ABI. A poisoned state fails closed.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // The mount lives on the stack for the entire blocking fuse_main_real call.
+        let m = unsafe { &*(*fuse_get_context()).private_data.cast::<Mount>() };
+        if !matches!(m.worker.get(), Some(Ok(_))) {
+            return -libc::EIO;
+        }
+        let Ok(mut fs) = m.state.lock() else {
+            return -libc::EIO;
+        };
+        fs.last_access = Instant::now();
+        f(&mut fs).unwrap_or_else(|e| -e.raw_os_error().unwrap_or(libc::EIO))
+    }))
+    .unwrap_or(-libc::EIO)
+}
+
+// All callback names are NUL-terminated for the duration of the request. Copy
+// their bytes to preserve non-UTF-8 Git paths without borrowing past the call.
+fn path(name: Name) -> PathBuf {
+    let bytes = unsafe { CStr::from_ptr(name) }.to_bytes();
+    Path::new(OsStr::from_bytes(bytes)).to_owned()
+}
+
+fn offset(value: off_t) -> io::Result<u64> {
+    u64::try_from(value).map_err(|_| errno(libc::EINVAL))
+}
+
+extern "C" fn getattr(p: Name, out: *mut stat, #[cfg(target_os = "linux")] _: Info) -> c_int {
+    call(|fs| {
+        unsafe { out.write(fs.stat(&path(p))?) };
+        Ok(0)
+    })
+}
+
+extern "C" fn access(p: Name, mode: c_int) -> c_int {
+    call(|fs| {
+        fs.access(&path(p), mode)?;
+        Ok(0)
+    })
+}
+
+extern "C" fn readdir(
+    p: Name,
+    buf: Buffer,
+    fill: Fill,
+    off: off_t,
+    _: Info,
+    #[cfg(target_os = "linux")] _: c_int,
+) -> c_int {
+    call(|fs| {
+        let names = fs.list(&path(p))?;
+        let entries = [OsStr::new("."), OsStr::new("..")]
+            .into_iter()
+            .chain(names.iter().map(|n| n.as_os_str()));
+        for (i, name) in entries.enumerate().skip(offset(off)? as usize) {
+            let item = CString::new(name.as_bytes())?;
+            #[cfg(target_os = "linux")]
+            let full = unsafe { fill(buf, item.as_ptr(), ptr::null(), (i + 1) as off_t, 0) };
+            #[cfg(target_os = "macos")]
+            let full = unsafe { fill(buf, item.as_ptr(), ptr::null(), (i + 1) as off_t) };
+            if full != 0 {
+                break;
+            }
+        }
+        Ok(0)
+    })
+}
+
+extern "C" fn readlink(p: Name, out: *mut c_char, len: usize) -> c_int {
+    call(|fs| {
+        if len == 0 {
+            return Err(errno(libc::EINVAL));
+        }
+        let target = fs.readlink(&path(p))?;
+        let bytes = target.as_os_str().as_bytes();
+        let size = bytes.len().min(len - 1);
+        unsafe {
+            ptr::copy_nonoverlapping(bytes.as_ptr(), out.cast(), size);
+            out.add(size).write(0);
+        }
+        Ok(0)
+    })
+}
+
+extern "C" fn mkdir(p: Name, mode: mode_t) -> c_int {
+    call(|fs| {
+        fs.mkdir(&path(p), mode_bits(mode))?;
+        Ok(0)
+    })
+}
+extern "C" fn unlink(p: Name) -> c_int {
+    call(|fs| {
+        fs.unlink(&path(p))?;
+        Ok(0)
+    })
+}
+extern "C" fn rmdir(p: Name) -> c_int {
+    call(|fs| {
+        fs.rmdir(&path(p))?;
+        Ok(0)
+    })
+}
+extern "C" fn rename(a: Name, b: Name, #[cfg(target_os = "linux")] flags: u32) -> c_int {
+    #[cfg(target_os = "linux")]
+    if flags != 0 {
+        return -libc::EINVAL;
+    }
+    call(|fs| {
+        fs.rename(&path(a), &path(b))?;
+        Ok(0)
+    })
+}
+extern "C" fn symlink(a: Name, b: Name) -> c_int {
+    call(|fs| {
+        fs.symlink(&path(a), &path(b))?;
+        Ok(0)
+    })
+}
+extern "C" fn link(a: Name, b: Name) -> c_int {
+    call(|fs| {
+        fs.link(&path(a), &path(b))?;
+        Ok(0)
+    })
+}
+
+extern "C" fn chmod(p: Name, mode: mode_t, #[cfg(target_os = "linux")] _: Info) -> c_int {
+    call(|fs| {
+        fs.chmod(&path(p), mode_bits(mode))?;
+        Ok(0)
+    })
+}
+extern "C" fn chown(p: Name, uid: u32, gid: u32, #[cfg(target_os = "linux")] _: Info) -> c_int {
+    call(|fs| {
+        fs.chown(&path(p), uid, gid)?;
+        Ok(0)
+    })
+}
+
+extern "C" fn utimens(
+    p: Name,
+    times: *const timespec,
+    #[cfg(target_os = "linux")] _: Info,
+) -> c_int {
+    call(|fs| {
+        let times = if times.is_null() {
+            [timespec {
+                tv_sec: 0,
+                tv_nsec: libc::UTIME_NOW as _,
+            }; 2]
+        } else {
+            unsafe { times.cast::<[timespec; 2]>().read() }
+        };
+        fs.utimens(&path(p), times)?;
+        Ok(0)
+    })
+}
+
+extern "C" fn truncate(p: Name, len: off_t, #[cfg(target_os = "linux")] fi: Info) -> c_int {
+    #[cfg(target_os = "macos")]
+    let fi = ptr::null_mut();
+    ftruncate(p, len, fi)
+}
+extern "C" fn ftruncate(p: Name, len: off_t, fi: Info) -> c_int {
+    call(|fs| {
+        let handle = unsafe { fi.as_ref() }.map(|fi| fi.fh);
+        fs.truncate(&path(p), offset(len)?, handle)?;
+        Ok(0)
+    })
+}
+
+extern "C" fn mknod(p: Name, mode: mode_t, _: dev_t) -> c_int {
+    if mode & libc::S_IFMT != libc::S_IFREG {
+        return -libc::EOPNOTSUPP;
+    }
+    call(|fs| {
+        let id = fs.open(&path(p), libc::O_WRONLY, Some(mode_bits(mode)))?;
+        fs.release(id)?;
+        Ok(0)
+    })
+}
+
+extern "C" fn open(p: Name, fi: Info) -> c_int {
+    call(|fs| {
+        let fi = unsafe { &mut *fi };
+        fi.fh = fs.open(&path(p), fi.flags, None)?;
+        Ok(0)
+    })
+}
+extern "C" fn create(p: Name, mode: mode_t, fi: Info) -> c_int {
+    call(|fs| {
+        let fi = unsafe { &mut *fi };
+        fi.fh = fs.open(&path(p), fi.flags, Some(mode_bits(mode)))?;
+        Ok(0)
+    })
+}
+
+extern "C" fn read(_: Name, buf: *mut c_char, len: usize, off: off_t, fi: Info) -> c_int {
+    if len == 0 {
+        return 0;
+    }
+    call(|fs| {
+        // FUSE owns the request buffer and the associated file-info record.
+        let dst = unsafe { slice::from_raw_parts_mut(buf.cast(), len) };
+        Ok(fs.read(unsafe { (*fi).fh }, dst, offset(off)?)? as c_int)
+    })
+}
+extern "C" fn write(_: Name, buf: *const c_char, len: usize, off: off_t, fi: Info) -> c_int {
+    if len == 0 {
+        return 0;
+    }
+    call(|fs| {
+        let src = unsafe { slice::from_raw_parts(buf.cast(), len) };
+        Ok(fs.write(unsafe { (*fi).fh }, src, offset(off)?)? as c_int)
+    })
+}
+extern "C" fn release(_: Name, fi: Info) -> c_int {
+    call(|fs| {
+        fs.release(unsafe { (*fi).fh })?;
+        Ok(0)
+    })
+}
+extern "C" fn flush(_: Name, fi: Info) -> c_int {
+    call(|fs| {
+        fs.flush(unsafe { (*fi).fh }, false, false)?;
+        Ok(0)
+    })
+}
+extern "C" fn fsync(_: Name, datasync: c_int, fi: Info) -> c_int {
+    call(|fs| {
+        fs.flush(unsafe { (*fi).fh }, true, datasync != 0)?;
+        Ok(0)
+    })
+}
+extern "C" fn statfs(_: Name, out: *mut statvfs) -> c_int {
+    call(|fs| {
+        let dir = CString::new(fs.root.as_os_str().as_bytes())?;
+        if unsafe { libc::statvfs(dir.as_ptr(), out) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(0)
+    })
+}
+
+const OPERATIONS: Operations = Operations {
+    getattr,
+    readlink,
+    mknod,
+    mkdir,
+    unlink,
+    rmdir,
+    symlink,
+    rename,
+    link,
+    chmod,
+    chown,
+    truncate,
+    open,
+    read,
+    write,
+    statfs,
+    flush,
+    release,
+    fsync,
+    xattrs: [None; 4],
+    opendir: None,
+    readdir,
+    releasedir: None,
+    fsyncdir: None,
+    init,
+    destroy: None,
+    access,
+    create,
+    lock: None,
+    utimens,
+    #[cfg(target_os = "macos")]
+    getdir: None,
+    #[cfg(target_os = "macos")]
+    utime: None,
+    #[cfg(target_os = "macos")]
+    ftruncate,
+    #[cfg(target_os = "macos")]
+    fgetattr: None,
+};
+
+pub fn mount(fs: Filesystem, cfg: &Config) -> Result<()> {
+    let fuse_main_real = load()?;
+    let mut args = vec![
+        c"gitfs".to_owned(),
+        c"-ofsname=gitfs,subtype=gitfs,default_permissions,attr_timeout=0,entry_timeout=0"
+            .to_owned(),
+    ];
+    if cfg.foreground {
+        args.push(c"-f".to_owned());
+    }
+    if cfg.debug {
+        args.push(c"-d".to_owned());
+    }
+    if cfg.allow_other {
+        args.push(c"-oallow_other".to_owned());
+    }
+    if cfg.allow_root {
+        args.push(c"-oallow_root".to_owned());
+    }
+    args.push(CString::new(cfg.mount.as_os_str().as_bytes())?);
+    let mut strings: Vec<_> = args.into_iter().map(CString::into_bytes_with_nul).collect();
+    let mut argv: Vec<*mut c_char> = strings.iter_mut().map(|s| s.as_mut_ptr().cast()).collect();
+    let argc = argv.len() as c_int;
+    argv.push(ptr::null_mut());
+    let mut mount = Mount {
+        state: Arc::new(Mutex::new(fs)),
+        worker: OnceLock::new(),
+    };
+    // fuse_main_real blocks until FUSE has stopped dispatching and joined all
+    // callbacks. argv, its strings, the table, and user data remain valid.
+    let rc = unsafe {
+        fuse_main_real(
+            argc,
+            argv.as_mut_ptr(),
+            &OPERATIONS,
+            size_of::<Operations>(),
+            ptr::from_mut(&mut mount).cast(),
+        )
+    };
+    if let Some(worker) = mount.worker.into_inner() {
+        worker?.finish().context("shutdown sync failed")?;
+    } else {
+        bail!("FUSE did not initialize (exit {rc})");
+    }
+    if rc != 0 {
+        bail!("FUSE exited with status {rc}");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn mode_bits(mode: mode_t) -> u32 {
+    mode.into()
+}
+#[cfg(target_os = "linux")]
+fn mode_bits(mode: mode_t) -> u32 {
+    mode
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::Cell, mem::offset_of};
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn fuse_layout() {
+        // Offsets from macFUSE 2.9 and libfuse3 headers.
+        assert_eq!(offset_of!(FuseContext, private_data), 24);
+        #[cfg(target_os = "macos")]
+        let expected = (24, 112, 208, 232, 288);
+        #[cfg(target_os = "linux")]
+        let expected = (16, 96, 192, 216, 256);
+        assert_eq!(
+            (
+                offset_of!(FileInfo, fh),
+                offset_of!(Operations, open),
+                offset_of!(Operations, readdir),
+                offset_of!(Operations, init),
+                offset_of!(Operations, utimens)
+            ),
+            expected
+        );
+    }
+
+    thread_local! {
+        static CONTEXT: Cell<*const FuseContext> = const { Cell::new(ptr::null()) };
+    }
+    unsafe extern "C" fn context() -> *const FuseContext {
+        CONTEXT.get()
+    }
+
+    #[test]
+    fn callbacks_round_trip_without_kernel_mount() {
+        let f = crate::tests::fixture("merge_timeout=60");
+        let mut mount = Mount {
+            state: Arc::new(Mutex::new(f.fs)),
+            worker: OnceLock::new(),
+        };
+        let ctx = FuseContext {
+            fuse: ptr::null_mut(),
+            uid: 0,
+            gid: 0,
+            pid: 0,
+            private_data: ptr::from_mut(&mut mount).cast(),
+        };
+        GET_CONTEXT.set(context).unwrap();
+        CONTEXT.set(&ctx);
+        #[cfg(target_os = "macos")]
+        let data = (OPERATIONS.init)(ptr::null_mut());
+        #[cfg(target_os = "linux")]
+        let data = (OPERATIONS.init)(ptr::null_mut(), ptr::null_mut());
+        assert_eq!(data, ctx.private_data);
+        let mut info = FileInfo {
+            flags: libc::O_RDWR,
+            ..unsafe { std::mem::zeroed() }
+        };
+        let name = c"/current/from-fuse".as_ptr();
+        assert_eq!((OPERATIONS.create)(name, 0o644, &mut info), 0);
+        assert_ne!(info.fh, 0);
+        assert_eq!(
+            (OPERATIONS.write)(name, b"file".as_ptr().cast(), 4, 0, &mut info),
+            4
+        );
+        let mut buf = [0u8; 10];
+        assert_eq!(
+            (OPERATIONS.read)(name, buf.as_mut_ptr().cast(), 10, 1, &mut info),
+            3
+        );
+        assert_eq!(&buf[..3], b"ile");
+        assert_eq!((OPERATIONS.fsync)(name, 0, &mut info), 0);
+        assert_eq!((OPERATIONS.release)(name, &mut info), 0);
+        assert_eq!((OPERATIONS.release)(name, &mut info), -libc::EBADF);
+        assert_eq!(
+            (OPERATIONS.mkdir)(c"/history/forbidden".as_ptr(), 0o755),
+            -libc::EROFS
+        );
+        assert_eq!(
+            (OPERATIONS.access)(c"/current/.git".as_ptr(), 0),
+            -libc::ENOENT
+        );
+        let mut stat = std::mem::MaybeUninit::uninit();
+        #[cfg(target_os = "macos")]
+        let rc = (OPERATIONS.getattr)(name, stat.as_mut_ptr());
+        #[cfg(target_os = "linux")]
+        let rc = (OPERATIONS.getattr)(name, stat.as_mut_ptr(), ptr::null_mut());
+        assert_eq!(rc, 0);
+        assert_eq!(unsafe { stat.assume_init() }.st_size, 4);
+        CONTEXT.set(ptr::null());
+        mount
+            .worker
+            .into_inner()
+            .unwrap()
+            .unwrap()
+            .finish()
+            .unwrap();
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod protocol;

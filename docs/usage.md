@@ -1,106 +1,59 @@
 ---
-title: How to install and use Gitfs
-linktitle: Install Gitfs
-description: Here are the required steps to install and use Gitfs on your machine.
-keywords: [gitfs, install gitfs, install on ubuntu 18.04, install on ubuntu 19.04, gitfs on ubuntu, gitfs on debian, gitfs on macos]
+title: Install and use GitFS
+linktitle: Install GitFS
 menu:
   global:
     weight: 2
-alias: install-and-use-gitfs
 ---
 
-## Installing
+## Installation
 
-1. Ubuntu 18.04, 19.04 and 19.10 are fully supported for now.
+Follow the [build instructions](../README.md#build-and-install) for Linux or macOS. Run `gitfs --version` to identify the installed executable. The Rust executable replaces the previous package and uses the same command name.
 
-```
-sudo add-apt-repository ppa:presslabs/gitfs
-sudo apt-get update
-sudo apt-get install gitfs
-```
+## Local example
 
-2. For using gitfs on Mac, the steps are as follows:
+This creates a temporary bare remote with a main branch and a single initial commit. Git must have a committer name and email configured.
 
-Prerequisites
-- [Homebrew](http://brew.sh/)
-```
-brew install gitfs
-```
-
-3. Debian and Raspbian
-
-```
-sudo echo "deb http://ppa.launchpad.net/presslabs/gitfs/ubuntu disco main" > /etc/apt/sources.list.d/gitfs.list
-sudo echo "deb-src http://ppa.launchpad.net/presslabs/gitfs/ubuntu disco main" >> /etc/apt/sources.list.d/gitfs.list
-sudo apt update
-sudo apt install gitfs
+```sh
+work=$(mktemp -d)
+git init --bare --initial-branch=main "$work/remote.git"
+git clone "$work/remote.git" "$work/peer"
+git -C "$work/peer" commit --allow-empty -m "Initial commit"
+git -C "$work/peer" push origin HEAD:main
+mkdir "$work/mount"
+echo "$work"
+gitfs "$work/remote.git" "$work/mount" \
+    -o "repo_path=$work/checkout,foreground=true,allow_root=false,log=-,log_level=info"
 ```
 
-### Mounting
+In another shell set `work` to the printed directory. Write a file and inspect the resulting commit after the worker logs a successful push.
 
-Before mounting, you’ll need a working git repository. You can use a [local repository](http://git-scm.com/book/en/Git-on-the-Server-Setting-Up-the-Server) or maybe a git service like [GitHub](http://github.com/).
-
-In order to mount your repository to the desired directory, use:
-
-```
-gitfs http://your.com/repository.git /mount/directory
-```
-### Full github example
-
-Consider the following setup:
-- apache2 running as `www-data` user/group
-- `foo_user` - your username at github.com
-- `boo_password` - a password for your github's account
-- `https://github.com/foo_user/my_git_project.git` - your project's URL
-
-Before mounting your repo, run once these two commands:
-- `mkdir /var/lib/gitfs`
-- `mkdir /var/mount/whatever_dir`
-
-Now it's time for test run:
-
-```
-gitfs -o log=/var/log/gitfs.log,debug=true,foreground=true,commiter_name=foo_user,commiter_email=foo_user@whatever.com,user=www-data,group=www-data,username=foo_user,password=boo_password https://github.com/foo_user/my_git_project.git /var/mount/whatever_dir
+```sh
+printf 'hello\n' > "$work/mount/current/hello.txt"
+git -C "$work/remote.git" log -1 --stat
+ls "$work/mount/history"
 ```
 
-Open second terminal window and monitor the log file via command `tail -f /var/log/gitfs.log`. Play around with files in your dir and see how it reflects in your repository at github, make sure that it works in both directions. Use Ctrl-C to stop gitfs when you are done.
+Snapshots have names like `history/2026-01-15/12-33-26-b6758e0c38/`. Dates and times use the mounting machine's local time. Each snapshot contains the tree at the named commit, including Git's executable bits and symlinks. Following an absolute symlink can lead outside a mount. Only mount repositories you trust.
 
-For production use the following arguments:
+## Permissions and limits
 
-```
-gitfs -o log=/var/log/gitfs.log,debug=false,foreground=false,log_level=warning,commiter_name=foo_user,commiter_email=foo_user@whatever.com,user=www-data,group=www-data,username=foo_user,password=boo_password https://github.com/foo_user/my_git_project.git /var/mount/whatever_dir
-```
+The default branch is `main`. Specify `-o branch=other` for another existing branch. The mount point must be an empty directory. Use `allow_root=false` for an owner-only mount. Sharing through `allow_other` or `allow_root` may require `user_allow_other` in the host's FUSE configuration.
 
-See [Arguments](./arguments.md) for more details.
+GitFS hides `.git` and empty-directory placeholders from working listings. It rejects writes to ignored paths and submodules. Git stores file contents, executable bits and symlink targets. Hard-link relationships, owners, timestamps and extended attributes do not round-trip through Git. Special device nodes and extended attributes are unsupported.
 
-### Directory structure
+## Shutdown and recovery
 
-`current/` – contains a snapshot of the commit that the branch’s HEAD is pointing to. Any changes made here will be automatically committed and pushed to the repository you have mounted.
+Close open files and leave the mount point. Use Ctrl-C in the foreground, `fusermount3 -u MOUNT` on Linux, or `umount MOUNT` on macOS. Shutdown waits for a final synchronization. A file's successful close or fsync does not guarantee a completed push.
 
-`history/` – contains a series of directories whose names are dates. In these directories you will find each commit’s read-only snapshot categorized by the time and SHA of that commit. Every snapshot will be read-only.
+If the final push or commit fails, inspect the path in the error or log. Preserve a copy before resolving divergent histories. These commands show pending work, including any edits that did not reach a commit.
 
-The history folder can look like this:
-
-```shell
-2014-09-15
-    12:33:26-b6758e0c38
-    15:52:02-68a2154362
-    16:14:52-1d5e4f71ba
-    16:16:40-c74a4d8078
-    16:17:24-cf3f4fbad8
-2014-09-17
-    11:19:55-256c692b89
-    14:30:25-0ab3d88431
-    15:04:21-8e214eb797
-2014-09-18
-    11:40:06-9e154650f1
-    16:05:23-cebf6b7388
+```sh
+git -C "$checkout" status --short
+git -C "$checkout" diff HEAD
+git -C "$checkout" log --oneline --branches --not --remotes
 ```
 
-The inner folders are the snapshots of their respective commits.
+An explicit `repo_path` stays on disk. A later mount requires the same remote and branch, an unlocked GitFS checkout, a clean worktree, and no outstanding local commits. Recover pending work first or point the next mount at an empty directory. The default temporary checkout may be cleared by the OS.
 
-### Keeping things up to date
-
-`gitfs` automatically fetches the newest changes from your repository at a given time interval. The default delay between fetches is `30s` but you can change this value with the `fetch_delay` argument. See [Arguments](./arguments.md) for more details.
-
-The inner folders are the snapshots of their respective commits.
+See [mount options](arguments.md) for authentication and timing.
