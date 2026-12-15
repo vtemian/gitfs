@@ -1,0 +1,1026 @@
+use super::*;
+use git2::{Oid, Repository, RepositoryInitOptions, Signature};
+use repository::{fetch, push};
+use std::{
+    ffi::OsStr,
+    os::unix::ffi::OsStrExt,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    thread,
+    time::{Duration, Instant},
+};
+use worker::{Shared, Worker};
+
+pub(crate) struct Fixture {
+    _tmp: tempfile::TempDir,
+    pub fs: Filesystem,
+    remote: Repository,
+    checkout: Checkout,
+}
+
+fn upstream(repo: &Repository, changes: &[(&str, Option<&[u8]>)]) -> Oid {
+    let parent = repo.head().and_then(|h| h.peel_to_commit()).ok();
+    let tree = parent.as_ref().map(|p| p.tree().unwrap());
+    let mut builder = repo.treebuilder(tree.as_ref()).unwrap();
+    for (name, data) in changes {
+        if let Some(data) = data {
+            builder
+                .insert(*name, repo.blob(data).unwrap(), 0o100644)
+                .unwrap();
+        } else {
+            builder.remove(*name).unwrap();
+        }
+    }
+    let sig = Signature::now("Peer", "peer@example.test").unwrap();
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    repo.commit(
+        Some("HEAD"),
+        &sig,
+        &sig,
+        "peer change",
+        &tree,
+        &parent.iter().collect::<Vec<_>>(),
+    )
+    .unwrap()
+}
+
+pub(crate) fn fixture(options: &str) -> Fixture {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let mount = dir.join("mnt");
+    std::fs::create_dir(&mount).unwrap();
+    let remote = Repository::init_opts(
+        dir.join("remote.git"),
+        RepositoryInitOptions::new().bare(true).initial_head("main"),
+    )
+    .unwrap();
+    upstream(
+        &remote,
+        &[
+            ("file", Some(b"original")),
+            ("remove", Some(b"remove")),
+            (".gitignore", Some(b"*.tmp\nignored/\n")),
+        ],
+    );
+    let mut args = vec![
+        "gitfs".to_owned(),
+        remote.path().display().to_string(),
+        mount.display().to_string(),
+        "-o".into(),
+        format!(
+            "repo_path={},committer_name=Local,committer_email=local@example.test,sentry_dsn=",
+            dir.join("clone").display()
+        ),
+    ];
+    if !options.is_empty() {
+        args.extend(["-o".to_owned(), options.into()]);
+    }
+    let mut cfg = Cli::try_parse_from(args).unwrap().config().unwrap();
+    cfg.prepare().unwrap();
+    let (checkout, repo) = Checkout::clone(&cfg).unwrap();
+    let fs = Filesystem::new(repo, Arc::new(cfg)).unwrap();
+    Fixture {
+        _tmp: tmp,
+        fs,
+        remote,
+        checkout,
+    }
+}
+
+fn content(repo: &Repository, path: &str) -> Vec<u8> {
+    let id = repo
+        .head()
+        .unwrap()
+        .peel_to_tree()
+        .unwrap()
+        .get_path(Path::new(path))
+        .unwrap()
+        .id();
+    repo.find_blob(id).unwrap().content().to_vec()
+}
+
+fn exists(repo: &Repository, path: &str) -> bool {
+    repo.head()
+        .unwrap()
+        .peel_to_tree()
+        .unwrap()
+        .get_path(Path::new(path))
+        .is_ok()
+}
+
+fn write(fs: &mut Filesystem, path: &str, data: &[u8]) {
+    let path = Path::new(path);
+    let id = if fs.stat(path).is_ok() {
+        fs.open(path, libc::O_RDWR | libc::O_TRUNC, None)
+    } else {
+        fs.open(path, libc::O_RDWR, Some(0o644))
+    }
+    .unwrap();
+    assert_eq!(fs.write(id, data, 0).unwrap(), data.len());
+    fs.release(id).unwrap();
+}
+
+fn read(fs: &mut Filesystem, path: &Path) -> Vec<u8> {
+    let id = fs.open(path, libc::O_RDONLY, None).unwrap();
+    let mut data = [0; 512];
+    let len = fs.read(id, &mut data, 0).unwrap();
+    fs.release(id).unwrap();
+    data[..len].to_vec()
+}
+
+fn snapshot(fs: &mut Filesystem, base: &str) -> PathBuf {
+    let head = fs.repo.head().unwrap().target().unwrap().to_string();
+    let day = Path::new(base).join(&fs.list(Path::new(base)).unwrap()[0]);
+    let name = fs
+        .list(&day)
+        .unwrap()
+        .into_iter()
+        .find(|s| s.to_str().unwrap().ends_with(&head[..10]))
+        .unwrap();
+    day.join(name)
+}
+
+fn assert_errno<T>(res: std::io::Result<T>, code: i32) {
+    assert_eq!(
+        res.err().expect("expected an error").raw_os_error(),
+        Some(code)
+    );
+}
+
+fn message(fs: &Filesystem) -> String {
+    fs.repo
+        .head()
+        .unwrap()
+        .peel_to_commit()
+        .unwrap()
+        .message()
+        .unwrap()
+        .into()
+}
+
+#[test]
+fn current_hidden_files_and_custom_views() {
+    let mut f = fixture("current_path=live,history_path=old");
+    let fs = &mut f.fs;
+    assert_eq!(fs.list("/".as_ref()).unwrap(), ["live", "old"]);
+    assert_eq!(
+        fs.list("/live".as_ref()).unwrap(),
+        [".gitignore", "file", "remove"]
+    );
+    assert_errno(fs.stat("/live2".as_ref()), libc::ENOENT);
+    assert_errno(fs.stat("/live/.git/config".as_ref()), libc::ENOENT);
+    assert_errno(fs.stat("/live/../file".as_ref()), libc::EACCES);
+    let stat = fs.stat("/live/file".as_ref()).unwrap();
+    assert_eq!(stat.st_uid, fs.config.uid);
+    assert_eq!(stat.st_size, 8);
+    assert_eq!(read(fs, Path::new("/live/file")), b"original");
+    let file = snapshot_path(fs, "/old", "file");
+    assert_eq!(read(fs, &file), b"original");
+}
+
+fn snapshot_path(fs: &mut Filesystem, base: &str, path: &str) -> PathBuf {
+    snapshot(fs, base).join(path)
+}
+
+#[test]
+fn root_overlay_reserves_only_the_top_level_history() {
+    let mut f = fixture("current_path=/,history_path=.versions");
+    let fs = &mut f.fs;
+    assert!(fs.list("/".as_ref()).unwrap().contains(&".versions".into()));
+    fs.mkdir("/nested".as_ref(), 0o755).unwrap();
+    assert!(fs.list("/nested".as_ref()).unwrap().is_empty());
+    write(fs, "/nested/.versions", b"data");
+    fs.commit().unwrap();
+    let old = snapshot(fs, "/.versions");
+    assert_eq!(read(fs, &old.join("nested/.versions")), b"data");
+    assert_errno(fs.unlink("/.versions".as_ref()), libc::EROFS);
+}
+
+#[test]
+fn snapshots_use_exact_paths_and_stay_read_only() {
+    let mut f = fixture("cache_size=1");
+    let fs = &mut f.fs;
+    let old = snapshot(fs, "/history");
+    assert_eq!(old.file_name().unwrap().len(), 19);
+    assert_eq!(old.parent().unwrap().file_name().unwrap().len(), 10);
+    for dir in [
+        Path::new("/"),
+        Path::new("/history"),
+        old.parent().unwrap(),
+        &old,
+    ] {
+        assert_eq!(fs.stat(dir).unwrap().st_mode, libc::S_IFDIR | 0o555);
+        assert_errno(fs.mkdir(&dir.join("new"), 0o755), libc::EROFS);
+    }
+    let file = old.join("file");
+    for flag in [
+        libc::O_RDWR,
+        libc::O_WRONLY,
+        libc::O_TRUNC,
+        libc::O_APPEND,
+        libc::O_CREAT,
+    ] {
+        assert_errno(fs.open(&file, flag, None), libc::EROFS);
+    }
+    assert_errno(fs.unlink(&file), libc::EROFS);
+    assert_errno(fs.rename("/current/file".as_ref(), &file), libc::EROFS);
+    assert_errno(fs.chmod(&file, 0o755), libc::EROFS);
+    assert_errno(fs.truncate(&file, 0, None), libc::EROFS);
+    assert_errno(fs.access(&file, libc::W_OK), libc::EROFS);
+    assert_errno(
+        fs.stat("/history/1970-01-01/00-00-00-0000000000".as_ref()),
+        libc::ENOENT,
+    );
+    assert_errno(fs.stat(&old.join("missing/file")), libc::ENOENT);
+    assert_eq!(fs.stat(&file).unwrap().st_mode, libc::S_IFREG | 0o444);
+    write(fs, "/current/file", b"edited");
+    fs.commit().unwrap();
+    assert_eq!(read(fs, &file), b"original");
+    let latest = snapshot(fs, "/history");
+    assert_eq!(read(fs, &latest.join("file")), b"edited");
+    let id = fs.open(&file, libc::O_RDONLY, None).unwrap();
+    let mut buf = [0; 3];
+    assert_eq!(fs.read(id, &mut buf, 2).unwrap(), 3);
+    assert_eq!(&buf, b"igi");
+    assert_eq!(fs.read(id, &mut buf, 100).unwrap(), 0);
+    assert_errno(fs.write(id, b"bad", 0), libc::EROFS);
+    fs.release(id).unwrap();
+}
+
+#[test]
+fn nested_directories_and_empty_placeholders() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    let mut dir = PathBuf::from("/current/new directory");
+    fs.mkdir(&dir, 0o755).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(message(fs), "Create the /new directory directory");
+    for i in 0..26 {
+        dir.push(i.to_string());
+        fs.mkdir(&dir, 0o755).unwrap();
+    }
+    fs.commit().unwrap();
+    assert_eq!(message(fs), "Update 26 items. Added 26 items.");
+    assert!(exists(&fs.repo, "new directory/0/1/.keep"));
+    assert!(fs.list(&dir).unwrap().is_empty());
+    assert_errno(
+        fs.open(&dir.join(".keep"), libc::O_RDWR, None),
+        libc::ENOENT,
+    );
+    assert_errno(fs.rmdir("/current/new directory".as_ref()), libc::ENOTEMPTY);
+    for _ in 0..27 {
+        fs.rmdir(&dir).unwrap();
+        dir.pop();
+    }
+    fs.commit().unwrap();
+    assert!(!exists(&fs.repo, "new directory"));
+}
+
+#[test]
+fn rename_open_handle_and_remove_directory_safely() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    fs.mkdir("/current/old".as_ref(), 0o755).unwrap();
+    let id = fs
+        .open("/current/old/x".as_ref(), libc::O_RDWR, Some(0o644))
+        .unwrap();
+    fs.rename("/current/old".as_ref(), "/current/new".as_ref())
+        .unwrap();
+    fs.write(id, b"data", 0).unwrap();
+    fs.release(id).unwrap();
+    fs.commit().unwrap();
+    assert!(!exists(&fs.repo, "old"));
+    assert!(exists(&fs.repo, "new/.keep"));
+    assert_eq!(content(&fs.repo, "new/x"), b"data");
+    assert_errno(fs.rmdir("/current/new".as_ref()), libc::ENOTEMPTY);
+    assert_eq!(read(fs, Path::new("/current/new/x")), b"data");
+    fs.rename("/current/new/x".as_ref(), "/current/new/y".as_ref())
+        .unwrap();
+    fs.commit().unwrap();
+    assert_eq!(message(fs), "Rename /new/x to /new/y");
+    assert!(!exists(&fs.repo, "new/x"));
+    fs.unlink("/current/new/y".as_ref()).unwrap();
+    fs.rmdir("/current/new".as_ref()).unwrap();
+    fs.commit().unwrap();
+    assert!(!exists(&fs.repo, "new"));
+}
+
+#[test]
+fn limits_and_positional_io() {
+    let mut f = fixture("max_size=0.00001,max_offset=0.000008");
+    let fs = &mut f.fs;
+    let path = Path::new("/current/new");
+    let id = fs.open(path, libc::O_RDWR, Some(0o644)).unwrap();
+    assert!(fs.busy());
+    assert_eq!(fs.write(id, b"ab", 8).unwrap(), 2);
+    assert_errno(fs.write(id, b"abc", 8), libc::EFBIG);
+    assert_errno(fs.write(id, b"a", 9), libc::EFBIG);
+    assert_errno(fs.write(id, b"a", u64::MAX), libc::EFBIG);
+    assert_errno(fs.truncate(path, 11, Some(id)), libc::EFBIG);
+    fs.truncate(path, 9, Some(id)).unwrap();
+    fs.flush(id, true, true).unwrap();
+    fs.release(id).unwrap();
+    assert!(!fs.busy());
+    assert_errno(fs.release(id), libc::EBADF);
+    fs.commit().unwrap();
+    assert_eq!(message(fs), "Update 1 items. Added 2 items.");
+    assert_eq!(content(&fs.repo, "new"), b"\0\0\0\0\0\0\0\0a");
+    fs.truncate(path, 0, None).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(content(&fs.repo, "new"), b"");
+}
+
+#[test]
+fn unlimited_size_and_empty_creates() {
+    let mut f = fixture("max_size=0");
+    let fs = &mut f.fs;
+    let p = Path::new("/current/empty");
+    let id = fs.open(p, libc::O_WRONLY, Some(0o644)).unwrap();
+    fs.release(id).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(message(fs), "Created /empty");
+    fs.truncate(p, 11 * 1024 * 1024, None).unwrap();
+    assert_eq!(fs.stat(p).unwrap().st_size, 11 * 1024 * 1024);
+}
+
+#[test]
+fn ignore_rules_and_symlink_boundaries() {
+    let mut f = fixture("hard_ignore=*.secret|internal");
+    let fs = &mut f.fs;
+    for name in [
+        ".git/config",
+        ".GIT/index",
+        ".gitmodules",
+        "test.tmp",
+        "data.secret",
+        "internal",
+        "file.keep",
+    ] {
+        assert!(
+            fs.open(
+                &Path::new("/current").join(name),
+                libc::O_WRONLY,
+                Some(0o644)
+            )
+            .is_err(),
+            "{name}"
+        );
+    }
+    assert_errno(
+        fs.rename("/current/file".as_ref(), "/current/new.tmp".as_ref()),
+        libc::EACCES,
+    );
+    fs.symlink("../outside".as_ref(), "/current/link".as_ref())
+        .unwrap();
+    assert_errno(
+        fs.open("/current/link/test".as_ref(), libc::O_WRONLY, Some(0o644)),
+        libc::ENOTDIR,
+    );
+    assert_errno(
+        fs.open("/current/link".as_ref(), libc::O_RDWR, None),
+        libc::ELOOP,
+    );
+    assert_errno(fs.chmod("/current/link".as_ref(), 0o755), libc::ELOOP);
+    fs.mkdir("/current/sub".as_ref(), 0o755).unwrap();
+    fs.symlink("../file".as_ref(), "/current/sub/link".as_ref())
+        .unwrap();
+    fs.commit().unwrap();
+    let old = snapshot(fs, "/history");
+    assert_eq!(
+        fs.readlink(&old.join("sub/link")).unwrap(),
+        Path::new("../file")
+    );
+}
+
+#[test]
+fn hard_links_modes_and_noop_batch() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    fs.link("/current/file".as_ref(), "/current/copy".as_ref())
+        .unwrap();
+    fs.commit().unwrap();
+    write(fs, "/current/copy", b"updated");
+    fs.commit().unwrap();
+    assert_eq!(content(&fs.repo, "file"), b"updated");
+    assert_eq!(content(&fs.repo, "copy"), b"updated");
+    assert_eq!(message(fs), "Update /copy");
+    assert_errno(fs.chmod("/current/file".as_ref(), 0o777), libc::EINVAL);
+    fs.chmod("/current/file".as_ref(), 0o755).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(message(fs), "Chmod to 0755 on /file");
+    let old = snapshot(fs, "/history");
+    assert_eq!(
+        fs.stat(&old.join("file")).unwrap().st_mode,
+        libc::S_IFREG | 0o555
+    );
+    let before = fs.repo.head().unwrap().target();
+    write(fs, "/current/copy", b"updated");
+    fs.commit().unwrap();
+    assert_eq!(fs.repo.head().unwrap().target(), before);
+}
+
+#[test]
+fn platform_filenames_and_binary_content() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    let bytes = if cfg!(target_os = "linux") {
+        &b"bin\xff"[..]
+    } else {
+        "雪".as_bytes()
+    };
+    let name = OsStr::from_bytes(bytes);
+    let p = Path::new("/current").join(name);
+    let id = fs.open(&p, libc::O_RDWR, Some(0o644)).unwrap();
+    fs.write(id, b"\0\xff", 0).unwrap();
+    fs.release(id).unwrap();
+    fs.commit().unwrap();
+    let old = snapshot(fs, "/history");
+    assert_eq!(read(fs, &old.join(name)), b"\0\xff");
+}
+
+#[test]
+fn remote_fast_forward_and_push() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    let cfg = fs.config.clone();
+    let target = upstream(&f.remote, &[("file", Some(b"peer")), ("remove", None)]);
+    let id = fetch(&fs.repo, &cfg).unwrap();
+    assert_eq!(id, target);
+    assert!(!fs.integrate(id).unwrap());
+    assert_eq!(read(fs, Path::new("/current/file")), b"peer");
+    assert!(!fs.root.join("remove").exists());
+    write(fs, "/current/new", b"mine");
+    fs.commit().unwrap();
+    assert!(fs.integrate(id).unwrap());
+    push(&fs.repo, &cfg).unwrap();
+    assert_eq!(content(&f.remote, "new"), b"mine");
+    assert_eq!(
+        f.remote
+            .head()
+            .unwrap()
+            .peel_to_commit()
+            .unwrap()
+            .author()
+            .name(),
+        Some("Local")
+    );
+}
+
+#[test]
+fn rejects_stale_push_and_preserves_both_parents() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    write(fs, "/current/file", b"\0local\xff");
+    fs.unlink("/current/remove".as_ref()).unwrap();
+    write(fs, "/current/only-local", b"local");
+    fs.commit().unwrap();
+    let local = fs.repo.head().unwrap().target().unwrap();
+    let remote = upstream(
+        &f.remote,
+        &[
+            ("file", Some(b"\0remote")),
+            ("remove", Some(b"changed")),
+            ("only-peer", Some(b"peer")),
+        ],
+    );
+    assert!(push(&fs.repo, &fs.config).is_err());
+    let id = fetch(&fs.repo, &fs.config).unwrap();
+    assert!(fs.integrate(id).unwrap());
+    push(&fs.repo, &fs.config).unwrap();
+    let head = f.remote.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.parent_ids().collect::<Vec<_>>(), [local, remote]);
+    assert_eq!(content(&f.remote, "file"), b"\0local\xff");
+    assert!(!exists(&f.remote, "remove"));
+    assert_eq!(content(&f.remote, "only-local"), b"local");
+    assert_eq!(content(&f.remote, "only-peer"), b"peer");
+    assert_eq!(read(fs, Path::new("/current/only-peer")), b"peer");
+}
+
+#[test]
+fn conflicting_remote_deletion_keeps_local_file() {
+    let mut f = fixture("");
+    write(&mut f.fs, "/current/file", b"kept");
+    f.fs.commit().unwrap();
+    upstream(&f.remote, &[("file", None)]);
+    let id = fetch(&f.fs.repo, &f.fs.config).unwrap();
+    assert!(f.fs.integrate(id).unwrap());
+    assert_eq!(content(&f.fs.repo, "file"), b"kept");
+}
+
+fn wait_for(mut condition: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !condition() {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "timed out waiting for worker"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn worker_blocks_checkout_while_writing_then_batches_and_pulls() {
+    let f = fixture("merge_timeout=0.04,fetch_timeout=0.04,min_idle_times=100");
+    let state: Shared = Arc::new(Mutex::new(f.fs));
+    let mut locked = state.lock().unwrap();
+    let fs = &mut *locked;
+    let id = fs
+        .open("/current/file".as_ref(), libc::O_RDWR, None)
+        .unwrap();
+    fs.write(id, b"local", 0).unwrap();
+    write(fs, "/current/other", b"extra");
+    drop(locked);
+    let worker = Worker::start(state.clone()).unwrap();
+    upstream(&f.remote, &[("third", Some(b"remote"))]);
+    thread::sleep(Duration::from_millis(120));
+    assert!(!state.lock().unwrap().root.join("third").exists());
+    state.lock().unwrap().release(id).unwrap();
+    wait_for(|| exists(&f.remote, "other"));
+    assert_eq!(content(&f.remote, "file"), b"localnal");
+    assert_eq!(content(&f.remote, "third"), b"remote");
+    upstream(&f.remote, &[("third", Some(b"edited"))]);
+    wait_for(|| content(&state.lock().unwrap().repo, "third") == b"edited");
+    worker.finish().unwrap();
+}
+
+#[test]
+fn shutdown_flushes_open_file() {
+    let f = fixture("merge_timeout=60");
+    let state = Arc::new(Mutex::new(f.fs));
+    let worker = Worker::start(state.clone()).unwrap();
+    {
+        let mut fs = state.lock().unwrap();
+        let id = fs
+            .open("/current/last".as_ref(), libc::O_WRONLY, Some(0o644))
+            .unwrap();
+        fs.write(id, b"last", 0).unwrap();
+    }
+    worker.finish().unwrap();
+    assert_eq!(content(&f.remote, "last"), b"last");
+}
+
+#[test]
+fn shutdown_failure_preserves_local_work() {
+    let mut f = fixture("");
+    write(&mut f.fs, "/current/recover", b"recover me");
+    std::fs::rename(f.remote.path(), f._tmp.path().join("offline")).unwrap();
+    let worker = Worker::start(Arc::new(Mutex::new(f.fs))).unwrap();
+    assert!(worker.finish().is_err());
+    let repo = Repository::open(&f.checkout.path).unwrap();
+    assert_eq!(content(&repo, "recover"), b"recover me");
+}
+
+#[test]
+fn refuses_nonempty_checkout_and_missing_branch() {
+    let f = fixture("");
+    let mut cfg = (*f.fs.config).clone();
+    assert!(Checkout::clone(&cfg).is_err());
+    assert!(f.checkout.path.join("file").exists());
+    cfg.repo = Some(f._tmp.path().join("missing"));
+    cfg.branch = "does-not-exist".into();
+    assert!(Checkout::clone(&cfg).is_err());
+}
+
+#[test]
+fn staging_tracks_only_accepted_writes_when_ignore_changes() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    std::fs::write(fs.root.join("unrelated"), b"private").unwrap();
+    write(fs, "/current/before", b"keep this");
+    write(fs, "/current/.gitignore", b"before\n.keep\n*.new\n");
+    fs.mkdir("/current/new dir".as_ref(), 0o755).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(content(&fs.repo, "before"), b"keep this");
+    assert!(exists(&fs.repo, "new dir/.keep"));
+    assert!(!exists(&fs.repo, "unrelated"));
+    assert_errno(
+        fs.open("/current/after.new".as_ref(), libc::O_RDWR, Some(0o644)),
+        libc::EACCES,
+    );
+}
+
+#[test]
+fn external_ignore_file_and_submodules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ignore = tmp.path().join("excludes");
+    std::fs::write(&ignore, "# extensions\n*.private\n").unwrap();
+    let mut f = fixture(&format!("ignore_file={}", ignore.display()));
+    let fs = &mut f.fs;
+    assert_errno(
+        fs.open("/current/x.private".as_ref(), libc::O_RDWR, Some(0o644)),
+        libc::EACCES,
+    );
+    upstream(
+        &f.remote,
+        &[(
+            ".gitmodules",
+            Some(b"[submodule \"third-party\"]\npath = third-party\nurl = ./child.git\n"),
+        )],
+    );
+    let oid = fetch(&fs.repo, &fs.config).unwrap();
+    fs.integrate(oid).unwrap();
+    assert_errno(
+        fs.mkdir("/current/third-party".as_ref(), 0o755),
+        libc::EACCES,
+    );
+}
+
+#[test]
+fn retry_after_remote_returns() {
+    let mut f = fixture("merge_timeout=0.02,fetch_timeout=0.1");
+    write(&mut f.fs, "/current/offline", b"retry me");
+    let state = Arc::new(Mutex::new(f.fs));
+    let remote = f.remote.path();
+    let backup = f._tmp.path().join("offline");
+    std::fs::rename(remote, &backup).unwrap();
+    let worker = Worker::start(state.clone()).unwrap();
+    wait_for(|| exists(&state.lock().unwrap().repo, "offline"));
+    std::fs::rename(&backup, remote).unwrap();
+    wait_for(|| exists(&f.remote, "offline"));
+    worker.finish().unwrap();
+    assert_eq!(content(&f.remote, "offline"), b"retry me");
+}
+
+#[test]
+fn mount_point_and_checkout_cannot_overlap() {
+    let f = fixture("");
+    let mut cfg = (*f.fs.config).clone();
+    cfg.repo = Some(cfg.mount.clone());
+    assert!(Checkout::clone(&cfg).is_err());
+    std::fs::write(cfg.mount.join("occupied"), b"preserve").unwrap();
+    assert!(cfg.prepare().is_err());
+    assert_eq!(
+        std::fs::read(cfg.mount.join("occupied")).unwrap(),
+        b"preserve"
+    );
+}
+
+#[test]
+fn explicit_checkout_can_be_remounted_only_when_clean() {
+    let mut f = fixture("");
+    let cfg = f.fs.config.clone();
+    write(&mut f.fs, "/current/first", b"saved");
+    f.fs.commit().unwrap();
+    push(&f.fs.repo, &cfg).unwrap();
+    assert!(Checkout::clone(&cfg).is_err());
+    drop(f.fs);
+    f.checkout.clean().unwrap();
+    upstream(&f.remote, &[("file", Some(b"next"))]);
+    let (checkout, repo) = Checkout::clone(&cfg).unwrap();
+    assert_eq!(content(&repo, "first"), b"saved");
+    assert_eq!(std::fs::read(checkout.path.join("file")).unwrap(), b"next");
+    std::fs::write(checkout.path.join("file"), b"unsaved").unwrap();
+    drop(repo);
+    drop(checkout);
+    assert!(Checkout::clone(&cfg).is_err());
+    assert_eq!(
+        std::fs::read(cfg.repo.as_ref().unwrap().join("file")).unwrap(),
+        b"unsaved"
+    );
+}
+
+#[test]
+fn ignored_directory_cannot_leave_an_unremovable_placeholder() {
+    let mut f = fixture("");
+    assert_errno(f.fs.mkdir("/current/ignored".as_ref(), 0o755), libc::EACCES);
+    assert!(!f.fs.root.join("ignored").exists());
+    assert!(f.fs.batch.is_empty());
+}
+
+#[test]
+fn feature_branch_sync_does_not_move_main() {
+    let f = fixture("");
+    let initial = f.remote.head().unwrap().peel_to_commit().unwrap();
+    f.remote.branch("feature/test", &initial, false).unwrap();
+    let mut cfg = (*f.fs.config).clone();
+    cfg.branch = "feature/test".into();
+    cfg.repo = Some(f._tmp.path().join("feature"));
+    let (_checkout, repo) = Checkout::clone(&cfg).unwrap();
+    let mut fs = Filesystem::new(repo, Arc::new(cfg)).unwrap();
+    write(&mut fs, "/current/branch-only", b"edited");
+    fs.commit().unwrap();
+    push(&fs.repo, &fs.config).unwrap();
+    assert_eq!(
+        f.remote.refname_to_id("refs/heads/main").unwrap(),
+        initial.id()
+    );
+    assert_eq!(
+        f.remote.refname_to_id("refs/heads/feature/test").unwrap(),
+        fs.repo.head().unwrap().target().unwrap()
+    );
+    assert!(!exists(&f.remote, "branch-only"));
+}
+
+#[test]
+fn branch_history_groups_days_and_rejects_spoofed_snapshot_names() {
+    let mut f = fixture("");
+    let repo = &f.remote;
+    let parent = repo.head().unwrap().peel_to_commit().unwrap();
+    let old_sig = Signature::new(
+        "Time",
+        "test@example.test",
+        &git2::Time::new(1_500_000_000, 0),
+    )
+    .unwrap();
+    let old = repo
+        .commit(
+            Some("HEAD"),
+            &old_sig,
+            &old_sig,
+            "older timestamp",
+            &parent.tree().unwrap(),
+            &[&parent],
+        )
+        .unwrap();
+    let fs = &mut f.fs;
+    let id = fetch(&fs.repo, &fs.config).unwrap();
+    fs.integrate(id).unwrap();
+    let history = Path::new("/history");
+    let days = fs.list(history).unwrap();
+    assert_eq!(days.len(), 2);
+    let date = history.join(&days[1]);
+    let names = fs.list(&date).unwrap();
+    assert_eq!(names.len(), 1);
+    assert!(names[0].to_str().unwrap().ends_with(&old.to_string()[..10]));
+    assert_eq!(fs.stat(&date).unwrap().st_mtime, 1_500_000_000);
+    let file = date.join(&names[0]).join("file");
+    assert_eq!(fs.stat(&file).unwrap().st_ctime, 1_500_000_000);
+    assert_errno(
+        fs.stat(&history.join(&days[0]).join(&names[0])),
+        libc::ENOENT,
+    );
+}
+
+#[test]
+fn failed_commit_keeps_batch_for_retry() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    write(fs, "/current/waiting", b"retry");
+    let lock = fs.repo.path().join("index.lock");
+    let file = std::fs::File::create_new(&lock).unwrap();
+    assert!(fs.commit().is_err());
+    assert!(!fs.batch.is_empty());
+    drop(file);
+    std::fs::remove_file(lock).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(content(&fs.repo, "waiting"), b"retry");
+    assert!(fs.batch.is_empty());
+}
+impl workflow::Project {
+    pub(crate) fn filesystem(&self) -> (Checkout, Filesystem) {
+        let args = ["gitfs".to_owned()].into_iter().chain(self.args());
+        let mut cfg = Cli::try_parse_from(args).unwrap().config().unwrap();
+        cfg.prepare().unwrap();
+        let (checkout, repo) = Checkout::clone(&cfg).unwrap();
+        (checkout, Filesystem::new(repo, Arc::new(cfg)).unwrap())
+    }
+}
+
+impl workflow::Client for Shared {
+    type Handle = u64;
+    fn open(&mut self, path: &str, flags: i32) -> std::io::Result<u64> {
+        self.lock().unwrap().open(
+            path.as_ref(),
+            flags,
+            (flags & libc::O_CREAT != 0).then_some(0o644),
+        )
+    }
+    fn write(&mut self, file: &u64, offset: u64, data: &[u8]) {
+        let mut fs = self.lock().unwrap();
+        assert_eq!(fs.write(*file, data, offset).unwrap(), data.len());
+        fs.flush(*file, true, false).unwrap();
+    }
+    fn read(&mut self, file: &u64) -> Vec<u8> {
+        let mut buf = vec![0; 4096];
+        let n = self.lock().unwrap().read(*file, &mut buf, 0).unwrap();
+        buf.truncate(n);
+        buf
+    }
+    fn close(&mut self, file: u64) {
+        self.lock().unwrap().release(file).unwrap();
+    }
+    fn rename(&mut self, from: &str, to: &str) {
+        self.lock()
+            .unwrap()
+            .rename(from.as_ref(), to.as_ref())
+            .unwrap();
+    }
+    fn unlink(&mut self, path: &str) {
+        self.lock().unwrap().unlink(path.as_ref()).unwrap();
+    }
+}
+
+#[test]
+fn git_cli_merge_and_locked_dependency_build() {
+    let project = workflow::Project::new();
+    let (_checkout, fs) = project.filesystem();
+    let mut state = Arc::new(Mutex::new(fs));
+    let worker = Worker::start(state.clone()).unwrap();
+    project.exercise(&mut state);
+    worker.finish().unwrap();
+}
+
+fn divergent_path(local_directory: bool, path: &str) {
+    use std::fs;
+    use workflow::git;
+
+    let mut f = fixture("");
+    let root = f._tmp.path();
+    git(root, &["clone", "remote.git", "peer"]);
+    let peer = root.join("peer");
+    let local = Path::new("/current").join(path);
+    let other = peer.join(path);
+    if local_directory {
+        if path == "file" {
+            f.fs.unlink(&local).unwrap();
+        }
+        f.fs.mkdir(&local, 0o755).unwrap();
+        write(
+            &mut f.fs,
+            local.join("nested").to_str().unwrap(),
+            b"local dir",
+        );
+        fs::write(&other, "new peer file").unwrap();
+    } else {
+        write(&mut f.fs, local.to_str().unwrap(), b"local file");
+        if path == "file" {
+            fs::remove_file(&other).unwrap();
+        }
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("nested"), "peer dir").unwrap();
+    }
+    fs::write(peer.join("independent"), "peer asset").unwrap();
+    git(&peer, &["add", "-A"]);
+    git(&peer, &["commit", "-m", "incompatible path type"]);
+    git(&peer, &["push", "origin", "HEAD:main"]);
+    f.fs.commit().unwrap();
+    let upstream = fetch(&f.fs.repo, &f.fs.config).unwrap();
+    assert!(f.fs.integrate(upstream).unwrap());
+    push(&f.fs.repo, &f.fs.config).unwrap();
+    let remote = f.remote.path();
+    assert_eq!(git(remote, &["show", "main:independent"]), "peer asset");
+    if local_directory {
+        assert_eq!(
+            git(remote, &["show", &format!("main:{path}/nested")]),
+            "local dir"
+        );
+        assert_eq!(read(&mut f.fs, &local.join("nested")), b"local dir");
+    } else {
+        assert_eq!(
+            git(remote, &["show", &format!("main:{path}")]),
+            "local file"
+        );
+        assert_eq!(read(&mut f.fs, &local), b"local file");
+    }
+    assert_eq!(git(&f.fs.root, &["status", "--porcelain"]), "");
+    git(remote, &["fsck", "--strict"]);
+}
+
+#[test]
+fn path_conflict_local_dir_remote_file() {
+    divergent_path(true, "vendor");
+}
+#[test]
+fn path_conflict_local_file_remote_dir() {
+    divergent_path(false, "vendor");
+}
+#[test]
+fn path_conflict_replaced_by_local_dir() {
+    divergent_path(true, "file");
+}
+#[test]
+fn path_conflict_replaced_by_remote_dir() {
+    divergent_path(false, "file");
+}
+
+#[test]
+fn nested_submodule_keeps_its_pin_across_edits_and_cannot_be_moved() {
+    use workflow::git;
+
+    let mut f = fixture("");
+    let root = f._tmp.path();
+    git(root, &["init", "dependency"]);
+    let dependency = root.join("dependency");
+    std::fs::write(dependency.join("version"), "1").unwrap();
+    git(&dependency, &["add", "version"]);
+    git(&dependency, &["commit", "-m", "v1"]);
+    let v1 = git(&dependency, &["rev-parse", "HEAD"]);
+    git(root, &["clone", "remote.git", "peer"]);
+    let peer = root.join("peer");
+    git(
+        &peer,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            dependency.to_str().unwrap(),
+            "vendor/plugin",
+        ],
+    );
+    git(&peer, &["commit", "-m", "pin dependency"]);
+    git(&peer, &["push", "origin", "HEAD:main"]);
+    let upstream = fetch(&f.fs.repo, &f.fs.config).unwrap();
+    f.fs.integrate(upstream).unwrap();
+    let plugin = Path::new("/current/vendor/plugin");
+    assert_errno(
+        f.fs.open(&plugin.join("data"), libc::O_RDWR, Some(0o644)),
+        libc::EACCES,
+    );
+    let snap = snapshot(&mut f.fs, "/history");
+    assert!(f.fs.list(&snap.join("vendor/plugin")).unwrap().is_empty());
+
+    write(&mut f.fs, "/current/vendor/sibling", b"independent");
+    f.fs.commit().unwrap();
+    assert_eq!(git(&f.fs.root, &["rev-parse", "HEAD:vendor/plugin"]), v1);
+    std::fs::write(dependency.join("version"), "2").unwrap();
+    git(&dependency, &["commit", "-am", "v2"]);
+    let v2 = git(&dependency, &["rev-parse", "HEAD"]);
+    git(
+        &peer.join("vendor/plugin"),
+        &["pull", "--ff-only", "origin", "main"],
+    );
+    git(&peer, &["commit", "-am", "update pin"]);
+    git(&peer, &["push", "origin", "HEAD:main"]);
+    let upstream = fetch(&f.fs.repo, &f.fs.config).unwrap();
+    assert!(f.fs.integrate(upstream).unwrap());
+    push(&f.fs.repo, &f.fs.config).unwrap();
+    let remote = f.remote.path();
+    assert_eq!(git(remote, &["rev-parse", "main:vendor/plugin"]), v2);
+    assert_eq!(git(remote, &["rev-parse", "main^1:vendor/plugin"]), v1);
+    assert_eq!(git(remote, &["show", "main:vendor/sibling"]), "independent");
+    assert_eq!(git(&f.fs.root, &["status", "--porcelain"]), "");
+    assert_errno(
+        f.fs.rename("/current/vendor".as_ref(), "/current/moved".as_ref()),
+        libc::EACCES,
+    );
+    assert!(f.fs.batch.is_empty());
+}
+
+#[test]
+fn parallel_writers_and_rejected_push_recover_without_a_partial_commit() {
+    use workflow::git;
+    let mut f = fixture("merge_timeout=0.02,fetch_timeout=0.02,idle_fetch_timeout=0.02");
+    let base = git(&f.fs.root, &["rev-parse", "HEAD"]);
+    let guard =
+        f.fs.open("/current/blocks".as_ref(), libc::O_RDWR, Some(0o644))
+            .unwrap();
+    let state = Arc::new(Mutex::new(f.fs));
+    let worker = Worker::start(state.clone()).unwrap();
+    let path = Path::new("/current/blocks");
+    const WRITERS: usize = 8;
+    let start = std::sync::Barrier::new(WRITERS);
+    thread::scope(|scope| {
+        for n in 0..WRITERS {
+            let state = state.clone();
+            let start = &start;
+            scope.spawn(move || {
+                let id = state
+                    .lock()
+                    .unwrap()
+                    .open(path, libc::O_RDWR, None)
+                    .unwrap();
+                start.wait();
+                for i in 0..32 {
+                    let mut fs = state.lock().unwrap();
+                    let offset = ((i * WRITERS + n) * 256) as u64;
+                    assert_eq!(fs.write(id, &[n as u8; 256], offset).unwrap(), 256);
+                }
+                let mut fs = state.lock().unwrap();
+                fs.flush(id, true, true).unwrap();
+                fs.release(id).unwrap();
+            });
+        }
+    });
+    let remote = f.remote.path();
+    let lock = remote.join("refs/heads/main.lock");
+    let lockfile = std::fs::File::create_new(&lock).unwrap();
+    assert_eq!(git(&f.checkout.path, &["rev-parse", "HEAD"]), base);
+    state.lock().unwrap().release(guard).unwrap();
+    // Joining with the ref locked makes the rejected push deterministic.
+    let failure = worker.finish().unwrap_err();
+    assert!(
+        format!("{failure:#}").contains("push failed"),
+        "{failure:#}"
+    );
+    let local = git(&f.checkout.path, &["rev-parse", "HEAD"]);
+    assert_eq!(git(&f.checkout.path, &["rev-parse", "HEAD^"]), base);
+    assert_eq!(git(remote, &["rev-parse", "main"]), base);
+    drop(lockfile);
+    std::fs::remove_file(lock).unwrap();
+    let peer = upstream(&f.remote, &[("peer-only", Some(b"racing push"))]);
+    let worker = Worker::start(state.clone()).unwrap();
+    wait_for(|| exists(&f.remote, "blocks"));
+    worker.finish().unwrap();
+    assert_eq!(
+        git(remote, &["show", "-s", "--format=%P", "main"]),
+        format!("{local} {peer}")
+    );
+    assert_eq!(git(remote, &["show", "main:peer-only"]), "racing push");
+    let expected = (0..32 * WRITERS)
+        .flat_map(|i| [(i % WRITERS) as u8; 256])
+        .collect::<Vec<_>>();
+    assert_eq!(content(&f.remote, "blocks"), expected);
+    assert_eq!(git(remote, &["rev-list", "--count", "main"]), "4");
+    git(remote, &["fsck", "--strict", "--full"]);
+}

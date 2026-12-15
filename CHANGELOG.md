@@ -5,6 +5,14 @@ All notable changes to GitFS will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.0.0 - 2026-12-15
+
+- Replaced the application, packaging and tests with Rust and Cargo.
+- Preserved the gitfs CLI, writable current tree, read-only snapshots and local conflict preference.
+- Explicit checkouts persist and can be reopened after a clean shutdown. Failed final syncs retain local work.
+- Invalid options are rejected. Directory removal requires an empty directory apart from its placeholder.
+- Added a separate mounted round trip for FUSE-enabled hosts.
+
 ## [1.0.0] - 2025-08-11
 
 ### 🎉 Major Release

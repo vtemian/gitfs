@@ -1,0 +1,30 @@
+[package]
+name = "gitfs"
+version = "2.0.0"
+edition = "2024"
+description = "Mount a writable Git branch and browse read-only snapshots over FUSE"
+license = "Apache-2.0"
+repository = "https://github.com/vtemian/gitfs"
+include = [
+    "/src/**/*.rs", "/tests/mount.rs", "/tests/mount/*.rs", "/Cargo.lock",
+    "/LICENSE", "/AUTHORS", "/README.md", "/docs/*.md", "/CONTRIBUTING.md",
+    "/Makefile", "/script/test-github-bastion", "/Vagrantfile", "/Dockerfile.test", "/.dockerignore",
+]
+
+[features]
+github-e2e = []
+
+[dependencies]
+anyhow = "1"
+chrono = "0.4"
+clap = { version = "4", features = ["derive"] }
+git2 = "0.18"
+libc = "0.2"
+log = { version = "0.4", features = ["std"] }
+nix = { version = "0.30", features = ["user", "hostname", "resource", "fs"] }
+tempfile = "3"
+serde_json = "1"
+url = "2"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls", "json"] }
+indexmap = "2"
+glob = "0.3"

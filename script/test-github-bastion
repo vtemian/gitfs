@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Build the working tree remotely. Only the public half of the deploy key leaves the runner.
+set -euo pipefail
+
+repo=${GITFS_GITHUB_REPO:?Set GITFS_GITHUB_REPO=owner/repo to a dedicated GitHub sandbox}
+[[ $repo =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_-][a-zA-Z0-9._-]*$ ]] || exit 2
+host=${GITFS_TEST_HOST:-bastion}
+runner() { ssh -o BatchMode=yes -o ConnectTimeout=15 "$host" "$@"; }
+
+gh api --hostname github.com "repos/$repo" --jq '.permissions.admin' | grep -qx true || {
+    echo "Admin access to $repo is needed to manage the temporary deploy key" >&2
+    exit 1
+}
+dir=$(runner 'mktemp -d /var/tmp/gitfs-e2e.XXXXXXXX')
+[[ $dir =~ ^/var/tmp/gitfs-e2e\.[a-zA-Z0-9]{8}$ ]] || exit 1
+tag="gitfs-e2e:${dir##*.}"
+key_id=
+cleanup() {
+    local rc=$?
+    if [[ -n $key_id ]]; then
+        gh api --hostname github.com -X DELETE "repos/$repo/keys/$key_id" || {
+            echo "Could not revoke deploy key $key_id in $repo" >&2
+            rc=1
+        }
+    fi
+    runner "rm -rf -- '$dir' && if docker image inspect '$tag' >/dev/null 2>&1; then docker image rm '$tag'; fi" </dev/null || rc=1
+    exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+
+# No credentials in the Docker context or image. Pin host keys from GitHub's HTTPS API.
+COPYFILE_DISABLE=1 tar --format=ustar -cf - Dockerfile.test .dockerignore Makefile Cargo.toml Cargo.lock src tests/mount.rs tests/mount/github.rs |
+    runner "docker build -t '$tag' -f Dockerfile.test -"
+runner "cd '$dir' && mkdir ssh && ssh-keygen -q -t ed25519 -N '' -C '$tag' -f ssh/id_ed25519"
+gh api --hostname github.com meta --jq '.ssh_keys[] | "github.com " + .' |
+    runner "cat > '$dir/ssh/known_hosts'"
+key_id=$(runner "cat '$dir/ssh/id_ed25519.pub'" |
+    gh api --hostname github.com --method POST "repos/$repo/keys" -f title="$tag" -F key=@- -F read_only=false --jq .id)
+[[ $key_id =~ ^[0-9]+$ ]] || exit 1
+
+runner "docker run --rm --device=/dev/fuse --cap-add=SYS_ADMIN --security-opt apparmor=unconfined \
+    --mount type=bind,src=$dir/ssh,dst=/root/.ssh,readonly \
+    -e GITFS_GITHUB_REPO='$repo' -e GITFS_GITHUB_KEY=/root/.ssh/id_ed25519 \
+    -e CARGO_NET_OFFLINE=true '$tag' timeout -k 10s 480s make test-github"

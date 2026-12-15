@@ -1,43 +1,25 @@
-# -*- mode: ruby -*-
-# vi: set ft=ruby :
+# The original Python development VM used the name "default". Keep its state separate.
+Vagrant.configure("2") do |config|
+  config.vm.define "rust" do |guest|
+    guest.vm.box = "bento/ubuntu-24.04"
+    guest.vm.box_version = ">= 202502.21.0"
+    guest.vm.synced_folder ".", "/vagrant", disabled: true
+    guest.vm.provider "virtualbox" do |vb|
+      vb.memory = 4096
+      vb.cpus = 2
+    end
 
-# Vagrantfile API/syntax version. Don't touch unless you know what you're doing!
-VAGRANTFILE_API_VERSION = "2"
-
-Vagrant.configure(VAGRANTFILE_API_VERSION) do |config|
-  # Use Bento Ubuntu 24.04 LTS (most trusted third-party box since Canonical stopped providing boxes)
-  config.vm.box = "bento/ubuntu-24.04"
-  config.vm.box_version = ">= 202404.23.0"
-  
-  # VM configuration
-  config.vm.provider "virtualbox" do |vb|
-    vb.memory = "2048"
-    vb.cpus = 2
-    vb.name = "gitfs-dev"
+    # Docker runs inside the guest. Only the test build context is uploaded.
+    guest.vm.provision "shell", inline: <<~SHELL
+      set -eu
+      if ! command -v docker >/dev/null; then
+        apt-get update
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends docker.io
+      fi
+      systemctl start docker
+      test -c /dev/fuse || modprobe fuse
+      test -c /dev/fuse
+      docker info --format '{{.OperatingSystem}} (Docker {{.ServerVersion}})'
+    SHELL
   end
-  
-  # Network configuration
-  config.vm.network "private_network", type: "dhcp"
-  
-  # SSH configuration
-  config.ssh.forward_agent = true
-  config.ssh.insert_key = false
-  
-  # Synced folders
-  config.vm.synced_folder ".", "/vagrant", type: "virtualbox"
-  
-  # Provisioning
-  config.vm.provision "shell", path: "script/provision", privileged: false
-  
-  # Post-provisioning message
-  config.vm.post_up_message = <<-MSG
-    GitFS development environment is ready!
-    
-    Python 3.11 and uv have been installed.
-    
-    To get started:
-      vagrant ssh
-      cd /vagrant
-      make test
-  MSG
 end

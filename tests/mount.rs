@@ -1,0 +1,219 @@
+//! Run with cargo test --test mount -- --ignored on a host with FUSE.
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Child, Command},
+    thread,
+    time::{Duration, Instant},
+};
+
+const BIN: &str = env!("CARGO_BIN_EXE_gitfs");
+
+#[test]
+fn cli() {
+    for flag in ["-v", "--version", "--help"] {
+        let out = Command::new(BIN).arg(flag).output().unwrap();
+        assert!(out.status.success());
+        assert!(String::from_utf8_lossy(&out.stdout).contains("gitfs"));
+    }
+    let out = Command::new(BIN)
+        .args([
+            "https://example.invalid/repo",
+            "/missing",
+            "-o",
+            "password=redact-me,max_size=-1",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("redact-me"));
+}
+
+struct Mounted {
+    child: Child,
+    mount: PathBuf,
+    timeout: Duration,
+}
+
+impl Mounted {
+    fn until(&mut self, mut ready: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !ready() {
+            if let Some(rc) = self.child.try_wait().unwrap() {
+                panic!("gitfs exited early ({rc})");
+            }
+            assert!(
+                start.elapsed() < self.timeout,
+                "timed out waiting for gitfs"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn unmount(&self) -> std::io::Result<()> {
+        #[cfg(target_os = "linux")]
+        let mut command = Command::new("fusermount3");
+        #[cfg(target_os = "linux")]
+        command.arg("-u");
+        #[cfg(target_os = "macos")]
+        let mut command = Command::new("umount");
+        let output = command.arg(&self.mount).output()?;
+        if !output.status.success() {
+            return Err(std::io::Error::other(format!(
+                "{command:?} failed ({}): {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) {
+        self.unmount().expect("failed to unmount gitfs");
+        // The mount can disappear before the worker finishes its final push.
+        let start = Instant::now();
+        loop {
+            if let Some(rc) = self.child.try_wait().unwrap() {
+                assert!(rc.success(), "gitfs shutdown failed ({rc})");
+                break;
+            }
+            assert!(
+                start.elapsed() < self.timeout,
+                "timed out waiting for gitfs to exit after unmount"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!self.mount.join("current").try_exists().unwrap());
+    }
+}
+
+impl Drop for Mounted {
+    fn drop(&mut self) {
+        if let Ok(None) = self.child.try_wait() {
+            let _ = self.unmount();
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
+fn mounted_roundtrip() {
+    roundtrip(&seeded_project());
+}
+
+fn seeded_project() -> Project {
+    let project = Project::empty();
+    fs::write(project.peer.join("seed"), "before").unwrap();
+    project.publish("initial");
+    project
+}
+
+fn roundtrip(project: &Project) {
+    let peer = &project.peer;
+    let mut m = Mounted::start(project);
+    let current = m.mount.join("current");
+    let history = m.mount.join("history");
+    m.until(|| current.join("seed").is_file());
+    let day = history.read_dir().unwrap().next().unwrap().unwrap().path();
+    let snapshot = day.read_dir().unwrap().next().unwrap().unwrap().path();
+    assert_eq!(fs::read(snapshot.join("seed")).unwrap(), b"before");
+    assert!(fs::write(snapshot.join("seed"), "illegal").is_err());
+    assert!(!current.join(".git").exists());
+    fs::create_dir(current.join("new dir")).unwrap();
+    fs::write(current.join("new dir/edited"), "mounted").unwrap();
+    m.until(|| {
+        project.refresh();
+        git(&project.remote, &["ls-tree", "-r", "--name-only", "main"])
+            .lines()
+            .any(|path| path == "new dir/edited")
+    });
+    project.pull(peer);
+    assert_eq!(fs::read(peer.join("new dir/edited")).unwrap(), b"mounted");
+    fs::write(peer.join("seed"), "after").unwrap();
+    project.publish("peer edit");
+    m.until(|| fs::read(current.join("seed")).as_deref().ok() == Some(b"after"));
+    assert_eq!(fs::read(snapshot.join("seed")).unwrap(), b"before");
+    fs::write(current.join("final"), "shutdown").unwrap();
+    m.finish();
+    project.refresh();
+    assert_eq!(git(&project.remote, &["show", "main:final"]), "shutdown");
+}
+
+#[path = "../src/workflow.rs"]
+mod workflow;
+use workflow::{Project, git};
+
+#[cfg(feature = "github-e2e")]
+#[path = "mount/github.rs"]
+mod github;
+
+impl Mounted {
+    fn start(project: &Project) -> Self {
+        let mut cmd = Command::new(BIN);
+        cmd.args(project.args());
+        let timeout = if project.upstream.is_some() {
+            if let Ok(key) = std::env::var("GITFS_GITHUB_KEY") {
+                cmd.arg("-o").arg(format!("ssh_key={key}"));
+            }
+            Duration::from_secs(90)
+        } else {
+            Duration::from_secs(12)
+        };
+        Self {
+            child: cmd.spawn().unwrap(),
+            mount: project.mount.clone(),
+            timeout,
+        }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.mount.join(name.strip_prefix('/').unwrap())
+    }
+}
+
+impl workflow::Client for Mounted {
+    type Handle = fs::File;
+    fn open(&mut self, path: &str, flags: i32) -> std::io::Result<fs::File> {
+        fs::OpenOptions::new()
+            .read(flags & libc::O_ACCMODE != libc::O_WRONLY)
+            .write(flags & libc::O_ACCMODE != libc::O_RDONLY)
+            .create_new(flags & libc::O_CREAT != 0)
+            .open(self.path(path))
+    }
+    fn write(&mut self, file: &fs::File, offset: u64, data: &[u8]) {
+        use std::os::unix::fs::FileExt;
+        file.write_all_at(data, offset).unwrap();
+        file.sync_all().unwrap();
+    }
+    fn read(&mut self, file: &fs::File) -> Vec<u8> {
+        use std::os::unix::fs::FileExt;
+        let mut buf = vec![0; 4096];
+        let n = file.read_at(&mut buf, 0).unwrap();
+        buf.truncate(n);
+        buf
+    }
+    fn close(&mut self, file: fs::File) {
+        drop(file);
+    }
+    fn rename(&mut self, from: &str, to: &str) {
+        fs::rename(self.path(from), self.path(to)).unwrap();
+    }
+    fn unlink(&mut self, path: &str) {
+        fs::remove_file(self.path(path)).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
+fn mounted_merge_and_locked_dependency_build() {
+    merge_and_build(&Project::new());
+}
+
+fn merge_and_build(project: &Project) {
+    let mut m = Mounted::start(project);
+    m.until(|| project.mount.join("current/Cargo.toml").is_file());
+    project.exercise(&mut m);
+    m.finish();
+}

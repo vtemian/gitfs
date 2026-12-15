@@ -1,63 +1,31 @@
 ---
-title: How Gitfs works
-linktitle: Gitfs explained
-description: Gitfs uses fuse to create current and history directories
-keywords: [gitfs, readonlyview, passthroughview, currentview, historyview, commitview, indexview, fetchworker, mergeworker]
+title: How GitFS works
+linktitle: GitFS internals
 menu:
   global:
     weight: 1
 ---
 
-## FUSE
+## Request handling
 
-gitfs uses [FUSE](http://fuse.sourceforge.net/) to create its filesystem. It’s used to create the `current` and `history` directories that you can find where you mounted the repository. More on that [here](./usage.md#user-content-directory-structure).
+`src/fuse.rs` loads the high-level FUSE runtime when mounting. The operation table uses the macFUSE 2.9 layout on macOS and the FUSE 3 layout on Linux. Callbacks translate OS errors into negative errno values and dispatch into `src/fs.rs`. Filesystem state is serialized by a mutex. Open handles hold the real working file or immutable snapshot data, so reads use the requested offset.
 
-## pygit2
+Paths are matched by directory component. The working view hides Git metadata, checks parent directories for symlinks and applies ignore rules before writes. An empty directory is represented by a hidden `.keep` file. Only modes 0644 and 0755 are accepted by chmod.
 
-[pygit2](https://github.com/libgit2/pygit2) gives us direct access to git and makes room for a lot of optimization. The alternative, using shell commands, would have been a pain to implement and so would have been tying it to a state too.
+## Snapshots
 
-## Structure
+`src/history.rs` walks reachable commits from HEAD and groups them by local calendar day. Each snapshot is identified by its time and ten hexadecimal digits of the commit ID. A bounded cache holds immutable tree lookups. When HEAD advances the walker excludes the previous ancestry. A history lookup never passes a user-supplied revision expression to Git.
 
-This is a simplified overview of the `gitfs` structure.
+## Synchronization
 
-## Class diagram
+The worker in `src/worker.rs` starts after FUSE initialization. Filesystem changes accumulate until the configured quiet period and the last writable handle closes. One change keeps its descriptive commit message. A batch receives a summary of affected paths, additions and removals. An unchanged tree produces no commit.
 
-### Router
+The worker uses a separate repository handle for network I/O. It commits pending writes, releases the filesystem lock, fetches the configured branch and rechecks for pending edits. If a new writer appeared during the fetch, checkout waits for another quiet period.
 
-The `Router` class is used in order to dispatch paths to different `Views`.
+A remote-only change fast-forwards the branch. For divergence, `src/repository.rs` uses libgit2 to merge the two tips in memory. Nonconflicting changes are combined. For conflicts the entire local version wins, including deletions. GitFS checks out the result and records both parents. It pushes without force. A rejected push triggers another fetch and integration attempt with exponential backoff capped at 32 seconds.
 
-### View
+Conflicts produce a warning with both commit IDs. Debug logging also identifies each affected path. A file that wins a conflict excludes any incompatible incoming directory at the same path. Renaming a directory containing a protected submodule is rejected to keep the gitlink and `.gitmodules` paths aligned.
 
-Views are used to offer different functionality depending on your current path.
+GitFS merges Git data without executing code from the repository. A clean merge can still break dependencies when one commit removes an API and another introduces a caller. Build and test the merged revision in CI. Both parent snapshots remain available under `history/` for recovery.
 
-They are divided into two super classes:
-- `PassthroughView`
-- `ReadOnlyView`
-
-The `PassthroughView` will work just like you would expect a normal directory to. It’s purpose is to map all of `FUSE`'s operations to the similar ones in `Python`.
-
-The `ReadOnlyView` is used when user writes are not desired.
-
-The subclasses of these are:
-
-- `PassthroughView`
-  - `CurrentView` – this is the view which handles the current directory and does the automated commits and pushes
-- `ReadOnlyView`
-  - `HistoryView` – this is the view which handles the history directory and categorizes commits by date
-  - `CommitView` – this is the view which handles the `history/*day*` directory
-  - `IndexView` – this is the view which handles the `history/*day*/*commit*` directory and shows you a read-only snapshot pointing to that commit
-
-### Worker
-
-All workers inherit the `Peasant` class which is nothing more than a specialized `Thread`.
-
-Here are the workers with their more than explicit names:
-- `FetchWorker`
-- `MergeWorker`
-
-### Idle mode
-
-gitfs uses the FetchWorker in order to bring your changes from upstream.
-The FetchWorker will fetch, by default, at a period of 30 seconds (you can change the timeout at mount, using `-o fetch_timeout=5`, for 5 seconds).
-
-If nothing was changed, for more than 5min on the filesystem, gitfs will enter in idle mode. In this mode, will fetch each 30min. You can modify those parameters using `min_idle_times` in order to change the amount of idle cycles required until gitfs will go in idle mode (by default 10 times, which means 5min) and `idle_fetch_timeout` to control the period of time between fetches, for idle mode.
+On shutdown the worker closes remaining handles, commits pending writes and attempts to send outstanding commits. A failure retains the checkout and reports its path. See [recovery](usage.md#shutdown-and-recovery).
