@@ -254,6 +254,10 @@ impl Cli {
 
 impl Config {
     pub fn prepare(&mut self) -> Result<()> {
+        ensure!(
+            !self.lfs.enabled || self.lfs.auto_push || self.repo.is_some(),
+            "lfs_auto_push=false requires a persistent repo_path to retain unpublished objects"
+        );
         self.mount = self.mount.canonicalize().context("resolving mount point")?;
         ensure!(
             self.mount.read_dir()?.next().is_none(),

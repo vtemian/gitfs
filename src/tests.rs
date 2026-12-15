@@ -1179,6 +1179,7 @@ fn lfs_missing_and_corrupt_payloads_fail_closed() {
         .repo
         .path()
         .join("lfs/objects/ba/78/ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    assert_eq!(read(fs, Path::new("/current/a.bin")), b"abc");
     std::fs::write(&obj, "bad").unwrap();
     let path = Path::new("/current/a.bin");
     assert_eq!(
@@ -1198,4 +1199,63 @@ fn lfs_missing_and_corrupt_payloads_fail_closed() {
         std::fs::read(fs.root.join("a.bin")).unwrap(),
         content(&fs.repo, "a.bin")
     );
+}
+
+#[test]
+fn lfs_preserves_threshold_files_when_they_shrink_and_during_renames() {
+    let mut f = fixture("lfs_size_threshold=0.0009765625");
+    let fs = &mut f.fs;
+    let src = Path::new("/current/asset");
+    write(fs, src.to_str().unwrap(), &[5; 2048]);
+    fs.commit().unwrap();
+    fs.truncate(src, 50, None).unwrap();
+    fs.commit().unwrap();
+    let blob = content(&fs.repo, "asset");
+    assert_eq!(lfs::Pointer::parse(&blob).unwrap().size, 50);
+    let dst = Path::new("/current/renamed");
+    fs.rename(src, dst).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(content(&fs.repo, "renamed"), blob);
+    assert_eq!(read(fs, dst), vec![5; 50]);
+    fs.unlink(dst).unwrap();
+    fs.commit().unwrap();
+    assert!(!exists(&fs.repo, "renamed"));
+}
+
+#[test]
+fn lfs_failed_clean_retains_payload_and_batch_for_retry() {
+    let mut f = fixture("lfs_size_threshold=0.0009765625");
+    let fs = &mut f.fs;
+    let data = vec![7; 2048];
+    write(fs, "/current/asset", &data);
+    let store = fs.repo.path().join("lfs");
+    std::fs::write(&store, "blocked").unwrap();
+    assert!(fs.commit().is_err());
+    assert_eq!(std::fs::read(fs.root.join("asset")).unwrap(), data);
+    assert!(!exists(&fs.repo, "asset"));
+    std::fs::remove_file(store).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(
+        lfs::Pointer::parse(&content(&fs.repo, "asset"))
+            .unwrap()
+            .size,
+        2048
+    );
+}
+
+#[test]
+fn lfs_disabled_exposes_literal_pointers_and_never_filters() {
+    let mut f = fixture("lfs_enabled=false");
+    let fs = &mut f.fs;
+    let text=b"version https://git-lfs.github.com/spec/v1\noid sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\nsize 3\n";
+    write(fs, "/current/.gitattributes", b"*.bin filter=lfs\n");
+    write(fs, "/current/literal.bin", text);
+    write(fs, "/current/data.bin", b"abc");
+    fs.commit().unwrap();
+    assert_eq!(content(&fs.repo, "data.bin"), b"abc");
+    let old = snapshot(fs, "/history").join("literal.bin");
+    for path in [Path::new("/current/literal.bin"), &old] {
+        assert_eq!(fs.stat(path).unwrap().st_size, text.len() as i64);
+        assert_eq!(read(fs, path), text);
+    }
 }

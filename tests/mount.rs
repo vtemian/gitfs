@@ -320,3 +320,49 @@ fn mounted_lfs_roundtrip() {
     assert_eq!(fs::read(&path).unwrap(), b"from peer");
     m.finish();
 }
+
+#[test]
+#[ignore = "requires FUSE and git-lfs"]
+fn mounted_lfs_retries_before_publishing_git_ref() {
+    use sha2::{Digest, Sha256};
+    let project = seeded_project();
+    let before = git(&project.remote, &["rev-parse", "main"]);
+    let mut m = Mounted::start_with_options(&project, &["-o", "lfs_size_threshold=0.25"]);
+    let root = m.mount.join("current");
+    m.until(|| root.join("seed").is_file());
+    // Fail only the LFS endpoint. Git fetch and push remain available.
+    git(
+        &project.checkout,
+        &["config", "lfs.url", "http://127.0.0.1:1/unreachable"],
+    );
+    git(
+        &project.checkout,
+        &["config", "lfs.transfer.maxretries", "1"],
+    );
+    let data = vec![42u8; 256 * 1024];
+    fs::write(root.join("threshold.dat"), &data).unwrap();
+    m.until(|| git(&project.checkout, &["rev-parse", "HEAD"]) != before);
+    std::thread::sleep(Duration::from_millis(550));
+    assert_eq!(git(&project.remote, &["rev-parse", "main"]), before);
+    let id = format!("{:x}", Sha256::digest(&data));
+    assert_eq!(
+        git(&project.checkout, &["show", "HEAD:threshold.dat"]),
+        format!("version https://git-lfs.github.com/spec/v1\noid sha256:{id}\nsize 262144")
+    );
+    assert_eq!(fs::read(root.join("threshold.dat")).unwrap(), data);
+    git(&project.checkout, &["config", "--unset", "lfs.url"]);
+    m.until(|| git(&project.remote, &["rev-parse", "main"]) != before);
+    assert_eq!(
+        fs::read(
+            project
+                .remote
+                .join("lfs/objects")
+                .join(&id[..2])
+                .join(&id[2..4])
+                .join(&id)
+        )
+        .unwrap(),
+        data
+    );
+    m.finish();
+}

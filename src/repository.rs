@@ -309,7 +309,7 @@ impl Batch {
                 }),
             )?;
             for path in candidates {
-                crate::lfs::clean(repo, &path, cfg.lfs.threshold)?;
+                crate::lfs::clean(repo, &index, &path, cfg.lfs.threshold)?;
             }
         }
         // Include tracked aliases of changed inodes, even after an unlink.

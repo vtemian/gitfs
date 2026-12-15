@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    os::unix::fs::{FileExt, OpenOptionsExt},
+    os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -207,29 +207,65 @@ impl Pointer {
         }
         Self::read(&open_regular(path)?, meta.len())
     }
+}
 
-    pub fn open(&self, repo: &Repository, fetch: bool) -> io::Result<File> {
-        let file = match open_regular(&self.path(repo.path())) {
+// Cache only verification results, never payloads. An external replacement
+// or in-place write to the checkout's LFS store invalidates this stamp.
+#[derive(PartialEq, Eq)]
+struct Stamp {
+    dev: u64,
+    ino: u64,
+    ctime: i64,
+    nanos: i64,
+}
+
+#[derive(Default)]
+pub struct Cache {
+    verified: indexmap::IndexMap<String, Stamp>,
+}
+
+impl Cache {
+    pub fn open(&mut self, ptr: &Pointer, repo: &Repository, fetch: bool) -> io::Result<File> {
+        let file = match open_regular(&ptr.path(repo.path())) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound && fetch => {
-                return Err(io::Error::other(Missing(self.clone())));
+                return Err(io::Error::other(Missing(ptr.clone())));
             }
             Err(e) => {
-                log::error!("LFS object {} unavailable: {e}", self.oid);
+                log::error!("LFS object {} unavailable: {e}", ptr.oid);
                 return Err(io::Error::from_raw_os_error(libc::EIO));
             }
         };
-        if file.metadata()?.len() != self.size || digest(&file, io::sink())? != *self {
-            log::error!("Invalid size or SHA-256 for LFS object {}", self.oid);
+        let meta = file.metadata()?;
+        let stamp = Stamp {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            ctime: meta.ctime(),
+            nanos: meta.ctime_nsec(),
+        };
+        if meta.len() != ptr.size
+            || (self.verified.get(&ptr.oid) != Some(&stamp) && digest(&file, io::sink())? != *ptr)
+        {
+            log::error!("Invalid size or SHA-256 for LFS object {}", ptr.oid);
             return Err(io::Error::from_raw_os_error(libc::EIO));
+        }
+        self.verified.insert(ptr.oid.clone(), stamp);
+        if self.verified.len() > 256 {
+            self.verified.shift_remove_index(0);
         }
         Ok(file)
     }
 
     // A writable descriptor must never refer to the shared object store.
-    pub fn expand(&self, repo: &Repository, path: &Path, fetch: bool) -> io::Result<()> {
+    pub fn expand(
+        &mut self,
+        ptr: &Pointer,
+        repo: &Repository,
+        path: &Path,
+        fetch: bool,
+    ) -> io::Result<()> {
         use std::io::Seek;
-        let mut src = self.open(repo, fetch)?;
+        let mut src = self.open(ptr, repo, fetch)?;
         src.rewind()?;
         let mut tmp = tempfile::NamedTempFile::new_in(repo.path())?;
         io::copy(&mut src, &mut tmp)?;
@@ -247,36 +283,43 @@ fn replace(tmp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
 
 // Cache bytes durably before substituting the Git pointer. A failed transfer
 // leaves a recoverable local commit and the worker retries before Git push.
-pub fn clean(repo: &Repository, path: &Path, threshold: u64) -> Result<()> {
+pub fn clean(repo: &Repository, index: &git2::Index, path: &Path, threshold: u64) -> Result<()> {
     // Enumeration includes deleted entries. Do not follow a replacement
     // symlink through an ancestor of an old index path.
     let mut full = repo.workdir().context("missing checkout")?.to_owned();
-    for component in path.iter().take(path.iter().count().saturating_sub(1)) {
-        full.push(component);
+    let mut parts = path.iter().peekable();
+    let meta = loop {
+        full.push(parts.next().context("empty index path")?);
         match full.symlink_metadata() {
+            Ok(m) if parts.peek().is_none() => break m,
             Ok(m) if m.is_dir() => (),
             Ok(_) => return Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e.into()),
         }
-    }
-    full.push(path.file_name().context("empty index path")?);
-    let meta = match full.symlink_metadata() {
-        Ok(m) => m,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e.into()),
     };
     if !meta.is_file()
         || meta.len() == 0
         || path.ends_with(".gitattributes")
         || path.ends_with(".gitmodules")
+        || path.ends_with(".lfsconfig")
+        || path.ends_with(".gitignore")
     {
         return Ok(());
     }
     let tracked =
         repo.get_attr_bytes(path, "filter", git2::AttrCheckFlags::FILE_THEN_INDEX)? == Some(b"lfs");
     if !tracked && (threshold == 0 || meta.len() < threshold) {
-        return Ok(());
+        // Preserve threshold-selected LFS files across truncation and
+        // read/write opens on a mount using a different threshold.
+        let Some(old) = index.get_path(path, 0) else {
+            return Ok(());
+        };
+        if !Pointer::candidate(old.file_size.into())
+            || Pointer::parse(repo.find_blob(old.id)?.content()).is_none()
+        {
+            return Ok(());
+        }
     }
     let file = open_regular(&full)?;
     if Pointer::read(&file, meta.len())?.is_some() {

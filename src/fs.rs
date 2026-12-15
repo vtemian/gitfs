@@ -75,6 +75,7 @@ pub struct Filesystem {
     pub repo: Repository,
     pub root: PathBuf,
     history: History,
+    lfs: crate::lfs::Cache,
     mounted: i64,
     hard_ignore: Vec<glob::Pattern>,
     submodules: Vec<PathBuf>,
@@ -102,6 +103,7 @@ impl Filesystem {
             repo,
             config,
             history,
+            lfs: crate::lfs::Cache::default(),
             hard_ignore,
             submodules: vec![],
             mounted: chrono::Local::now().timestamp(),
@@ -318,7 +320,10 @@ impl Filesystem {
             if self.config.lfs.enabled
                 && let Some(ptr) = Pointer::parse(&data)
             {
-                Handle::Object(ptr.open(&self.repo, self.config.lfs.auto_fetch)?)
+                Handle::Object(
+                    self.lfs
+                        .open(&ptr, &self.repo, self.config.lfs.auto_fetch)?,
+                )
             } else {
                 Handle::Snapshot(data)
             }
@@ -338,7 +343,8 @@ impl Filesystem {
                 && self.config.lfs.enabled
                 && let Some(ptr) = Pointer::from_path(&full)?
             {
-                ptr.expand(&self.repo, &full, self.config.lfs.auto_fetch)?;
+                self.lfs
+                    .expand(&ptr, &self.repo, &full, self.config.lfs.auto_fetch)?;
                 expanded = true;
             }
             let mut opts = OpenOptions::new();
@@ -367,7 +373,10 @@ impl Filesystem {
                 && self.config.lfs.enabled
                 && let Some(ptr) = Pointer::read(&file, file.metadata()?.len())?
             {
-                Handle::Object(ptr.open(&self.repo, self.config.lfs.auto_fetch)?)
+                Handle::Object(
+                    self.lfs
+                        .open(&ptr, &self.repo, self.config.lfs.auto_fetch)?,
+                )
             } else {
                 Handle::Working {
                     file,
@@ -505,7 +514,8 @@ impl Filesystem {
                 && self.config.lfs.enabled
                 && let Some(ptr) = Pointer::from_path(&full)?
             {
-                ptr.expand(&self.repo, &full, self.config.lfs.auto_fetch)?;
+                self.lfs
+                    .expand(&ptr, &self.repo, &full, self.config.lfs.auto_fetch)?;
             }
             let file = OpenOptions::new()
                 .write(true)
