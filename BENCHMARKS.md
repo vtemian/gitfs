@@ -209,3 +209,30 @@ sudo unshare -n bash -ec 'ip link set lo up; ./bench --transport - transport 6' 
 ```
 
 For the cache control, build this branch with `cargo build --release --locked` in the source directory using the project toolchain. From the output directory run `./bench --metadata /absolute/path/to/target/release/gitfs cache 4 >metadata.csv` and `./report metadata.csv 4`. To inspect close latency separately, prefix each foreground mount with `strace -f -T -yy -e trace=fsync,fdatasync` and use Bash echo redirection to overwrite README.md ten times at half-second intervals. The timing CSVs contain the integer round, implementation, metric, measured value, unit and work count. The reporter skips warmups and rejects missing rounds and duplicate samples.
+
+## Background fetching during writes
+
+On December 16, 2026, the development build detected an incoming commit **while the writer was open in all 10 measured trials**. GitFS 2.1.0 detected it after close in all 10. The checkout waited for close and the quiet period in both builds. Median time to read the incoming bytes increased by 0.77 ms, within the variation between runs.
+
+| From completion of the peer push | 2.1.0 median | 2.1.0 p95 | Development median | Development p95 |
+|---|---:|---:|---:|---:|
+| Tracking ref updated | 1,174.84 ms | 1,191.67 ms | 125.88 ms | 126.45 ms |
+| Local writer closed | 1,015.11 ms | 1,035.70 ms | 1,017.03 ms | 1,023.96 ms |
+| Remote edit readable in current/ | 1,178.86 ms | 1,197.76 ms | 1,179.63 ms | 1,189.37 ms |
+
+[Raw timings](benchmarks/visibility.csv) · [Rust workload](benchmarks/visibility.rs)
+
+Bastion ran Ubuntu 24.04.2, kernel 6.8.0-60-generic and Git 2.43.0 on an AMD Ryzen 5 3600. The baseline was the [Ubuntu 24.04 amd64 package](https://github.com/vtemian/gitfs-builder/releases/tag/v2.1.0-ppa79). The candidate was a release build of `b344120`. Each trial mounted a fresh local bare clone of the 128-document, 12-commit fixture through kernel FUSE. Round zero warmed both builds. Ten measured pairs alternated order on the same host with warm OS caches. The p95 is the nearest rank, the maximum of ten measurements.
+
+Both builds used 150 ms for the active and idle poll intervals and the commit quiet period. A peer changed README.md while a local writer kept a separate file open for one second after the push, writing 50 bytes in 50 calls. The harness sampled the tracking ref and reopened README.md with a 2 ms sleep between samples. It checked the original bytes until checkout, the incoming commit as a merge parent, both final files on the remote, and clean unmount. No manual sync was requested.
+
+The 9.33× difference in median detection time depends on the writer duration and polling interval. The default active interval is 30 seconds. The local remote excludes internet latency. Earlier detection costs additional fetches while writers stay open.
+
+To reproduce on Linux, set `BASELINE` to the extracted 2.1.0 executable and build the candidate with the project toolchain. The run directory must be new.
+
+```sh
+cargo build --release --locked
+out=$(mktemp -d)
+rustc --edition 2021 -O benchmarks/fuse.rs -o "$out/bench"
+GITFS_VISIBILITY=1 "$out/bench" "$BASELINE" target/release/gitfs "$out/run" 10 > "$out/visibility.csv"
+```

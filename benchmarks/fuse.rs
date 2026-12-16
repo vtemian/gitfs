@@ -1,5 +1,6 @@
 //! Linux, std only. Build with rustc --edition 2021 -O benchmarks/fuse.rs.
 mod transport;
+mod visibility;
 mod wordpress;
 use std::{
     env,
@@ -448,6 +449,9 @@ fn main() {
     fs::create_dir(&args[3]).unwrap();
     let root = fs::canonicalize(&args[3]).unwrap();
     assert!(!path(&root).contains([' ', ',']));
+    if env::var_os("GITFS_VISIBILITY").is_some() {
+        return visibility::compare(&root, &args[1..3], rounds);
+    }
     println!("files,commits,round,engine,metric,value,unit,work");
     if let Some(seed) = env::var_os("WORDPRESS_SEED") {
         return wordpress::compare(&root, Path::new(&seed), &args[1..3], rounds);
