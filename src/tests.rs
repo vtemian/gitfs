@@ -624,13 +624,22 @@ fn worker_blocks_checkout_while_writing_then_batches_and_pulls() {
     write(fs, "/current/other", b"extra");
     drop(locked);
     let worker = Worker::start(state.clone()).unwrap();
-    upstream(&f.remote, &[("third", Some(b"remote"))]);
-    thread::sleep(Duration::from_millis(120));
+    let incoming = upstream(&f.remote, &[("third", Some(b"remote"))]);
+    wait_for(|| {
+        let fs = state.lock().unwrap();
+        fs.repo.refname_to_id("refs/remotes/origin/main").unwrap() == incoming
+    });
+    let second = upstream(&f.remote, &[("fourth", Some(b"newer"))]);
+    wait_for(|| {
+        let fs = state.lock().unwrap();
+        fs.repo.refname_to_id("refs/remotes/origin/main").unwrap() == second
+    });
     assert!(!state.lock().unwrap().root.join("third").exists());
     state.lock().unwrap().release(id).unwrap();
     wait_for(|| exists(&f.remote, "other"));
     assert_eq!(content(&f.remote, "file"), b"localnal");
     assert_eq!(content(&f.remote, "third"), b"remote");
+    assert_eq!(content(&f.remote, "fourth"), b"newer");
     upstream(&f.remote, &[("third", Some(b"edited"))]);
     wait_for(|| content(&state.lock().unwrap().repo, "third") == b"edited");
     worker.finish().unwrap();
