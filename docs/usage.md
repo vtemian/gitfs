@@ -85,6 +85,21 @@ ls "$work/mount/history"
 
 Snapshots have names like `history/2026-01-15/12-33-26-b6758e0c38/`. Dates and times use the mounting machine's local time. Each snapshot contains the tree at the named commit, including Git's executable bits and symlinks. Following an absolute symlink can lead outside a mount. Only mount repositories you trust.
 
+## Checking and requesting sync
+
+Available in the development build after 2.1.0. Use the same user that mounted the branch. For the WordPress mount created with `sudo mount`, run `sudo gitfs status wp`. Inside a mount you can omit the path.
+
+```sh
+gitfs status "$work/mount"
+gitfs sync --wait "$work/mount"
+```
+
+`status` shows pending paths, open writers, local and last fetched commit IDs, commits ahead and behind, network activity, retry timing and the last push by this mount. GitFS keeps fetching while you write. New versions become visible once all writers close and the batch settles.
+
+`sync` requests an immediate attempt and returns once queued. `sync --wait` skips the quiet period and waits for a fresh fetch, integration and any required push. Both require closed writers. The waiting command exits with an error on failure or after 120 seconds. A client timeout leaves the worker running. Normal retries continue after a network failure. The [LFS upload setting](#git-lfs) still applies.
+
+Use `./sync` or `./status` as the remote argument when mounting a local repository named after one of the commands.
+
 ## WordPress on GitHub
 
 The [recorded session](../recordings/wordpress.cast) installs the published Ubuntu package, mounts [the WordPress fork](https://github.com/vtemian/WordPress/tree/gitfs-demo-search) and adds a search block to Twenty Twenty-Five. The full SSH mount command appears at 1m34s. It requires a GitHub SSH identity with access to the fork.
@@ -160,7 +175,7 @@ GitFS hides `.git` and empty-directory placeholders from working listings. It re
 
 ## Shutdown and recovery
 
-After writers close, GitFS waits for the quiet period (five seconds by default), commits the batch, fetches and integrates upstream changes, then pushes. **Local content wins on conflicting files**, including local deletions. The merge commit keeps both parents.
+After writers close, GitFS waits for the quiet period (five seconds by default), commits the batch, integrates fetched changes and pushes. **Local content wins on conflicting files**, including local deletions. The merge commit keeps both parents.
 
 Close open files and leave the mount point. Use Ctrl-C in the foreground, `fusermount3 -u MOUNT` on Linux, or `umount MOUNT` on macOS. Shutdown waits for a final synchronization. A file's successful close or fsync does not guarantee a completed push.
 

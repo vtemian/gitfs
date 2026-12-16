@@ -44,8 +44,8 @@ See [Git LFS setup and recovery](usage.md#git-lfs). Transfer operations require 
 | `committer_name` | User name | Git author and committer name |
 | `committer_email` | user@hostname | Git author and committer email |
 | `merge_timeout` | 5 | Quiet period in seconds before processing writes |
-| `fetch_timeout` | 30 | Active polling interval in seconds |
-| `min_idle_times` | 10 | Number of quiet periods without filesystem requests before idle polling |
+| `fetch_timeout` | 30 | Active polling interval in seconds, including while a writer is open |
+| `min_idle_times` | 10 | Number of quiet periods without filesystem requests or open writers before idle polling |
 | `idle_fetch_timeout` | 1800 | Idle polling interval in seconds |
 | `username` | URL user | Username for HTTP authentication with a password |
 | `password` | Empty | HTTP password or token. Prefer a Git credential helper to keep secrets out of process arguments |

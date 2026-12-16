@@ -18,7 +18,7 @@ The first mount clones the full history. For a private, writable mount, use a re
 
 [Git LFS](docs/usage.md#git-lfs) is enabled by default in GitFS 2.1.0. Use `max_size=512` for writes up to 512 MiB. The default is 10 MiB.
 
-[Install GitFS](docs/usage.md#installation) · [Mount options](docs/arguments.md) · [SSH walkthrough](docs/usage.md#wordpress-on-github) · [Recovery](docs/usage.md#shutdown-and-recovery)
+[Install GitFS](docs/usage.md#installation) · [Mount options](docs/arguments.md) · [SSH walkthrough](docs/usage.md#wordpress-on-github) · [Sync controls (development)](docs/usage.md#checking-and-requesting-sync) · [Recovery](docs/usage.md#shutdown-and-recovery)
 
 [![Watch the 90-second GitFS 2.0.1 demo on WordPress](recordings/gitfs-2.0.1.png)](recordings/GitFS-2.0.1.mp4?raw=true)
 

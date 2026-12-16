@@ -18,9 +18,13 @@ Paths are matched by directory component. The working view hides Git metadata, c
 
 ## Synchronization
 
-The worker in `src/worker.rs` starts after FUSE initialization. Filesystem changes accumulate until the configured quiet period and the last writable handle closes. One change keeps its descriptive commit message. A batch receives a summary of affected paths, additions and removals. An unchanged tree produces no commit.
+GitFS starts its workers during FUSE initialization, after daemonization. Filesystem changes accumulate until the configured quiet period and the last writable handle closes. One change keeps its descriptive commit message. A batch receives a summary of affected paths, additions and removals. An unchanged tree produces no commit.
 
-The worker uses a separate repository handle for network I/O. It commits pending writes, releases the filesystem lock, fetches the configured branch and rechecks for pending edits. If a new writer appeared during the fetch, checkout waits for another quiet period.
+The sync worker in `src/worker.rs` schedules a background fetch on a separate repository handle, including while files are open for writing. The fetch worker updates the remote-tracking ref. The sync worker alone commits, changes the checkout and pushes. It can commit while a download stalls. Fetch and push run one at a time because both update the tracking ref. Neither holds the filesystem lock during network transfer.
+
+Before applying a fetched tip, GitFS rechecks the open handles and pending edits under the filesystem lock. A new writer delays checkout across the entire mount. An incoming commit can therefore appear in [status](usage.md#checking-and-requesting-sync) before its files appear in `current/` or its snapshot appears in `history/`.
+
+The local control listener in `src/control.rs` accepts status and sync requests on a Unix socket in a private directory owned by the mounting user. It hashes the canonical mount path to name the socket. Status reads the latest local state without contacting the remote. A sync request wakes the sync worker and requests a fresh fetch. The downloader stops before the final shutdown sync.
 
 A remote-only change fast-forwards the branch. For divergence, `src/repository.rs` uses libgit2 to merge the two tips in memory. Nonconflicting changes are combined. For conflicts the entire local version wins, including deletions. GitFS checks out the result and records both parents. It pushes without force. A rejected push triggers another fetch and integration attempt with exponential backoff capped at 32 seconds.
 
