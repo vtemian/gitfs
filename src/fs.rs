@@ -70,7 +70,10 @@ enum Handle {
     Object(File),
 }
 
+pub type Invalidate = Arc<dyn Fn(std::collections::HashSet<PathBuf>) + Send + Sync>;
+
 pub struct Filesystem {
+    pub invalidate: Option<Invalidate>,
     pub config: Arc<Config>,
     pub repo: Repository,
     pub root: PathBuf,
@@ -100,6 +103,7 @@ impl Filesystem {
             repo.add_ignore_rule(&config.ignore)?;
         }
         let mut state = Self {
+            invalidate: None,
             root,
             repo,
             config,
@@ -165,8 +169,17 @@ impl Filesystem {
         self.history.refresh(&self.repo)
     }
 
+    #[cfg(test)]
     pub fn integrate(&mut self, upstream: git2::Oid) -> anyhow::Result<bool> {
-        let push = repository::integrate(&self.repo, &self.config, upstream)?;
+        self.checkout(upstream, None)
+    }
+
+    pub fn checkout(
+        &mut self,
+        upstream: git2::Oid,
+        changed: Option<&mut std::collections::HashSet<PathBuf>>,
+    ) -> anyhow::Result<bool> {
+        let push = repository::integrate(&self.repo, &self.config, upstream, changed)?;
         self.history.refresh(&self.repo)?;
         self.update_submodules()?;
         Ok(push)

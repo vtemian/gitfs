@@ -119,7 +119,7 @@ impl Checkout {
             upstream == tracking || repo.graph_descendant_of(upstream, tracking)?,
             "upstream history was rewritten, use a fresh checkout"
         );
-        integrate(&repo, cfg, upstream)?;
+        integrate(&repo, cfg, upstream, None)?;
         Ok((
             Self {
                 path,
@@ -428,7 +428,12 @@ fn merge_tree(
 }
 
 /// Fast-forward or create a two-parent commit. Never force-push over a race.
-pub fn integrate(repo: &Repository, cfg: &Config, upstream: Oid) -> Result<bool> {
+pub fn integrate(
+    repo: &Repository,
+    cfg: &Config,
+    upstream: Oid,
+    changed: Option<&mut HashSet<PathBuf>>,
+) -> Result<bool> {
     let mut head = repo.head()?;
     ensure!(
         head.shorthand() == Some(&cfg.branch),
@@ -460,6 +465,23 @@ pub fn integrate(repo: &Repository, cfg: &Config, upstream: Oid) -> Result<bool>
         repo.commit(None, &sig, &sig, &msg, &tree, &[&local, &remote])?
     };
     let next = repo.find_commit(target)?;
+    // Compare the actual checkout target (including our merge resolution)
+    // before touching disk. Even a failed checkout can modify some paths.
+    if let Some(paths) = changed {
+        let diff = repo.diff_tree_to_tree(Some(&local.tree()?), Some(&next.tree()?), None)?;
+        for delta in diff.deltas() {
+            for path in [delta.old_file().path(), delta.new_file().path()]
+                .into_iter()
+                .flatten()
+            {
+                for parent in path.ancestors() {
+                    if !paths.insert(parent.to_owned()) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
     repo.checkout_tree(next.as_object(), Some(CheckoutBuilder::new().safe()))?;
     head.set_target(target, "gitfs sync")?;
     log::info!("Updated checkout to {target}");

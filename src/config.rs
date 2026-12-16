@@ -59,7 +59,7 @@ pub struct Config {
     pub ignore: String,
     pub hard_ignore: Vec<String>,
     pub cache_size: usize,
-    pub metadata_timeout: Duration,
+    pub metadata_timeout: Option<Duration>,
     pub foreground: bool,
     pub debug: bool,
     pub allow_root: bool,
@@ -131,7 +131,7 @@ impl Cli {
             ignore: String::new(),
             hard_ignore: Vec::new(),
             cache_size: 800,
-            metadata_timeout: Duration::ZERO,
+            metadata_timeout: None,
             foreground: false,
             allow_root: true,
             allow_other: false,
@@ -213,7 +213,7 @@ impl Cli {
                         ttl <= Duration::from_secs(1),
                         "metadata_timeout must be 0 to 1 second"
                     );
-                    opts.metadata_timeout = ttl;
+                    opts.metadata_timeout = Some(ttl);
                 }
                 "cache_size" => opts.cache_size = value.parse()?,
                 "ignore_file" => {
@@ -287,6 +287,22 @@ impl Cli {
 }
 
 impl Config {
+    pub fn attribute_timeout(&self) -> Duration {
+        self.metadata_timeout.unwrap_or_else(|| {
+            let mode = self
+                .mount_flags
+                .iter()
+                .rev()
+                .map(String::as_str)
+                .find(|f| matches!(*f, "ro" | "rw"));
+            if cfg!(target_os = "linux") && mode == Some("ro") {
+                Duration::from_secs(1)
+            } else {
+                Duration::ZERO
+            }
+        })
+    }
+
     pub fn prepare(&mut self) -> Result<()> {
         ensure!(
             self.cache != Some(false) || self.cache_dir.is_none(),
@@ -359,13 +375,16 @@ mod tests {
     }
 
     #[test]
-    fn metadata_caching_is_opt_in() {
+    fn attribute_cache_defaults_and_overrides() {
+        for options in ["branch=main", "ro,rw", "ro,metadata_timeout=0"] {
+            assert_eq!(config(options).unwrap().attribute_timeout(), Duration::ZERO);
+        }
         assert_eq!(
-            config("branch=main").unwrap().metadata_timeout,
-            Duration::ZERO
+            config("rw,ro,noexec").unwrap().attribute_timeout(),
+            Duration::from_secs(u64::from(cfg!(target_os = "linux")))
         );
         assert_eq!(
-            config("metadata_timeout=0.25").unwrap().metadata_timeout,
+            config("metadata_timeout=0.25").unwrap().attribute_timeout(),
             Duration::from_millis(250)
         );
     }

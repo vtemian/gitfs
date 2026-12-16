@@ -192,6 +192,69 @@ fn cached_metadata_tracks_remote_changes_after_expiry() {
     m.finish();
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
+fn checkout_invalidates_cached_attributes_before_sync_returns() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    for (mode, view) in [("ro", "live"), ("rw,metadata_timeout=1", "/")] {
+        let project = seeded_project();
+        let dir = project.peer.join("nested");
+        fs::create_dir(&dir).unwrap();
+        for item in ["same", "rename", "remove", "shorten", "kind", "mode"] {
+            fs::write(dir.join(item), "before").unwrap();
+        }
+        project.publish("initial directory");
+        let opts = format!("{mode},current_path={view},fetch_timeout=60,idle_fetch_timeout=60");
+        let mut m = Mounted::start_with_options(&project, &["-o", &opts]);
+        let live = m.mount.join(view.trim_start_matches('/')).join("nested");
+        m.until(|| live.is_dir());
+        fs::write(dir.join("same"), "AFTER!").unwrap();
+        fs::write(dir.join("shorten"), "ok").unwrap();
+        fs::rename(dir.join("rename"), dir.join("moved")).unwrap();
+        fs::remove_file(dir.join("remove")).unwrap();
+        fs::set_permissions(dir.join("mode"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::remove_file(dir.join("kind")).unwrap();
+        fs::create_dir(dir.join("kind")).unwrap();
+        fs::write(dir.join("kind/child"), "new").unwrap();
+        project.publish("update nested entries");
+        for item in ["same", "rename", "remove", "shorten", "kind", "mode"] {
+            assert_eq!(fs::read(live.join(item)).unwrap(), b"before");
+        }
+        assert!(!live.join("moved").exists());
+        // Keep a directory descriptor across sync. fstat can hit the inode
+        // cache without any new name lookup to refresh the parent.
+        let parent = fs::File::open(&live).unwrap();
+        let _cached = parent.metadata().unwrap();
+        control(&project, &["sync", "--wait"], true);
+        let actual = parent.metadata().unwrap();
+        let backing = fs::metadata(project.checkout.join("nested")).unwrap();
+        assert_eq!(actual.nlink(), backing.nlink());
+        assert_eq!(actual.modified().unwrap(), backing.modified().unwrap());
+        assert_eq!(fs::read(live.join("same")).unwrap(), b"AFTER!");
+        assert_eq!(fs::metadata(live.join("shorten")).unwrap().len(), 2);
+        assert_eq!(fs::read(live.join("shorten")).unwrap(), b"ok");
+        assert_eq!(fs::read(live.join("moved")).unwrap(), b"before");
+        for item in ["rename", "remove"] {
+            assert!(!live.join(item).try_exists().unwrap());
+        }
+        assert_ne!(fs::metadata(live.join("mode")).unwrap().mode() & 0o111, 0);
+        assert_eq!(fs::read(live.join("kind/child")).unwrap(), b"new");
+        fs::remove_dir_all(dir.join("kind")).unwrap();
+        symlink("same", dir.join("kind")).unwrap();
+        project.publish("replace directory with symlink");
+        assert!(live.join("kind").is_dir());
+        control(&project, &["sync", "--wait"], true);
+        assert_eq!(
+            fs::read_link(live.join("kind")).unwrap(),
+            std::path::Path::new("same")
+        );
+        assert_eq!(fs::read(live.join("kind")).unwrap(), b"AFTER!");
+        drop(parent);
+        m.finish();
+    }
+}
+
 fn seeded_project() -> Project {
     let project = Project::empty();
     fs::write(project.peer.join("seed"), "before").unwrap();

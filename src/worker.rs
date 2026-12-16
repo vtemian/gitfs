@@ -299,8 +299,19 @@ fn apply(state: &Shared, network: &Repository, upstream: Oid) -> Result<bool> {
     if fs.busy() || !fs.batch.is_empty() {
         return Ok(false);
     }
-    let push = fs.integrate(upstream)?;
-    if push {
+    let invalidate = fs.invalidate.clone();
+    let mut paths = std::collections::HashSet::new();
+    let result = fs.checkout(upstream, invalidate.as_ref().map(|_| &mut paths));
+    if let Some(notify) = invalidate
+        && !paths.is_empty()
+    {
+        // The kernel may need to finish a callback before it can invalidate
+        // an inode. Never hold the callback lock across a notification.
+        drop(fs);
+        notify(paths);
+        fs = lock(state)?;
+    }
+    if result? {
         let cfg = fs.config.clone();
         let head = fs.repo.head()?.peel_to_commit()?.id();
         fs.progress.network = "pushing";

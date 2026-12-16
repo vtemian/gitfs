@@ -146,7 +146,10 @@ fn library() -> Result<Buffer> {
     }
 }
 
-fn load() -> Result<Main> {
+#[cfg(target_os = "linux")]
+mod linux;
+
+fn load() -> Result<(Main, Buffer)> {
     let lib = library()?;
     // Both entry points have these signatures on the two supported ABIs.
     unsafe {
@@ -156,7 +159,7 @@ fn load() -> Result<Main> {
             bail!("incompatible FUSE library");
         }
         let _ = GET_CONTEXT.set(std::mem::transmute::<Buffer, GetContext>(context));
-        Ok(std::mem::transmute::<Buffer, Main>(main))
+        Ok((std::mem::transmute::<Buffer, Main>(main), lib))
     }
 }
 
@@ -510,15 +513,31 @@ const OPERATIONS: Operations = Operations {
 };
 
 pub fn mount(fs: Filesystem, cfg: &Config) -> Result<()> {
-    let fuse_main_real = load()?;
-    let ttl = cfg.metadata_timeout.as_secs_f64();
+    let (fuse_main_real, _lib) = load()?;
+    #[cfg(target_os = "linux")]
+    let api = linux::Api::load(_lib);
+    #[cfg(target_os = "linux")]
+    let managed = api.is_some();
+    #[cfg(target_os = "macos")]
+    let managed = false;
+    let ttl = cfg.attribute_timeout().as_secs_f64();
+    // fuse_invalidate_path evicts inode attributes and pages, not dentries.
+    // Always revalidate names on Linux, including file-to-symlink changes.
+    let (attr, entry) = if managed {
+        (ttl, 0.0)
+    } else if cfg!(target_os = "linux") {
+        log::warn!("libfuse lacks the notification API, disabling metadata caching");
+        (0.0, 0.0)
+    } else {
+        (ttl, ttl)
+    };
     let mut args = vec![
         c"gitfs".to_owned(),
         CString::new(format!(
-            "-ofsname=gitfs,subtype=gitfs,default_permissions,attr_timeout={ttl},entry_timeout={ttl}"
+            "-ofsname=gitfs,subtype=gitfs,default_permissions,attr_timeout={attr},entry_timeout={entry}"
         ))?,
     ];
-    if cfg.foreground {
+    if cfg.foreground && !managed {
         args.push(c"-f".to_owned());
     }
     if cfg.debug {
@@ -533,7 +552,9 @@ pub fn mount(fs: Filesystem, cfg: &Config) -> Result<()> {
     for flag in &cfg.mount_flags {
         args.push(CString::new(format!("-o{flag}"))?);
     }
-    args.push(CString::new(cfg.mount.as_os_str().as_bytes())?);
+    if !managed {
+        args.push(CString::new(cfg.mount.as_os_str().as_bytes())?);
+    }
     let mut strings: Vec<_> = args.into_iter().map(CString::into_bytes_with_nul).collect();
     let mut argv: Vec<*mut c_char> = strings.iter_mut().map(|s| s.as_mut_ptr().cast()).collect();
     let argc = argv.len() as c_int;
@@ -542,17 +563,23 @@ pub fn mount(fs: Filesystem, cfg: &Config) -> Result<()> {
         state: Arc::new(Mutex::new(fs)),
         worker: OnceLock::new(),
     };
-    // fuse_main_real blocks until FUSE has stopped dispatching and joined all
-    // callbacks. argv, its strings, the table, and user data remain valid.
-    let rc = unsafe {
+    // Both loops block until all callbacks have joined.
+    let fallback = |mount: &mut Mount, argv: *mut *mut c_char| unsafe {
         fuse_main_real(
             argc,
-            argv.as_mut_ptr(),
+            argv,
             &OPERATIONS,
             size_of::<Operations>(),
-            ptr::from_mut(&mut mount).cast(),
+            ptr::from_mut(mount).cast(),
         )
     };
+    #[cfg(target_os = "linux")]
+    let rc = match api {
+        Some(api) => api.serve(&mut mount, cfg, argc, argv.as_mut_ptr())?,
+        None => fallback(&mut mount, argv.as_mut_ptr()),
+    };
+    #[cfg(target_os = "macos")]
+    let rc = fallback(&mut mount, argv.as_mut_ptr());
     if let Some(worker) = mount.worker.into_inner() {
         worker?.finish().context("shutdown sync failed")?;
     } else {
