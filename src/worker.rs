@@ -141,6 +141,7 @@ fn schedule(
     let cfg = lock(state)?.config.clone();
     let mut last_fetch = Instant::now();
     let mut fetching = false;
+    let mut refresh = false;
     let mut pending = None;
     let mut force = false;
     let mut waiting = Vec::<Reply>::new();
@@ -156,7 +157,6 @@ fn schedule(
         let idle = !busy && fs.last_access.elapsed() >= cfg.merge.saturating_mul(cfg.min_idle);
         let interval = if idle { cfg.idle_fetch } else { cfg.fetch };
         let mut wait = cfg.merge.min(Duration::from_secs(1));
-        let mut committed = false;
         if busy {
             wait = wait.min(Duration::from_millis(100));
         } else if !fs.batch.is_empty() {
@@ -168,7 +168,10 @@ fn schedule(
                 match fs.commit() {
                     Ok(()) => {
                         commit_backoff = Backoff::default();
-                        committed = true;
+                        // An in-flight poll can predate both this commit and a
+                        // change of origin. Require a post-commit fetch before
+                        // integrating or publishing the new local tip.
+                        refresh = true;
                     }
                     Err(err) => {
                         commit_backoff.failed(err);
@@ -189,13 +192,14 @@ fn schedule(
                 |at| at.saturating_duration_since(Instant::now()),
             );
             if force
-                || (committed && backoff.retry.is_none())
+                || (refresh && backoff.retry.is_none())
                 || (delay.is_zero() && !(ready && pending.is_some()))
             {
                 lock(state)?.progress.network = "fetching";
                 fetch.send(())?;
                 force = false;
                 fetching = true;
+                refresh = false;
                 pending = None;
                 backoff.retry = None;
             } else if ready && let Some(tip) = pending.take() {
@@ -235,6 +239,7 @@ fn schedule(
                     continue;
                 }
                 match result {
+                    Ok(_) if refresh => continue,
                     Ok(tip) => pending = Some(tip),
                     Err(err) => {
                         backoff.failed(err);
@@ -271,4 +276,59 @@ fn apply(state: &Shared, network: &Repository, upstream: Oid) -> Result<bool> {
         fs.progress.last_push = Some(head);
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_commit_requires_a_newer_poll_before_push() {
+        let f = crate::tests::fixture("merge_timeout=0.02,fetch_timeout=60");
+        let base = f.fs.repo.refname_to_id("refs/heads/main").unwrap();
+        let state = Arc::new(Mutex::new(f.fs));
+        let network = Repository::open(&lock(&state).unwrap().root).unwrap();
+        let (fetch, requests) = mpsc::channel();
+        let timeout = Duration::from_secs(5);
+        thread::scope(|scope| {
+            let (events, rx) = mpsc::channel();
+            let shared = state.clone();
+            let worker = scope.spawn(move || schedule(&shared, &network, fetch, rx));
+            events.send(Event::Sync(None)).unwrap();
+            requests.recv_timeout(timeout).unwrap();
+            {
+                let mut fs = lock(&state).unwrap();
+                let id = fs
+                    .open("/current/file".as_ref(), libc::O_RDWR, None)
+                    .unwrap();
+                fs.write(id, b"local", 0).unwrap();
+                fs.release(id).unwrap();
+            }
+            let start = Instant::now();
+            while lock(&state)
+                .unwrap()
+                .repo
+                .refname_to_id("refs/heads/main")
+                .unwrap()
+                == base
+            {
+                assert!(start.elapsed() < timeout);
+                thread::sleep(Duration::from_millis(10));
+            }
+            // Complete the pre-commit fetch. A push using this stale result
+            // would advance origin/main before the next request.
+            events.send(Event::Fetched(Ok(base))).unwrap();
+            requests.recv_timeout(timeout).unwrap();
+            assert_eq!(
+                lock(&state)
+                    .unwrap()
+                    .repo
+                    .refname_to_id("refs/remotes/origin/main")
+                    .unwrap(),
+                base
+            );
+            events.send(Event::Stop).unwrap();
+            worker.join().unwrap().unwrap();
+        });
+    }
 }

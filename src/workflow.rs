@@ -398,6 +398,14 @@ edition = "2021"
         let guard = client.open("/current/journal", libc::O_RDWR).unwrap();
         let updated = b"pub fn api_v2() -> u32 { 3 }\n";
         client.replace(ENGINE, updated);
+        // Disconnect the mount before publishing the peer change. Background
+        // polling continues even with the journal open for writing.
+        let down = self.remote.with_file_name("offline.git");
+        git(
+            &self.checkout,
+            &["remote", "set-url", "origin", down.to_str().unwrap()],
+        );
+
         fs::write(
             self.peer.join("src/main.rs"),
             "fn main() { println!(\"{}\", engine::api_v2() + engine::legacy()); }\n",
@@ -406,12 +414,6 @@ edition = "2021"
         assert_eq!(build(&self.peer, true), "9");
         let peer = self.publish("start using legacy API");
 
-        // Disconnect only this worker until its local commit builds in isolation.
-        let down = self.remote.with_file_name("offline.git");
-        git(
-            &self.checkout,
-            &["remote", "set-url", "origin", down.to_str().unwrap()],
-        );
         client.close(guard);
         let local = wait_for_commit(&self.checkout, base);
         assert_eq!(git(&self.checkout, &["rev-parse", "HEAD^"]), base);
