@@ -680,7 +680,10 @@ fn automatic_cache_reuses_the_same_checkout_across_mounts() {
             .env("XDG_CACHE_HOME", &cache)
             .arg(&project.remote)
             .arg(&project.mount)
-            .args(["-o", "foreground=true,cache=true,depth=1,sentry_dsn="])
+            .args([
+                "-o",
+                "foreground=true,allow_root=false,cache=true,depth=1,sentry_dsn=",
+            ])
             .spawn()
             .unwrap();
         Mounted {
