@@ -5,6 +5,11 @@ All notable changes to GitFS will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- Support [shallow clones and reusable checkouts](docs/usage.md#shallow-clones-and-persistent-checkouts) with `depth`, `cache` and `cache_dir`. Keep full history and temporary storage by default.
+- Display the checkout path, history mode and outstanding sync error in `gitfs status`. Report the failed operation, a safe troubleshooting hint and the retry delay in `gitfs sync --wait`.
+
 ## 2.2.0 - 2026-12-16
 
 - Fetch incoming commits while files are open for writing. The checkout waits for writers to close. Local commits can proceed during a slow fetch.

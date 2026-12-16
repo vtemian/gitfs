@@ -14,7 +14,9 @@ ls wp/history | head
 sudo umount wp
 ```
 
-The first mount clones the full history. For a private, writable mount, use a remote you can push to and `-o rw,branch=main`. With `sudo`, GitFS runs as root.
+GitFS clones full history by default. **On the development branch**, add [`depth=1,cache=true`](docs/usage.md#shallow-clones-and-persistent-checkouts) for a faster first mount and checkout reuse. These options require a build newer than 2.2.0.
+
+For a private, writable mount, use a remote you can push to and `-o rw,branch=main`. With `sudo`, GitFS runs as root.
 
 With [GitFS 2.2.0](docs/usage.md#checking-and-requesting-sync), run `sudo gitfs status wp` before unmounting to see incoming commits. On a writable mount, close your files and run `gitfs sync --wait MOUNT` as the mounting user to confirm the push.
 

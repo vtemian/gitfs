@@ -15,6 +15,9 @@ On Linux, [mount -t fuse.gitfs](usage.md#linux-mount) accepts GitFS options toge
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `branch` | `main` | Existing branch to clone, fetch and push |
+| `depth` | 0 | Development build. Initial Git history depth. Zero requests all available history. Later commits accumulate |
+| `cache` | false | Development build. Reuse a private checkout per remote, branch and depth. Mutually exclusive with `repo_path` |
+| `cache_dir` | Unset | Development build. Enables caching in a dedicated directory owned by the mounting user with mode 0700. Conflicts with `cache=false` and `repo_path` |
 | `repo_path` | Temporary | Dedicated checkout. Initially empty or absent. Explicit paths persist and can be reused after a clean shutdown |
 | `current_path` | `current` | Writable directory name. Use `/` to put the working tree at the mount root |
 | `history_path` | `history` | Read-only directory name. This name is reserved at the root, including in root mode |
@@ -35,7 +38,7 @@ See [Git LFS setup and recovery](usage.md#git-lfs). Transfer operations require 
 | `lfs_enabled` | true | Resolve LFS pointers in both views and store matching writes as pointers |
 | `lfs_size_threshold` | 100 | Select files at or above this size in MiB in addition to `filter=lfs`. Zero disables size selection. The separate `max_size` limit still applies |
 | `lfs_auto_fetch` | true | Download missing LFS payloads on demand. False limits reads to the local cache |
-| `lfs_auto_push` | true | Upload LFS objects before Git push. False requires `repo_path` and leaves object uploads to the operator |
+| `lfs_auto_push` | true | Upload LFS objects before Git push. False requires persistent storage (`repo_path` or the development build’s cache) and leaves object uploads to the operator |
 
 ## Synchronization and identity
 

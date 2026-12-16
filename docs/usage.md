@@ -85,6 +85,27 @@ ls "$work/mount/history"
 
 Snapshots have names like `history/2026-01-15/12-33-26-b6758e0c38/`. Dates and times use the mounting machine's local time. Each snapshot contains the tree at the named commit, including Git's executable bits and symlinks. Following an absolute symlink can lead outside a mount. Only mount repositories you trust.
 
+## Shallow clones and persistent checkouts
+
+These options are in the development build after 2.2.0. The Ubuntu 2.2.0 package supports `repo_path` for full checkouts. Install the new binary on the mount helper’s system path before using the new options.
+
+For a quick look at the WordPress fork, start with the latest commit and reuse the checkout on the next mount.
+
+```sh
+mkdir -p wp
+sudo mount -t fuse.gitfs -o ro,allow_other,branch=gitfs-220,depth=1,cache=true \
+  https://github.com/vtemian/WordPress.git wp
+sudo gitfs status wp
+ls wp/current
+ls wp/history
+sudo umount wp
+```
+
+- **Depth** controls how far back Git fetches initially. `depth=1` still checks out every tracked file at the tip. Use `depth=50` for recent history or omit it for the complete history available on the remote. A merge can bring in more than one commit at a given depth. Later commits extend the history. GitFS keeps the original boundary so incoming changes and local edits retain their common ancestor. A shallow local source can supply only its available history. Shallow transfers require Git on the mounting user’s PATH.
+- **Storage** is temporary by default. `cache=true` creates a private directory under `$XDG_CACHE_HOME/gitfs` or `$HOME/.cache/gitfs` for the mounting user. With sudo this is normally root. Use `cache_dir=/private/path` instead to select a dedicated private directory. GitFS keys the checkout by remote, branch and requested depth. Changing depth selects a different checkout. For an explicit `repo_path`, always use the original depth.
+- **Reuse** requires an unlocked, clean GitFS checkout with no unpushed commits. GitFS fetches on remount and checks for rewritten upstream history. Remote access is still required. One checkout can serve one active mount. Give parallel jobs different branches or cache directories. Never share a cache between trust domains. Use a credential helper or SSH agent instead of embedding credentials in a remote URL that Git stores on disk.
+- **Recovery** starts with the checkout path printed by `gitfs status` or the failed remount. Preserve dirty or unpublished work and follow [shutdown and recovery](#shutdown-and-recovery). There is no automatic eviction. Remove a checkout only after unmounting and confirming that its data, including any local LFS objects, is safe to discard.
+
 ## Checking and requesting sync
 
 Available in GitFS 2.2.0 and later. Use the same user that mounted the branch. For the WordPress mount created with `sudo mount`, run `sudo gitfs status wp`. Inside a mount you can omit the path.
@@ -97,6 +118,8 @@ gitfs sync --wait "$work/mount"
 `status` shows pending paths, open writers, local and last fetched commit IDs, commits ahead and behind, network activity, retry timing and the last push by this mount. GitFS keeps fetching while you write. New versions become visible once all writers close and the batch settles.
 
 `sync` requests an immediate attempt and returns once queued. `sync --wait` skips the quiet period and waits for a fresh fetch, integration and any required push. Both require closed writers. The waiting command exits with an error on failure or after 120 seconds. A client timeout leaves the worker running. Normal retries continue after a network failure. The [LFS upload setting](#git-lfs) still applies.
+
+In the development build, `status` also shows the checkout path, whether storage persists, the history mode and the last sync failure. `sync --wait` reports the failed operation, a troubleshooting hint and the scheduled retry delay. A successful sync clears the error. For example, an LFS upload rejection can leave a local commit ahead of the remote. Check LFS access before retrying. GitFS uses fixed diagnostic text to keep credentials and signed URLs out of error reports.
 
 Use `./sync` or `./status` as the remote argument when mounting a local repository named after one of the commands.
 
@@ -165,7 +188,7 @@ GitFS recognizes three-line SHA-256 v1 pointers, including the legacy Hawser URL
 
 The worker writes objects to the checkout’s `.git/lfs/objects` directory and publishes them before pushing the Git branch. If transfer fails, it retries. If the mount stops before recovery, keep the checkout and its LFS directory together. After restoring access, run `git lfs push origin HEAD` in the checkout before pushing pending Git commits.
 
-**Manual uploads.** With `lfs_auto_push=false`, Git commits still travel to the remote. Other clients can encounter missing data until you upload the objects. This mode requires a persistent `repo_path`. After unmounting, run `git lfs push --all origin main` from that checkout, substituting your branch name. Use `lfs_auto_fetch=false` to read only locally cached payloads.
+**Manual uploads.** With `lfs_auto_push=false`, Git commits still travel to the remote. Other clients can encounter missing data until you upload the objects. This mode requires a persistent `repo_path` or the development build’s persistent cache. After unmounting, run `git lfs push --all origin main` from that checkout, substituting your branch name. Use `lfs_auto_fetch=false` to read only locally cached payloads.
 
 ## Permissions and limits
 
@@ -188,6 +211,6 @@ git -C "$checkout" diff HEAD
 git -C "$checkout" log --oneline --branches --not --remotes
 ```
 
-An explicit `repo_path` stays on disk. A later mount requires the same remote and branch, an unlocked GitFS checkout, a clean worktree, and no outstanding local commits. Recover pending work first or point the next mount at an empty directory. The default temporary checkout may be cleared by the OS.
+An explicit `repo_path` stays on disk. A later mount requires the same remote, branch and depth, an unlocked GitFS checkout, a clean worktree, and no outstanding local commits. Recover pending work first or point the next mount at an empty directory. The default temporary checkout may be cleared by the OS.
 
 See [mount options](arguments.md) for authentication and timing.
