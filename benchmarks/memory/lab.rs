@@ -1,0 +1,546 @@
+//! Isolated Linux lab for one writer and a separately synchronized reader.
+mod probes;
+use std::{
+    env,
+    fs::{self, File},
+    io::{BufRead, BufReader, Write},
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+const STYLE: &str = "Prefer bullet points and include the failing test";
+const SEED: &str = "Triage the payment issue";
+const HANDOFF: &str = "Reproduce the failed checkout with an expired card";
+const NOTE: &str = "memory/next.md";
+
+fn check(cmd: &mut Command) {
+    let output = cmd.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{cmd:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+fn git(path: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(path)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?} in {path:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .trim_end_matches('\n')
+        .to_string()
+}
+fn until(label: &str, mut predicate: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !predicate() {
+        assert!(
+            start.elapsed() < Duration::from_secs(12),
+            "timed out: {label}"
+        );
+        sleep(Duration::from_millis(5));
+    }
+}
+fn seed(root: &Path) {
+    let dir = root.join("seed");
+    git(root, &["init", "-q", "-b", "main", "seed"]);
+    fs::create_dir(dir.join("memory")).unwrap();
+    fs::write(dir.join("memory/preferences.md"), format!("{STYLE}\n")).unwrap();
+    fs::write(dir.join(NOTE), format!("{SEED}\n")).unwrap();
+    git(&dir, &["add", "memory"]);
+    git(&dir, &["commit", "-qm", "Initial memory"]);
+}
+fn remote(root: &Path, case: &str) -> PathBuf {
+    let path = root.join(case);
+    fs::create_dir(&path).unwrap();
+    git(&path, &["clone", "-q", "--bare", "../seed", "remote.git"]);
+    path.join("remote.git")
+}
+fn verify(remote: &Path, expected: &str) {
+    assert_eq!(git(remote, &["show", "main:memory/next.md"]), expected);
+    assert_eq!(git(remote, &["show", "main:memory/preferences.md"]), STYLE);
+    assert_eq!(
+        git(remote, &["ls-tree", "-r", "--name-only", "main"]),
+        "memory/next.md\nmemory/preferences.md"
+    );
+}
+struct Host {
+    fuse: bool,
+    dir: PathBuf,
+    child: Child,
+    bound: bool,
+    mounted: bool,
+    view: PathBuf,
+}
+impl Host {
+    fn start(remote: &Path, name: &str, fuse: bool, read_only: bool) -> Self {
+        let dir = remote.parent().unwrap().join(name);
+        let mount = dir.join("mnt");
+        let sandbox = dir.join("sandbox");
+        let checkout = dir.join("repo");
+        fs::create_dir_all(&mount).unwrap();
+        fs::create_dir_all(sandbox.join("memory")).unwrap();
+        fs::hard_link("agent", sandbox.join("agent")).unwrap();
+        let log = File::create(dir.join("host.log")).unwrap();
+        let mut cmd;
+        let view;
+        if fuse {
+            view = mount.join("current/memory");
+            let mode = if read_only { "ro" } else { "rw" };
+            let interval = env::var("INTERVAL").unwrap();
+            let opts =
+                format!(
+                "{mode},branch=main,allow_other,user=nobody,group=nogroup,foreground=true,log=-,\
+                 sentry_dsn=,merge_timeout={interval},fetch_timeout={interval},\
+                 idle_fetch_timeout={interval},repo_path={}",checkout.display());
+            cmd = Command::new("gitfs");
+            cmd.arg(remote).arg(&mount).args(["-o", &opts]);
+        } else {
+            git(
+                &dir,
+                &[
+                    "clone",
+                    "-q",
+                    "-b",
+                    "main",
+                    remote.to_str().unwrap(),
+                    "repo",
+                ],
+            );
+            view = checkout.join("memory");
+            if !read_only {
+                check(Command::new("chown").args(["-R", "65534:65534"]).arg(&view));
+            }
+            cmd = Command::new("sh");
+            cmd.args(["periodic.sh", if read_only { "reader" } else { "writer" }])
+                .arg(&checkout);
+        }
+        let child = cmd
+            .process_group(0)
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        let mut host = Self {
+            dir,
+            fuse,
+            child,
+            bound: false,
+            mounted: false,
+            view,
+        };
+        if fuse {
+            until("GitFS startup", || {
+                assert!(
+                    host.child.try_wait().unwrap().is_none(),
+                    "see {name}/host.log"
+                );
+                host.view.join("next.md").is_file()
+            });
+            host.mounted = true;
+            assert!(fs::read_to_string("/proc/self/mountinfo")
+                .unwrap()
+                .lines()
+                .any(|line| line.contains(&format!(" {} ", mount.display()))
+                    && line.contains(" - fuse.gitfs ")));
+        }
+        let target = sandbox.join("memory");
+        check(
+            Command::new("mount")
+                .arg("--bind")
+                .arg(&host.view)
+                .arg(&target),
+        );
+        host.bound = true;
+        if read_only {
+            check(
+                Command::new("mount")
+                    .args(["-o", "remount,bind,ro"])
+                    .arg(&target),
+            );
+        }
+        host
+    }
+    fn agent(&self, task: &str) -> Command {
+        let mut cmd = Command::new("/usr/sbin/chroot");
+        cmd.env_clear()
+            .arg("--userspec=65534:65534")
+            .arg(self.dir.join("sandbox"))
+            .args(["/agent", task]);
+        cmd
+    }
+    fn recall(&self, expected: &str) {
+        let out = self.agent("recall").output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            format!("{STYLE} | {expected}\n")
+        );
+    }
+    fn launch(&self, args: &[&str], ready: &str) -> Child {
+        let mut proc = self
+            .agent(args[0])
+            .args(&args[1..])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(proc.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line.trim(), ready);
+        proc
+    }
+    fn flush(&self, role: &str) {
+        if self.fuse {
+            check(
+                Command::new("gitfs")
+                    .args(["sync", "--wait"])
+                    .arg(self.dir.join("mnt")),
+            );
+        } else {
+            check(
+                Command::new("sh")
+                    .args(["periodic.sh", role])
+                    .arg(self.dir.join("repo"))
+                    .arg("once"),
+            );
+        }
+    }
+
+    fn stop(&mut self) {
+        if self.bound {
+            check(Command::new("umount").arg(self.dir.join("sandbox/memory")));
+            self.bound = false;
+        }
+        if self.mounted {
+            check(
+                Command::new("fusermount3")
+                    .arg("-u")
+                    .arg(self.dir.join("mnt")),
+            );
+            self.mounted = false;
+        }
+        if !self.fuse {
+            self.kill_loop();
+        }
+        until("host exit", || {
+            if let Some(rc) = self.child.try_wait().unwrap() {
+                assert!(!self.fuse || rc.success());
+                true
+            } else {
+                false
+            }
+        });
+    }
+    fn kill_loop(&mut self) {
+        if self.child.try_wait().unwrap().is_none() {
+            check(Command::new("kill").args(["-KILL", "--", &format!("-{}", self.child.id())]));
+            self.child.wait().unwrap();
+        }
+    }
+}
+impl Drop for Host {
+    fn drop(&mut self) {
+        if self.bound {
+            let _ = Command::new("umount")
+                .arg("-l")
+                .arg(self.dir.join("sandbox/memory"))
+                .status();
+        }
+        if self.mounted {
+            let _ = Command::new("fusermount3")
+                .arg("-uz")
+                .arg(self.dir.join("mnt"))
+                .status();
+        }
+        if self.child.try_wait().ok() == Some(None) {
+            let _ = Command::new("kill")
+                .args(["-KILL", "--", &format!("-{}", self.child.id())])
+                .status();
+            let _ = self.child.wait();
+        }
+    }
+}
+fn elapsed(start: Instant) -> f64 {
+    start.elapsed().as_secs_f64() * 1000.
+}
+fn handoff(root: &Path, engine: &str, round: usize, phase: u64, manual: bool) {
+    let remote = remote(root, &format!("handoff-{round}-{engine}"));
+    let base = git(&remote, &["rev-parse", "HEAD"]);
+    let fuse = engine == "gitfs";
+    // Stagger the reader so results are not all tied to a single poll phase.
+    let gap = if manual {
+        0
+    } else {
+        [0, 330, 830, 130, 630, 930, 430, 730, 30, 530, 230][round]
+    };
+    let t = Instant::now();
+    let mut reader = Host::start(&remote, "reader", fuse, true);
+    let read_setup = elapsed(t);
+    sleep(Duration::from_millis(gap));
+    let t = Instant::now();
+    let mut writer = Host::start(&remote, "writer", fuse, false);
+    let setup = read_setup + elapsed(t);
+    writer.recall(SEED);
+    reader.recall(SEED);
+    sleep(Duration::from_millis(phase));
+    let mut agent = writer.launch(&["park", HANDOFF], "closed");
+    let start = Instant::now();
+    agent.kill().unwrap();
+    assert!(!agent.wait().unwrap().success());
+    assert!(
+        fs::read_to_string(remote.join("refs/heads/main")).map_or(true, |v| v.trim() == base),
+        "writer synchronized before the crash check"
+    );
+    if manual {
+        writer.flush("writer");
+    }
+    let mut pushed = None;
+    let mut seen = None;
+    let mut tip = String::new();
+    until("handoff", || {
+        if pushed.is_none() {
+            if let Ok(id) = fs::read_to_string(remote.join("refs/heads/main")) {
+                if id.trim() != base {
+                    pushed = Some(elapsed(start));
+                    tip = id.trim().into();
+                    if manual {
+                        reader.flush("reader");
+                    }
+                }
+            }
+        }
+        if seen.is_none()
+            && fs::read_to_string(reader.view.join("next.md")).is_ok_and(|s| s.trim() == HANDOFF)
+        {
+            seen = Some(elapsed(start));
+        }
+        seen.is_some() && pushed.is_some()
+    });
+    writer.recall(HANDOFF);
+    reader.recall(HANDOFF);
+    verify(&remote, HANDOFF);
+    assert_eq!(git(&remote, &["rev-parse", "main^"]), base);
+    if fuse {
+        let history = writer.dir.join("mnt/history");
+        let mut found = false;
+        for day in history.read_dir().unwrap() {
+            for rev in day.unwrap().path().read_dir().unwrap() {
+                let rev = rev.unwrap();
+                if rev.file_name().to_str().unwrap().ends_with(&base[..10]) {
+                    assert_eq!(
+                        fs::read_to_string(rev.path().join(NOTE)).unwrap(),
+                        format!("{SEED}\n")
+                    );
+                    found = true;
+                }
+            }
+        }
+        assert!(found);
+    } else {
+        assert_eq!(
+            git(&writer.dir.join("repo"), &["show", "HEAD^:memory/next.md"]),
+            SEED
+        );
+    }
+    reader.stop();
+    writer.stop();
+    assert_eq!(git(&remote, &["rev-parse", "main"]), tip);
+    git(&remote, &["fsck", "--full"]);
+    println!(
+        "{round},{engine},{phase},{gap},{setup:.3},{:.3},{:.3},{tip}",
+        pushed.unwrap(),
+        seen.unwrap()
+    );
+    std::io::stdout().flush().unwrap();
+}
+fn main() {
+    let root = env::current_dir().unwrap();
+    seed(&root);
+    let args: Vec<_> = env::args().skip(1).collect();
+    if args.first().is_some_and(|s| s == "demo") {
+        return demo(&root);
+    }
+    if args.first().is_some_and(|s| s == "probes") {
+        return probes::run(&root, 3);
+    }
+    if args.first().is_some_and(|s| s == "idle") {
+        return idle(&root);
+    }
+    if args.first().is_some_and(|s| s == "search") {
+        return search(&root);
+    }
+    let manual = args.first().is_some_and(|s| s == "flush");
+    if manual {
+        env::set_var("INTERVAL", "60");
+    }
+    let phases = [450, 50, 550, 250, 750, 450, 950, 150, 650, 350, 850];
+    println!("round,engine,phase_ms,reader_lead_ms,pair_setup_ms,push_ms,peer_ms,verified_tip");
+    for (i, p) in phases.into_iter().enumerate() {
+        for j in 0..2 {
+            handoff(
+                &root,
+                ["gitfs", "git"][(i + j) % 2],
+                i,
+                if manual { 0 } else { p },
+                manual,
+            );
+        }
+        if args.first().is_some_and(|s| s == "smoke") {
+            break;
+        }
+    }
+}
+
+// Linux stat fields 14–17 include CPU of reaped children, including Git CLI calls.
+fn ticks(host: &Host) -> u64 {
+    let line = fs::read_to_string(format!("/proc/{}/stat", host.child.id())).unwrap();
+    line.rsplit_once(") ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .skip(11)
+        .take(4)
+        .map(|n| n.parse::<u64>().unwrap())
+        .sum()
+}
+fn idle(root: &Path) {
+    let freq = Command::new("getconf").arg("CLK_TCK").output().unwrap();
+    let hz = String::from_utf8(freq.stdout)
+        .unwrap()
+        .trim()
+        .parse::<f64>()
+        .unwrap();
+    println!("engine,elapsed_ms,writer_cpu_ms,reader_cpu_ms");
+    for engine in ["gitfs", "git"] {
+        let remote = remote(root, &format!("idle-{engine}"));
+        let mut writer = Host::start(&remote, "writer", engine == "gitfs", false);
+        let mut reader = Host::start(&remote, "reader", engine == "gitfs", true);
+        sleep(Duration::from_millis(500));
+        let (w, r) = (ticks(&writer), ticks(&reader));
+        let start = Instant::now();
+        sleep(Duration::from_secs(15));
+        println!(
+            "{engine},{:.3},{:.1},{:.1}",
+            elapsed(start),
+            (ticks(&writer) - w) as f64 * 1000. / hz,
+            (ticks(&reader) - r) as f64 * 1000. / hz
+        );
+        reader.stop();
+        writer.stop();
+        verify(&remote, SEED);
+        assert_eq!(git(&remote, &["rev-list", "--count", "main"]), "1");
+    }
+}
+
+// Warm reads through a fresh, unprivileged process for every request.
+fn search(root: &Path) {
+    env::set_var("INTERVAL", "60");
+    let seed = root.join("seed");
+    let archive = seed.join("memory/archive");
+    fs::create_dir(&archive).unwrap();
+    let mut expected = Vec::new();
+    let mut ledger = String::new();
+    for i in 0..1000 {
+        let id = format!("case-{i:04}");
+        let decision = if i % 100 == 17 {
+            expected.push(id.clone());
+            "escalate to payments"
+        } else {
+            "close after retry"
+        };
+        let body = format!("# {id}\nDecision: {decision}\n");
+        let text = format!("{body:1023}\n");
+        assert_eq!(text.len(), 1024);
+        let row = format!("{id}\t{decision}");
+        ledger.push_str(&format!("{row:1023}\n"));
+        fs::write(archive.join(format!("{id}.md")), text).unwrap();
+    }
+    fs::write(seed.join("memory/archive.tsv"), ledger).unwrap();
+    git(&seed, &["add", "memory/archive", "memory/archive.tsv"]);
+    git(&seed, &["commit", "-qm", "Archive 1000 case notes"]);
+    let mut readers = Vec::new();
+    for engine in ["gitfs", "git"] {
+        let remote = remote(root, &format!("search-{engine}"));
+        readers.push((
+            engine,
+            Host::start(&remote, "reader", engine == "gitfs", true),
+        ));
+    }
+    println!("round,engine,recall_ms,scan_ms,ledger_ms,bytes,hits");
+    for i in 0..=10 {
+        for j in 0..2 {
+            let (engine, reader) = &readers[(i + j) % 2];
+            let t = Instant::now();
+            reader.recall(SEED);
+            let recall = elapsed(t);
+            let mut timings = [0.; 2];
+            for index in [i % 2, 1 - i % 2] {
+                let t = Instant::now();
+                let out = reader
+                    .agent(["search", "ledger"][index])
+                    .arg("escalate to payments")
+                    .output()
+                    .unwrap();
+                timings[index] = elapsed(t);
+                assert!(out.status.success(), "{out:?}");
+                assert_eq!(
+                    String::from_utf8(out.stdout).unwrap(),
+                    format!("1024000 {}\n", expected.join(","))
+                );
+            }
+            println!(
+                "{i},{engine},{recall:.3},{:.3},{:.3},1024000,10",
+                timings[0], timings[1]
+            );
+        }
+    }
+    for (_, mut reader) in readers {
+        reader.stop();
+    }
+}
+
+fn demo(root: &Path) {
+    for engine in ["gitfs", "git"] {
+        let remote = remote(root, engine);
+        let mut writer = Host::start(&remote, "first", engine == "gitfs", false);
+        let mut reader = Host::start(&remote, "second", engine == "gitfs", true);
+        println!("\n{engine} on a one-second interval");
+        let show = |host: &Host| {
+            let out = host.agent("recall").output().unwrap();
+            assert!(out.status.success());
+            print!("{}", String::from_utf8(out.stdout).unwrap());
+        };
+        print!("First session     ");
+        show(&writer);
+        let mut agent = writer.launch(&["park", HANDOFF], "closed");
+        agent.kill().unwrap();
+        assert!(!agent.wait().unwrap().success());
+        println!("Stopped the first agent after it closed the note.");
+        until("second session", || {
+            fs::read_to_string(reader.view.join("next.md")).is_ok_and(|s| s.trim() == HANDOFF)
+        });
+        reader.recall(HANDOFF);
+        print!("Second session    ");
+        show(&reader);
+        verify(&remote, HANDOFF);
+        println!(
+            "Remote history\n{}",
+            git(&remote, &["log", "--oneline", "-2"])
+        );
+        reader.stop();
+        writer.stop();
+        git(&remote, &["fsck", "--full"]);
+    }
+}

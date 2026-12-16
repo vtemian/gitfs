@@ -1,0 +1,21 @@
+#!/bin/bash
+# Linux, as root. The test runs with private mounts and no network.
+set -euo pipefail
+case "${1:-}" in
+    demo|handoff|flush|search|probes|idle|smoke) ;;
+    *) echo "Usage: $0 {demo|handoff|flush|search|probes|idle|smoke}" >&2; exit 2 ;;
+esac
+[[ $(id -u) == 0 ]] || { echo "Private mounts and chroot require root." >&2; exit 1; }
+cd "$(dirname "$0")"
+work=$(mktemp -d)
+echo "Memory lab artifacts in $work" >&2
+rustc -O --edition 2021 -C target-feature=+crt-static agent.rs -o "$work/agent"
+rustc -O --edition 2021 lab.rs -o "$work/lab"
+cp periodic.sh "$work"
+cd "$work"
+export HOME="$work" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+export GIT_AUTHOR_NAME='Memory host' GIT_AUTHOR_EMAIL=memory@example.test
+export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE SENTRY_DSN SSH_AUTH_SOCK
+export INTERVAL=1
+exec unshare --mount --propagation private --net ./lab "$@"
