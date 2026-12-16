@@ -1,4 +1,6 @@
-# GitFS 2.0.1 on Linux FUSE
+# GitFS on Linux FUSE
+
+[Shallow mounts and checkout reuse on Bastion](benchmarks/mounts.md) compares the development build with 2.2.0 over GitHub HTTPS and a local copy of the WordPress fork. The earlier benchmarks below cover GitFS 2.0.1 and Python.
 
 ## WordPress on Bastion
 
