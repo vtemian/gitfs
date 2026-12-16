@@ -87,7 +87,7 @@ Snapshots have names like `history/2026-01-15/12-33-26-b6758e0c38/`. Dates and t
 
 ## Checking and requesting sync
 
-Available in the development build after 2.1.0. Use the same user that mounted the branch. For the WordPress mount created with `sudo mount`, run `sudo gitfs status wp`. Inside a mount you can omit the path.
+Available in GitFS 2.2.0 and later. Use the same user that mounted the branch. For the WordPress mount created with `sudo mount`, run `sudo gitfs status wp`. Inside a mount you can omit the path.
 
 ```sh
 gitfs status "$work/mount"

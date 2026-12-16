@@ -5,6 +5,13 @@ All notable changes to GitFS will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.2.0 - 2026-12-16
+
+- Fetch incoming commits while files are open for writing. The checkout waits for writers to close. Local commits can proceed during a slow fetch.
+- Add [`gitfs status` and `gitfs sync`](docs/usage.md#checking-and-requesting-sync). Inspect pending paths, writers, incoming commits and retries. Use `gitfs sync --wait` to confirm synchronization.
+- Release checkout reservations promptly after a failed clone, even if a child process inherited the directory descriptor.
+- Include a [Linux FUSE benchmark](BENCHMARKS.md#background-fetching-during-writes) that measures detection and checkout visibility separately.
+
 ## 2.1.0 - 2026-12-16
 
 - Add [Git LFS support](docs/usage.md#git-lfs) in `current/` and `history/`. Fetch missing objects on demand and verify their size and SHA-256 before serving them.
