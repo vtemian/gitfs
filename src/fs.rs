@@ -255,6 +255,25 @@ impl Filesystem {
         self.last_change = Instant::now();
     }
 
+    // A read handle for an ordinary working file already passed the LFS
+    // pointer check in open(). Stat that descriptor, even after a rename.
+    // Snapshots and LFS payloads still need their virtual path attributes.
+    #[cfg(target_os = "linux")]
+    pub fn open_file_stat(&self, id: u64) -> io::Result<Option<libc::stat>> {
+        let Some(Handle::Working {
+            file,
+            writable: false,
+            ..
+        }) = self.handles.get(&id)
+        else {
+            return Ok(None);
+        };
+        let mut s = nix::sys::stat::fstat(file)?;
+        s.st_uid = self.config.uid;
+        s.st_gid = self.config.gid;
+        Ok(Some(s))
+    }
+
     pub fn stat(&mut self, path: &Path) -> io::Result<libc::stat> {
         let mut s = match self.view(path)? {
             View::Root => virtual_stat(libc::S_IFDIR | 0o555, self.mounted),
@@ -268,7 +287,7 @@ impl Filesystem {
                 if self.config.lfs.enabled
                     && s.st_mode & libc::S_IFMT == libc::S_IFREG
                     && Pointer::candidate(s.st_size as u64)
-                    && let Some(ptr) = Pointer::from_path(&full)?
+                    && let Some(ptr) = Pointer::from_regular(&full, s.st_size as u64)?
                 {
                     s.st_size = ptr.size as i64;
                     s.st_blocks = ptr.size.div_ceil(512) as i64;
@@ -385,20 +404,21 @@ impl Filesystem {
                 opts.create_new(true).mode(mode & 0o777);
             }
             let file = opts.open(&full)?;
-            if !file.metadata()?.is_file() {
+            let metadata = file.metadata()?;
+            if !metadata.is_file() {
                 return Err(errno(libc::EISDIR));
             }
             let dirty = if create.is_some() {
                 Some(format!("Created /{}", relative.display()))
             } else if flags & libc::O_TRUNC != 0 || expanded {
-                self.batch.track_links(&file.metadata()?);
+                self.batch.track_links(&metadata);
                 Some(format!("Update /{}", relative.display()))
             } else {
                 None
             };
             if !writable
                 && self.config.lfs.enabled
-                && let Some(ptr) = Pointer::read(&file, file.metadata()?.len())?
+                && let Some(ptr) = Pointer::read(&file, metadata.len())?
             {
                 Handle::Object(
                     self.lfs

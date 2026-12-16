@@ -127,6 +127,55 @@ fn mount_fuse_flags_enforce_read_only() {
 
 #[test]
 #[ignore = "requires permission to mount a FUSE filesystem"]
+fn paged_directory_reads_and_replacement_after_sync() {
+    let project = seeded_project();
+    let dir = project.peer.join("notes");
+    fs::create_dir(&dir).unwrap();
+    let names = (0..512)
+        .map(|i| format!("note-{i:04}.md"))
+        .collect::<Vec<_>>();
+    for name in &names {
+        fs::write(dir.join(name), name.repeat(64)).unwrap();
+    }
+    project.publish("multi-page directory");
+    let mut m = Mounted::start_with_options(
+        &project,
+        &["-o", "ro,fetch_timeout=60,idle_fetch_timeout=60"],
+    );
+    let notes = m.mount.join("current/notes");
+    m.until(|| notes.is_dir());
+    let list = || {
+        let mut items = notes
+            .read_dir()
+            .unwrap()
+            .map(|item| item.unwrap().file_name().into_string().unwrap())
+            .collect::<Vec<_>>();
+        items.sort();
+        items
+    };
+    assert_eq!(list(), names);
+    for name in &names {
+        let mut file = fs::File::open(notes.join(name)).unwrap();
+        let text = name.repeat(64);
+        assert_eq!(file.metadata().unwrap().len(), text.len() as u64);
+        assert_eq!(std::io::read_to_string(&mut file).unwrap(), text);
+    }
+    fs::write(dir.join(&names[0]), b"short").unwrap();
+    fs::remove_file(dir.join(&names[1])).unwrap();
+    fs::write(dir.join("new.md"), b"new").unwrap();
+    project.publish("replace, remove and add notes");
+    control(&project, &["sync", "--wait"], true);
+    let mut expected = names.clone();
+    expected[1] = "new.md".into();
+    expected.sort();
+    assert_eq!(list(), expected);
+    assert_eq!(fs::read(notes.join(&names[0])).unwrap(), b"short");
+    assert_eq!(fs::read(notes.join("new.md")).unwrap(), b"new");
+    m.finish();
+}
+
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
 fn cached_metadata_tracks_remote_changes_after_expiry() {
     let project = seeded_project();
     let mut m = Mounted::start_with_options(&project, &["-o", "metadata_timeout=1"]);

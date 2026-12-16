@@ -227,8 +227,15 @@ fn offset(value: off_t) -> io::Result<u64> {
     u64::try_from(value).map_err(|_| errno(libc::EINVAL))
 }
 
-extern "C" fn getattr(p: Name, out: *mut stat, #[cfg(target_os = "linux")] _: Info) -> c_int {
+extern "C" fn getattr(p: Name, out: *mut stat, #[cfg(target_os = "linux")] fi: Info) -> c_int {
     call(|fs| {
+        #[cfg(target_os = "linux")]
+        if !fi.is_null()
+            && let Some(s) = fs.open_file_stat(unsafe { (*fi).fh })?
+        {
+            unsafe { out.write(s) };
+            return Ok(0);
+        }
         unsafe { out.write(fs.stat(&path(p))?) };
         Ok(0)
     })
@@ -245,7 +252,8 @@ extern "C" fn readdir(
     p: Name,
     buf: Buffer,
     fill: Fill,
-    off: off_t,
+    #[cfg(target_os = "linux")] _: off_t,
+    #[cfg(target_os = "macos")] off: off_t,
     _: Info,
     #[cfg(target_os = "linux")] _: c_int,
 ) -> c_int {
@@ -254,13 +262,22 @@ extern "C" fn readdir(
         let entries = [OsStr::new("."), OsStr::new("..")]
             .into_iter()
             .chain(names.iter().map(|n| n.as_os_str()));
-        for (i, name) in entries.enumerate().skip(offset(off)? as usize) {
+        // libfuse3 can paginate a single sorted listing with zero cookies.
+        // macFUSE 2.9 can split an entry in this mode, so retain its offsets.
+        #[cfg(target_os = "macos")]
+        let entries = entries.enumerate().skip(offset(off)? as usize);
+        #[cfg(target_os = "linux")]
+        for name in entries {
             let item = CString::new(name.as_bytes())?;
-            #[cfg(target_os = "linux")]
-            let full = unsafe { fill(buf, item.as_ptr(), ptr::null(), (i + 1) as off_t, 0) };
-            #[cfg(target_os = "macos")]
-            let full = unsafe { fill(buf, item.as_ptr(), ptr::null(), (i + 1) as off_t) };
+            let full = unsafe { fill(buf, item.as_ptr(), ptr::null(), 0, 0) };
             if full != 0 {
+                return Err(errno(libc::ENOMEM));
+            }
+        }
+        #[cfg(target_os = "macos")]
+        for (i, name) in entries {
+            let item = CString::new(name.as_bytes())?;
+            if unsafe { fill(buf, item.as_ptr(), ptr::null(), (i + 1) as off_t) } != 0 {
                 break;
             }
         }
@@ -385,6 +402,14 @@ extern "C" fn open(p: Name, fi: Info) -> c_int {
     call(|fs| {
         let fi = unsafe { &mut *fi };
         fi.fh = fs.open(&path(p), fi.flags, None)?;
+        // Linux libfuse3 fuse_file_info.noflush. A read-only flush is a
+        // no-op. RELEASE still runs and writable handles still sync on close.
+        #[cfg(all(target_os = "linux", target_endian = "little"))]
+        if fi.flags & (libc::O_ACCMODE | libc::O_TRUNC | libc::O_CREAT | libc::O_APPEND)
+            == libc::O_RDONLY
+        {
+            fi.bits |= 1 << 7;
+        }
         Ok(0)
     })
 }
@@ -622,6 +647,21 @@ mod tests {
         assert_eq!((OPERATIONS.fsync)(name, 0, &mut info), 0);
         assert_eq!((OPERATIONS.release)(name, &mut info), 0);
         assert_eq!((OPERATIONS.release)(name, &mut info), -libc::EBADF);
+        #[cfg(all(target_os = "linux", target_endian = "little"))]
+        for (flags, noflush) in [
+            (libc::O_RDONLY, true),
+            (libc::O_WRONLY, false),
+            (libc::O_RDWR, false),
+            (libc::O_WRONLY | libc::O_APPEND, false),
+        ] {
+            let mut handle = FileInfo {
+                flags,
+                ..unsafe { std::mem::zeroed() }
+            };
+            assert_eq!((OPERATIONS.open)(name, &mut handle), 0);
+            assert_eq!(handle.bits & (1 << 7) != 0, noflush);
+            assert_eq!((OPERATIONS.release)(name, &mut handle), 0);
+        }
         assert_eq!(
             (OPERATIONS.mkdir)(c"/history/forbidden".as_ptr(), 0o755),
             -libc::EROFS

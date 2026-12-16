@@ -211,7 +211,11 @@ impl Pointer {
         if !meta.is_file() || !Self::candidate(meta.len()) {
             return Ok(None);
         }
-        Self::read(&open_regular(path)?, meta.len())
+        Self::from_regular(path, meta.len())
+    }
+
+    pub fn from_regular(path: &Path, len: u64) -> io::Result<Option<Self>> {
+        Self::read(&open_regular(path)?, len)
     }
 }
 
