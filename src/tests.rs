@@ -1342,6 +1342,47 @@ fn shallow_checkout_merges_new_commits_without_losing_the_boundary() {
 }
 
 #[test]
+fn cache_is_private_exclusive_and_never_resets_local_work() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("");
+    let root = f._tmp.path().join("cache");
+    let config = |options: &str| {
+        let mut cfg = Cli::try_parse_from([
+            "gitfs",
+            f.fs.config.remote.as_str(),
+            f.fs.config.mount.to_str().unwrap(),
+            "-o",
+            &format!("cache_dir={},{options}", root.display()),
+        ])
+        .unwrap()
+        .config()
+        .unwrap();
+        cfg.prepare()?;
+        anyhow::Ok(cfg)
+    };
+    let cfg = config("depth=1").unwrap();
+    let path = cfg.repo.clone().unwrap();
+    assert_ne!(config("depth=0").unwrap().repo, cfg.repo);
+    assert_ne!(config("depth=1,branch=other").unwrap().repo, cfg.repo);
+    assert!(config("repo_path=/tmp/no").is_err());
+    assert!(config("cache=false").is_err());
+    assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    let (checkout, repo) = Checkout::clone(&cfg).unwrap();
+    assert!(Checkout::clone(&cfg).is_err());
+    drop(repo);
+    checkout.clean().unwrap();
+    upstream(&f.remote, &[("file", Some(b"new"))]);
+    let (checkout, repo) = Checkout::clone(&config("depth=1").unwrap()).unwrap();
+    assert_eq!(content(&repo, "file"), b"new");
+    std::fs::write(path.join("file"), b"unsaved").unwrap();
+    drop((repo, checkout));
+    assert!(Checkout::clone(&cfg).is_err());
+    assert_eq!(std::fs::read(path.join("file")).unwrap(), b"unsaved");
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(config("depth=1").is_err());
+}
+
+#[test]
 fn mounting_a_shallow_local_source_keeps_its_boundary() {
     let f = fixture("");
     upstream(&f.remote, &[("file", Some(b"next"))]);

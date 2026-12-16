@@ -542,3 +542,49 @@ fn shallow_mount_pushes_and_remounts_after_upstream_advances() {
     assert_eq!(fs::read(snapshot.join("seed")).unwrap(), b"two");
     m.finish();
 }
+
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
+fn automatic_cache_reuses_the_same_checkout_across_mounts() {
+    let project = seeded_project();
+    let cache = project.mount.parent().unwrap().join("xdg");
+    let start = || {
+        let child = Command::new(BIN)
+            .env("XDG_CACHE_HOME", &cache)
+            .arg(&project.remote)
+            .arg(&project.mount)
+            .args(["-o", "foreground=true,cache=true,depth=1,sentry_dsn="])
+            .spawn()
+            .unwrap();
+        Mounted {
+            child,
+            mount: project.mount.clone(),
+            unmounted: false,
+            timeout: Duration::from_secs(12),
+        }
+    };
+    let mut m = start();
+    let seed = m.mount.join("current/seed");
+    m.until(|| seed.is_file());
+    let path = cache
+        .join("gitfs")
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let status = control(&project, &["status"], true);
+    assert!(
+        status.contains("Checkout: persistent") && status.contains(&path.display().to_string())
+    );
+    m.finish();
+    fs::write(path.join(".git/cache-test"), b"marker").unwrap();
+    fs::write(project.peer.join("seed"), "new").unwrap();
+    project.publish("next");
+    let mut m = start();
+    m.until(|| seed.is_file());
+    assert_eq!(fs::read(seed).unwrap(), b"new");
+    assert_eq!(fs::read(path.join(".git/cache-test")).unwrap(), b"marker");
+    m.finish();
+}

@@ -143,7 +143,8 @@ impl Checkout {
             directory.try_lock().context("repo_path already in use")?;
             _reservation = Reservation(directory);
             if path.read_dir()?.next().is_some() {
-                return Self::reopen(path, cfg);
+                return Self::reopen(path.clone(), cfg)
+                    .with_context(|| format!("cannot reuse checkout at {}", path.display()));
             }
             path
         } else {

@@ -42,6 +42,8 @@ pub struct Config {
     pub mount: PathBuf,
     pub repo: Option<PathBuf>,
     pub depth: i32,
+    cache: Option<bool>,
+    cache_dir: Option<PathBuf>,
     pub branch: String,
     pub current: String,
     pub history: String,
@@ -112,6 +114,8 @@ impl Cli {
             mount: self.mount_point,
             repo: None,
             depth: 0,
+            cache: None,
+            cache_dir: None,
             branch: "main".into(),
             current: "current".into(),
             history: "history".into(),
@@ -164,6 +168,11 @@ impl Cli {
                         (0..i32::MAX).contains(&opts.depth),
                         "depth must be between 0 and 2147483646"
                     );
+                }
+                "cache" => opts.cache = Some(flag(value)?),
+                "cache_dir" => {
+                    ensure!(!value.is_empty(), "cache_dir requires a private directory");
+                    opts.cache_dir = Some(std::path::absolute(value)?);
                 }
                 "repo_path" => opts.repo = Some(std::path::absolute(value)?),
                 "branch" => opts.branch = value.into(),
@@ -280,8 +289,17 @@ impl Cli {
 impl Config {
     pub fn prepare(&mut self) -> Result<()> {
         ensure!(
-            !self.lfs.enabled || self.lfs.auto_push || self.repo.is_some(),
-            "lfs_auto_push=false requires a persistent repo_path to retain unpublished objects"
+            self.cache != Some(false) || self.cache_dir.is_none(),
+            "cache_dir conflicts with cache=false"
+        );
+        let persistent_cache = self.cache.unwrap_or(self.cache_dir.is_some());
+        ensure!(
+            !persistent_cache || self.repo.is_none(),
+            "choose either cache or repo_path"
+        );
+        ensure!(
+            !self.lfs.enabled || self.lfs.auto_push || self.repo.is_some() || persistent_cache,
+            "lfs_auto_push=false requires cache=true or a persistent repo_path to retain unpublished objects"
         );
         self.mount = self.mount.canonicalize().context("resolving mount point")?;
         ensure!(
@@ -300,6 +318,10 @@ impl Config {
                 "mount point overlaps local remote"
             );
             self.remote = path.to_str().context("non-UTF-8 remote")?.into();
+        }
+        if persistent_cache {
+            let root = self.cache_dir.take();
+            self.repo = Some(crate::cache::checkout(self, root)?);
         }
         Ok(())
     }
@@ -372,6 +394,8 @@ mod tests {
             "depth=-1",
             "depth=2147483647",
             "depth=1.5",
+            "cache=maybe",
+            "cache_dir=",
             "fetch_timeout=0",
             "merge_timeout=NaN",
             "metadata_timeout=1.1",

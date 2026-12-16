@@ -231,10 +231,21 @@ fn status(state: &Shared) -> Result<String> {
         .last_push
         .map(|id| id.to_string())
         .unwrap_or_else(|| "none this session".into());
+    let storage = if fs.config.repo.is_some() {
+        "persistent"
+    } else {
+        "temporary"
+    };
+    let history = if fs.repo.is_shallow() {
+        "shallow"
+    } else {
+        "full"
+    };
     Ok(format!(
-        "Branch: {branch}\nLocal: {local}\nOrigin: {remote} ({ahead} ahead, {behind} behind)\nPending paths: {}\nOpen writers: {}\nNetwork: {}\nRetry: {retry}\nLast push: {last_push}",
+        "Branch: {branch}\nLocal: {local}\nOrigin: {remote} ({ahead} ahead, {behind} behind)\nPending paths: {}\nOpen writers: {}\nNetwork: {}\nRetry: {retry}\nLast push: {last_push}\nCheckout: {storage} ({})\nHistory: {history}",
         fs.pending_paths(),
         fs.writers().count(),
-        progress.network
+        progress.network,
+        fs.root.display()
     ))
 }
