@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 2.3.0 - 2026-12-17
+
 - Invalidate Linux kernel caches for changed checkout paths and their parents before sync completes. Cache attributes for one second by default on Linux read-only mounts and revalidate names on every lookup.
 - Support [shallow clones and reusable checkouts](docs/usage.md#shallow-clones-and-persistent-checkouts) with `depth`, `cache` and `cache_dir`. Keep full history and temporary storage by default.
 - Display the checkout path, history mode and outstanding sync error in `gitfs status`. Report the failed operation, a safe troubleshooting hint and the retry delay in `gitfs sync --wait`.

@@ -1,6 +1,6 @@
 [package]
 name = "gitfs"
-version = "2.2.0"
+version = "2.3.0"
 edition = "2024"
 rust-version = "1.91"
 description = "Mount a writable Git branch and browse read-only snapshots over FUSE"
