@@ -1,0 +1,366 @@
+//! Keep Git's checkout in pointer form. Only the mounted view exposes the payload.
+use anyhow::{Context, Result, ensure};
+use git2::Repository;
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+use crate::config::Config;
+
+#[derive(Clone)]
+pub struct Options {
+    pub enabled: bool,
+    pub threshold: u64,
+    pub auto_fetch: bool,
+    pub auto_push: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            threshold: 100 * 1024 * 1024,
+            auto_fetch: true,
+            auto_push: true,
+        }
+    }
+}
+
+const VERSION: &str = "version https://git-lfs.github.com/spec/v1";
+const LEGACY: &str = "version https://hawser.github.com/spec/v1";
+const MAX_POINTER: usize = 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pointer {
+    oid: String,
+    pub size: u64,
+}
+
+impl Pointer {
+    pub fn parse(data: &[u8]) -> Option<Self> {
+        if data.len() > MAX_POINTER {
+            return None;
+        }
+        let mut lines = std::str::from_utf8(data).ok()?.lines();
+        if !matches!(lines.next()?, VERSION | LEGACY) {
+            return None;
+        }
+        let oid = lines.next()?.strip_prefix("oid sha256:")?;
+        let size = lines.next()?.strip_prefix("size ")?;
+        if lines.next().is_some()
+            || oid.len() != 64
+            || !oid
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            || !size.bytes().all(|c| c.is_ascii_digit())
+        {
+            return None;
+        }
+        let size = size.parse().ok()?;
+        (size <= i64::MAX as u64).then(|| Self {
+            oid: oid.into(),
+            size,
+        })
+    }
+
+    pub fn candidate(len: u64) -> bool {
+        (120..=MAX_POINTER as u64).contains(&len)
+    }
+
+    pub fn read(file: &File, len: u64) -> io::Result<Option<Self>> {
+        if !Self::candidate(len) {
+            return Ok(None);
+        }
+        let mut bytes = [0; MAX_POINTER];
+        file.read_exact_at(&mut bytes[..len as usize], 0)?;
+        Ok(Self::parse(&bytes[..len as usize]))
+    }
+
+    fn encode(&self) -> String {
+        format!("{VERSION}\noid sha256:{}\nsize {}\n", self.oid, self.size)
+    }
+
+    fn path(&self, git: &Path) -> PathBuf {
+        git.join("lfs/objects")
+            .join(&self.oid[..2])
+            .join(&self.oid[2..4])
+            .join(&self.oid)
+    }
+}
+
+fn digest(mut input: &File, mut output: impl Write) -> io::Result<Pointer> {
+    let mut sha = Sha256::new();
+    let mut buf = vec![0; 128 * 1024];
+    let mut size = 0;
+    loop {
+        let n = input.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        sha.update(&buf[..n]);
+        output.write_all(&buf[..n])?;
+        size += n as u64;
+    }
+    let oid = format!("{:x}", sha.finalize());
+    Ok(Pointer { oid, size })
+}
+
+fn client(root: &Path, cfg: &Config) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_LFS_SKIP_SMUDGE")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args([
+            "-c",
+            "lfs.storage=lfs",
+            "-c",
+            "lfs.allowincompletepush=false",
+            "lfs",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(key) = &cfg.credentials.ssh_key {
+        cmd.env("GITFS_LFS_KEY", key).env(
+            "GIT_SSH_COMMAND",
+            r#"ssh -o BatchMode=yes -o IdentitiesOnly=yes -i "$GITFS_LFS_KEY""#,
+        );
+    }
+    cmd
+}
+
+fn transfer(cmd: &mut Command, input: Option<&str>) -> Result<()> {
+    if input.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
+    let mut child = cmd.spawn().context("starting Git LFS")?;
+    let wrote = if let Some(data) = input {
+        child.stdin.take().unwrap().write_all(data.as_bytes())
+    } else {
+        Ok(())
+    };
+    let status = child.wait()?;
+    // stderr can include credentials or signed transfer URLs.
+    ensure!(
+        status.success(),
+        "Git LFS transfer failed ({status}), check git-lfs and remote access"
+    );
+    wrote?;
+    Ok(())
+}
+
+pub fn push(repo: &Repository, cfg: &Config) -> Result<()> {
+    if cfg.lfs.enabled && cfg.lfs.auto_push && repo.path().join("lfs/objects").is_dir() {
+        let mut cmd = client(repo.workdir().context("missing checkout")?, cfg);
+        transfer(cmd.args(["push", "origin", "HEAD"]), None)?;
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+pub struct Missing(Pointer);
+
+impl std::fmt::Display for Missing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "missing LFS object {}", self.0.oid)
+    }
+}
+impl std::error::Error for Missing {}
+
+impl Missing {
+    pub fn fetch(&self, root: &Path, cfg: &Config) -> Result<()> {
+        let mut cmd = client(root, cfg);
+        transfer(cmd.arg("smudge"), Some(&self.0.encode()))?;
+        ensure!(
+            self.0.path(&root.join(".git")).is_file(),
+            "Git LFS did not download {}",
+            self.0.oid
+        );
+        Ok(())
+    }
+}
+
+fn open_regular(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("expected regular file"));
+    }
+    Ok(file)
+}
+
+impl Pointer {
+    pub fn from_path(path: &Path) -> io::Result<Option<Self>> {
+        let meta = path.symlink_metadata()?;
+        if !meta.is_file() || !Self::candidate(meta.len()) {
+            return Ok(None);
+        }
+        Self::read(&open_regular(path)?, meta.len())
+    }
+}
+
+// Cache only verification results, never payloads. An external replacement
+// or in-place write to the checkout's LFS store invalidates this stamp.
+#[derive(PartialEq, Eq)]
+struct Stamp {
+    dev: u64,
+    ino: u64,
+    ctime: i64,
+    nanos: i64,
+}
+
+#[derive(Default)]
+pub struct Cache {
+    verified: indexmap::IndexMap<String, Stamp>,
+}
+
+impl Cache {
+    pub fn open(&mut self, ptr: &Pointer, repo: &Repository, fetch: bool) -> io::Result<File> {
+        let file = match open_regular(&ptr.path(repo.path())) {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound && fetch => {
+                return Err(io::Error::other(Missing(ptr.clone())));
+            }
+            Err(e) => {
+                log::error!("LFS object {} unavailable: {e}", ptr.oid);
+                return Err(io::Error::from_raw_os_error(libc::EIO));
+            }
+        };
+        let meta = file.metadata()?;
+        let stamp = Stamp {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            ctime: meta.ctime(),
+            nanos: meta.ctime_nsec(),
+        };
+        if meta.len() != ptr.size
+            || (self.verified.get(&ptr.oid) != Some(&stamp) && digest(&file, io::sink())? != *ptr)
+        {
+            log::error!("Invalid size or SHA-256 for LFS object {}", ptr.oid);
+            return Err(io::Error::from_raw_os_error(libc::EIO));
+        }
+        self.verified.insert(ptr.oid.clone(), stamp);
+        if self.verified.len() > 256 {
+            self.verified.shift_remove_index(0);
+        }
+        Ok(file)
+    }
+
+    // A writable descriptor must never refer to the shared object store.
+    pub fn expand(
+        &mut self,
+        ptr: &Pointer,
+        repo: &Repository,
+        path: &Path,
+        fetch: bool,
+    ) -> io::Result<()> {
+        use std::io::Seek;
+        let mut src = self.open(ptr, repo, fetch)?;
+        src.rewind()?;
+        let mut tmp = tempfile::NamedTempFile::new_in(repo.path())?;
+        io::copy(&mut src, &mut tmp)?;
+        replace(tmp, path)
+    }
+}
+
+fn replace(tmp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
+    tmp.as_file()
+        .set_permissions(path.symlink_metadata()?.permissions())?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path)?;
+    Ok(())
+}
+
+// Cache bytes durably before substituting the Git pointer. A failed transfer
+// leaves a recoverable local commit and the worker retries before Git push.
+pub fn clean(repo: &Repository, index: &git2::Index, path: &Path, threshold: u64) -> Result<()> {
+    // Enumeration includes deleted entries. Do not follow a replacement
+    // symlink through an ancestor of an old index path.
+    let mut full = repo.workdir().context("missing checkout")?.to_owned();
+    let mut parts = path.iter().peekable();
+    let meta = loop {
+        full.push(parts.next().context("empty index path")?);
+        match full.symlink_metadata() {
+            Ok(m) if parts.peek().is_none() => break m,
+            Ok(m) if m.is_dir() => (),
+            Ok(_) => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        }
+    };
+    if !meta.is_file()
+        || meta.len() == 0
+        || path.ends_with(".gitattributes")
+        || path.ends_with(".gitmodules")
+        || path.ends_with(".lfsconfig")
+        || path.ends_with(".gitignore")
+    {
+        return Ok(());
+    }
+    let tracked =
+        repo.get_attr_bytes(path, "filter", git2::AttrCheckFlags::FILE_THEN_INDEX)? == Some(b"lfs");
+    if !tracked && (threshold == 0 || meta.len() < threshold) {
+        // Preserve threshold-selected LFS files across truncation and
+        // read/write opens on a mount using a different threshold.
+        let Some(old) = index.get_path(path, 0) else {
+            return Ok(());
+        };
+        if !Pointer::candidate(old.file_size.into())
+            || Pointer::parse(repo.find_blob(old.id)?.content()).is_none()
+        {
+            return Ok(());
+        }
+    }
+    let file = open_regular(&full)?;
+    if Pointer::read(&file, meta.len())?.is_some() {
+        return Ok(());
+    }
+    let mut tmp = tempfile::NamedTempFile::new_in(repo.path())?;
+    let pointer = digest(&file, &mut tmp)?;
+    ensure!(pointer.size == meta.len(), "LFS file changed while staging");
+    let dest = pointer.path(repo.path());
+    fs::create_dir_all(dest.parent().unwrap())?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(&dest)?;
+    let mut text = tempfile::NamedTempFile::new_in(repo.path())?;
+    text.write_all(pointer.encode().as_bytes())?;
+    replace(text, &full)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn v1_and_legacy_are_strict() {
+        let p = Pointer {
+            oid: "a".repeat(64),
+            size: 456,
+        };
+        let text = p.encode();
+        for v in [VERSION, LEGACY] {
+            let input = text.replace(VERSION, v);
+            assert!(Pointer::candidate(input.len() as u64));
+            assert_eq!(Pointer::parse(input.as_bytes()), Some(p.clone()));
+        }
+        for bad in [
+            text.replace("sha256:", "sha1:"),
+            text.replace("aaaa", "../x"),
+            text.replace("456", "-1"),
+            text.replace("456", "9223372036854775808"),
+            format!("{text}extra\n"),
+        ] {
+            assert_eq!(Pointer::parse(bad.as_bytes()), None);
+        }
+    }
+}

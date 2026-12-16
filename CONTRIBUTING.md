@@ -13,7 +13,7 @@ make all
 
 The standard tests use disposable local repositories. They require no credentials or mount privileges. Add focused regression cases for changed behavior in the source module or `src/tests.rs`.
 
-For mount changes run `make test-mount` on a host that permits FUSE mounts. The tests in `tests/mount.rs` start the compiled executable in debug mode, verify both directions of synchronization, and check the final push on unmount. They need Git and either fusermount3 or umount. A blocked mount is an unverified integration test.
+For mount changes run `make test-mount` on a host that permits FUSE mounts. The tests in `tests/mount.rs` start the compiled executable in debug mode, verify both directions of synchronization, and check the final push on unmount. They need Git, Git LFS and either fusermount3 or umount. The LFS tests use a local bare remote, a separate Git LFS peer, historical reads, partial writes and a deliberate upload failure. A blocked mount is an unverified integration test.
 
 On macOS with macFUSE 2.9, `make test-protocol` drives the library's debug session through its channel API. It checks request decoding, inode handling, paginated directory reads and the application callbacks without a kernel mount. The hosted macOS jobs skip this check when the library is absent. A green build alone does not establish native ABI coverage. Set `GITFS_TEST_BUNDLE` to a new absolute file path to retain a verified bundle of the fixture's Git history.
 

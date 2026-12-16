@@ -122,6 +122,36 @@ script/wordpress-debug.sh "$HOME/.ssh/id_ed25519"
 
 The script leaves a new timestamped branch on your fork. Setting `GITFS_DEMO_WORK` to a new absolute directory retains both clones for the [debug run](../script/wordpress-debug.sh). That script temporarily removes the supplied key from its own private agent to interrupt synchronization, then restores it and checks the pushed file.
 
+## Git LFS
+
+Git LFS support is available in builds from this branch. The GitFS 2.0.2 release predates this feature. Install `git-lfs` alongside Git on the mounting machine. GitFS uses the Git LFS client for remote transfers. Test authentication with an ordinary clone first. Configure an SSH agent, `ssh_key` or a Git credential helper. The LFS client does not receive GitFS’s `password` option.
+
+For interoperability, commit a tracking rule from an ordinary checkout before adding large files. In the example above, unmount GitFS first, then run these commands from the peer checkout.
+
+```sh
+cd "$work/peer"
+git lfs install --local
+git lfs track '*.bin'
+git add .gitattributes
+git commit -m 'Track binary assets with Git LFS'
+git push origin main
+```
+
+Start GitFS with a fresh checkout. The default 10 MiB write limit still applies unless you raise or disable it.
+
+```sh
+gitfs "$work/remote.git" "$work/mount" \
+    -o "repo_path=$work/lfs-checkout,max_size=512,lfs_size_threshold=0"
+```
+
+A file matching `filter=lfs` uses LFS even with a zero threshold. For example, write a binary asset through `current/`. Once the worker pushes, `git -C "$work/remote.git" show main:asset.bin` displays the pointer. Reading `"$work/mount/current/asset.bin"` returns the bytes. A size threshold alone does not add rules to `.gitattributes`, so other Git clients can display pointers for those paths.
+
+GitFS recognizes three-line SHA-256 v1 pointers, including the legacy Hawser URL. It reports the payload size in both views and fetches missing data on first open. It verifies the size and SHA-256 before serving cached data. A missing or corrupt object fails the read. Set `lfs_enabled=false` to work directly with the stored Git blobs. Empty files and Git control files stay in ordinary Git.
+
+The worker writes objects to the checkout’s `.git/lfs/objects` directory and publishes them before pushing the Git branch. If transfer fails, it retries. If the mount stops before recovery, keep the checkout and its LFS directory together. After restoring access, run `git lfs push origin HEAD` in the checkout before pushing pending Git commits.
+
+**Manual uploads.** With `lfs_auto_push=false`, Git commits still travel to the remote. Other clients can encounter missing data until you upload the objects. This mode requires a persistent `repo_path`. After unmounting, run `git lfs push --all origin main` from that checkout, substituting your branch name. Use `lfs_auto_fetch=false` to read only locally cached payloads.
+
 ## Permissions and limits
 
 The default branch is `main`. Specify `-o branch=other` for another existing branch. The mount point must be an empty directory. Use `allow_root=false` for an owner-only mount. Sharing through `allow_other` or `allow_root` may require `user_allow_other` in the host's FUSE configuration.

@@ -177,7 +177,7 @@ extern "C" fn init(_: Buffer, #[cfg(target_os = "linux")] _: Buffer) -> Buffer {
     mount.cast()
 }
 
-fn call(f: impl FnOnce(&mut Filesystem) -> io::Result<c_int>) -> c_int {
+fn call(mut f: impl FnMut(&mut Filesystem) -> io::Result<c_int>) -> c_int {
     // No unwinding across the C ABI. A poisoned state fails closed.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         // The mount lives on the stack for the entire blocking fuse_main_real call.
@@ -185,11 +185,33 @@ fn call(f: impl FnOnce(&mut Filesystem) -> io::Result<c_int>) -> c_int {
         if !matches!(m.worker.get(), Some(Ok(_))) {
             return -libc::EIO;
         }
-        let Ok(mut fs) = m.state.lock() else {
-            return -libc::EIO;
-        };
-        fs.last_access = Instant::now();
-        f(&mut fs).unwrap_or_else(|e| -e.raw_os_error().unwrap_or(libc::EIO))
+        // Open and nonzero truncate can request a missing payload before
+        // making any changes. Release the mount lock for network I/O and
+        // resolve the path again in case a checkout landed during download.
+        for _ in 0..3 {
+            let Ok(mut fs) = m.state.lock() else {
+                return -libc::EIO;
+            };
+            fs.last_access = Instant::now();
+            let e = match f(&mut fs) {
+                Ok(rc) => return rc,
+                Err(e) => e,
+            };
+            let Some(missing) = e
+                .get_ref()
+                .and_then(|e| e.downcast_ref::<crate::lfs::Missing>())
+            else {
+                return -e.raw_os_error().unwrap_or(libc::EIO);
+            };
+            let root = fs.root.clone();
+            let cfg = fs.config.clone();
+            drop(fs);
+            if let Err(e) = missing.fetch(&root, &cfg) {
+                log::error!("{missing}: {e:#}");
+                return -libc::EIO;
+            }
+        }
+        -libc::EAGAIN
     }))
     .unwrap_or(-libc::EIO)
 }

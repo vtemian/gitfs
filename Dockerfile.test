@@ -1,6 +1,6 @@
 FROM rust:1-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    git openssh-client fuse3 libssl-dev pkg-config && rm -rf /var/lib/apt/lists/*
+    git git-lfs openssh-client fuse3 libssl-dev pkg-config && rm -rf /var/lib/apt/lists/*
 WORKDIR /gitfs
 COPY Cargo.toml Cargo.lock Makefile ./
 COPY src/ src/

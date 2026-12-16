@@ -26,6 +26,17 @@ On Linux, [mount -t fuse.gitfs](usage.md#linux-mount) accepts GitFS options toge
 | `hard_ignore` | Empty | Additional glob patterns separated by a vertical bar, for example `*.bak&#124;cache` |
 | `max_open_files` | -1 | Process soft file descriptor limit. -1 leaves it unchanged |
 
+## Git LFS
+
+See [Git LFS setup and recovery](usage.md#git-lfs). Transfer operations require the Git LFS client on PATH. The following options are available in source builds after 2.0.1.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `lfs_enabled` | true | Resolve LFS pointers in both views and store matching writes as pointers |
+| `lfs_size_threshold` | 100 | Select files at or above this size in MiB in addition to `filter=lfs`. Zero disables size selection. The separate `max_size` limit still applies |
+| `lfs_auto_fetch` | true | Download missing LFS payloads on demand. False limits reads to the local cache |
+| `lfs_auto_push` | true | Upload LFS objects before Git push. False requires `repo_path` and leaves object uploads to the operator |
+
 ## Synchronization and identity
 
 | Option | Default | Meaning |

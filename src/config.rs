@@ -49,6 +49,7 @@ pub struct Config {
     pub gid: u32,
     pub name: String,
     pub email: String,
+    pub lfs: crate::lfs::Options,
     pub max_size: u64,
     pub max_offset: u64,
     pub max_open_files: Option<u64>,
@@ -117,6 +118,7 @@ impl Cli {
             gid: Gid::effective().as_raw(),
             name: String::new(),
             email: String::new(),
+            lfs: crate::lfs::Options::default(),
             max_size: 10 * 1024 * 1024,
             max_offset: 0,
             max_open_files: None,
@@ -173,6 +175,10 @@ impl Cli {
                 }
                 "committer_name" | "commiter_name" => opts.name = value.into(),
                 "committer_email" | "commiter_email" => opts.email = value.into(),
+                "lfs_enabled" => opts.lfs.enabled = flag(value)?,
+                "lfs_size_threshold" => opts.lfs.threshold = size(value)?,
+                "lfs_auto_fetch" => opts.lfs.auto_fetch = flag(value)?,
+                "lfs_auto_push" => opts.lfs.auto_push = flag(value)?,
                 "max_size" => opts.max_size = size(value)?,
                 "max_offset" => opts.max_offset = size(value)?,
                 "max_open_files" => {
@@ -262,6 +268,10 @@ impl Cli {
 
 impl Config {
     pub fn prepare(&mut self) -> Result<()> {
+        ensure!(
+            !self.lfs.enabled || self.lfs.auto_push || self.repo.is_some(),
+            "lfs_auto_push=false requires a persistent repo_path to retain unpublished objects"
+        );
         self.mount = self.mount.canonicalize().context("resolving mount point")?;
         ensure!(
             self.mount.read_dir()?.next().is_none(),
@@ -328,6 +338,20 @@ mod tests {
     }
 
     #[test]
+    fn lfs_options() {
+        let defaults = config("branch=main").unwrap().lfs;
+        assert!(defaults.enabled && defaults.auto_fetch && defaults.auto_push);
+        assert_eq!(defaults.threshold, 100 * 1024 * 1024);
+        let custom = config(
+            "lfs_enabled=0,lfs_size_threshold=0.25,lfs_auto_fetch=false,lfs_auto_push=false",
+        )
+        .unwrap()
+        .lfs;
+        assert!(!custom.enabled && !custom.auto_fetch && !custom.auto_push);
+        assert_eq!(custom.threshold, 262144);
+    }
+
+    #[test]
     fn invalid_options() {
         for o in [
             "current_path=history",
@@ -340,6 +364,8 @@ mod tests {
             "metadata_timeout=-1",
             "metadata_timeout=NaN",
             "max_size=-2",
+            "lfs_size_threshold=-1",
+            "lfs_auto_push=maybe",
             "typo=bad",
             "debug=foo",
             "bad",

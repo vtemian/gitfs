@@ -270,3 +270,117 @@ fn merge_and_build(project: &Project) {
     project.exercise(&mut m);
     m.finish();
 }
+
+#[test]
+#[ignore = "requires FUSE and git-lfs"]
+fn mounted_lfs_roundtrip() {
+    use std::os::unix::fs::FileExt;
+    let project = Project::empty();
+    let peer = &project.peer;
+    git(peer, &["lfs", "install", "--local"]);
+    fs::write(
+        peer.join(".gitattributes"),
+        "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+    )
+    .unwrap();
+    let original = vec![0xab; 2 * 1024 * 1024];
+    fs::write(peer.join("asset.bin"), &original).unwrap();
+    let initial = project.publish("add LFS asset");
+    let mut m = Mounted::start(&project);
+    let path = m.mount.join("current/asset.bin");
+    m.until(|| path.is_file());
+    assert_eq!(fs::metadata(&path).unwrap().len(), original.len() as u64);
+    let day = m
+        .mount
+        .join("history")
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let snapshot = day
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("asset.bin");
+    assert_eq!(
+        fs::metadata(&snapshot).unwrap().len(),
+        original.len() as u64
+    );
+    assert_eq!(fs::read(&snapshot).unwrap(), original);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let mut edited = original.clone();
+    edited[123..126].copy_from_slice(b"new");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .write_all_at(b"new", 123)
+        .unwrap();
+    m.until(|| git(&project.remote, &["rev-parse", "main"]) != initial);
+    let pointer = git(&project.remote, &["show", "main:asset.bin"]);
+    assert!(pointer.starts_with("version https://git-lfs.github.com/spec/v1\noid sha256:"));
+    assert!(pointer.ends_with("size 2097152"));
+    project.pull(peer);
+    assert_eq!(fs::read(peer.join("asset.bin")).unwrap(), edited);
+    fs::write(peer.join("asset.bin"), b"from peer").unwrap();
+    project.publish("replace LFS payload");
+    m.until(|| fs::read(&path).as_deref().ok() == Some(b"from peer"));
+    assert_eq!(fs::read(&snapshot).unwrap(), original);
+    m.finish();
+    // A persistent checkout must also serve cached bytes with fetching disabled.
+    let mut m = Mounted::start_with_options(&project, &["-o", "lfs_auto_fetch=false"]);
+    m.until(|| path.is_file());
+    assert_eq!(fs::read(&path).unwrap(), b"from peer");
+    m.finish();
+}
+
+#[test]
+#[ignore = "requires FUSE and git-lfs"]
+fn mounted_lfs_retries_before_publishing_git_ref() {
+    use sha2::{Digest, Sha256};
+    let project = seeded_project();
+    let before = git(&project.remote, &["rev-parse", "main"]);
+    let mut m = Mounted::start_with_options(&project, &["-o", "lfs_size_threshold=0.25"]);
+    let root = m.mount.join("current");
+    m.until(|| root.join("seed").is_file());
+    // Fail only the LFS endpoint. Git fetch and push remain available.
+    git(
+        &project.checkout,
+        &["config", "lfs.url", "http://127.0.0.1:1/unreachable"],
+    );
+    git(
+        &project.checkout,
+        &["config", "lfs.transfer.maxretries", "1"],
+    );
+    let data = vec![42u8; 256 * 1024];
+    fs::write(root.join("threshold.dat"), &data).unwrap();
+    m.until(|| git(&project.checkout, &["rev-parse", "HEAD"]) != before);
+    std::thread::sleep(Duration::from_millis(550));
+    assert_eq!(git(&project.remote, &["rev-parse", "main"]), before);
+    let id = format!("{:x}", Sha256::digest(&data));
+    assert_eq!(
+        git(&project.checkout, &["show", "HEAD:threshold.dat"]),
+        format!("version https://git-lfs.github.com/spec/v1\noid sha256:{id}\nsize 262144")
+    );
+    assert_eq!(fs::read(root.join("threshold.dat")).unwrap(), data);
+    git(&project.checkout, &["config", "--unset", "lfs.url"]);
+    m.until(|| git(&project.remote, &["rev-parse", "main"]) != before);
+    assert_eq!(
+        fs::read(
+            project
+                .remote
+                .join("lfs/objects")
+                .join(&id[..2])
+                .join(&id[2..4])
+                .join(&id)
+        )
+        .unwrap(),
+        data
+    );
+    m.finish();
+}

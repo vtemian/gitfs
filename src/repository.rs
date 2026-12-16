@@ -207,6 +207,7 @@ pub fn fetch(repo: &Repository, cfg: &Config) -> Result<Oid> {
 }
 
 pub fn push(repo: &Repository, cfg: &Config) -> Result<()> {
+    crate::lfs::push(repo, cfg)?;
     let mut cb = cfg.credentials.callbacks();
     cb.push_update_reference(|_, reason| match reason {
         Some(_) => Err(Error::from_str("remote rejected update")),
@@ -293,6 +294,24 @@ impl Batch {
                 .all(|d| d.new_file().path().is_some_and(tracked)),
             "checkout has unrelated staged changes"
         );
+        // Discover the exact set before libgit2 can store any payload blobs.
+        // Include files below renamed directories and surviving hard links.
+        if cfg.lfs.enabled {
+            let mut candidates = Vec::new();
+            index.add_all(
+                ["*"],
+                IndexAddOption::FORCE,
+                Some(&mut |path, _| {
+                    if tracked(path) {
+                        candidates.push(path.to_owned());
+                    }
+                    1 // enumerate only
+                }),
+            )?;
+            for path in candidates {
+                crate::lfs::clean(repo, &index, &path, cfg.lfs.threshold)?;
+            }
+        }
         // Include tracked aliases of changed inodes, even after an unlink.
         index.update_all(["*"], Some(&mut |path, _| i32::from(!tracked(path))))?;
         // Check ignores when accepting mutations. A subsequent .gitignore edit

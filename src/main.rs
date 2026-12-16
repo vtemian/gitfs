@@ -2,6 +2,7 @@ mod config;
 mod fs;
 mod fuse;
 mod history;
+mod lfs;
 mod logging;
 mod repository;
 mod worker;
