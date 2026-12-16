@@ -1,5 +1,7 @@
 # Why scanning small files costs more through GitFS
 
+These results describe the first read optimizations through `c07aad2`. The [checkout invalidation rerun](invalidation.md) covers the subsequent Linux cache changes.
+
 On Bastion, the installed 2.2.0 package took **41.8×** as long as a plain checkout to scan 1,000 notes. The Linux read changes reduced median scan time by **22.9%** against the preceding development build with identical defaults. The remaining gap was **31.8×**. Most of the time goes into opening and checking individual files through FUSE. The reader performs no Git operations to search the text.
 
 ## Same-machine comparison
@@ -17,7 +19,7 @@ Median and nearest-rank p95 in milliseconds, lower is better. The scan reads 1,0
 
 The patch won all 24 paired scans at both cache settings. With a 10 ms cache the code change alone saved 21.5%. The single TSV read was slightly slower at defaults, up 0.19 ms in the median. The experiment includes process startup and has considerable timing variation on this shared host.
 
-**Choosing a setting.** Keep the default `metadata_timeout=0` for immediate visibility of remote checkouts. If brief stale permissions, sizes and directory entries are acceptable, try `-o metadata_timeout=0.01`. This existing option enabled the 91 ms result. The gap there was still 11.8×. For frequent full-text scans, a generated index is much faster than reopening every note.
+**Cache settings on that build.** The default `metadata_timeout=0` preserved immediate visibility of remote checkouts. Setting `-o metadata_timeout=0.01` allowed briefly stale permissions, sizes and directory entries and enabled the 91 ms result. The gap there was still 11.8×. For frequent full-text scans, a generated index is much faster than reopening every note.
 
 ## What changed
 

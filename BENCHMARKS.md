@@ -2,7 +2,7 @@
 
 [Shallow mounts and checkout reuse on Bastion](benchmarks/mounts.md) compares the development build with 2.2.0 over GitHub HTTPS and a local copy of the WordPress fork. The earlier benchmarks below cover GitFS 2.0.1 and Python.
 
-[Agent memory on Bastion](benchmarks/memory/README.md) compares GitFS 2.2.0 with a periodic Git script for handoffs, recovery, conflicts and retrieval. The [small-file follow-up](benchmarks/memory/reads.md) traces the 42× scan gap and measures the Linux read changes with caching on and off.
+[Agent memory on Bastion](benchmarks/memory/README.md) compares GitFS 2.2.0 with a periodic Git script for handoffs, recovery, conflicts and retrieval. The [small-file investigation](benchmarks/memory/reads.md) traces the 42× scan gap. [Linux checkout invalidation](benchmarks/memory/invalidation.md) reduced median read-only scan time from 248 ms to 115 ms against the preceding build.
 
 ## WordPress on Bastion
 
@@ -144,7 +144,7 @@ For every push the harness checks the new commit has exactly the preceding head 
 
 **Metadata.** Version 2.0.1 sets both FUSE entry and attribute timeouts to zero. The Python mount leaves them at libfuse defaults. The small test revisits 128 files, so it particularly rewards kernel cache hits. Rust took 195.43 ms versus 16.88 ms there. On the large fixture the corresponding medians were 152.59 ms and 112.12 ms.
 
-A follow-up build from this branch adds `metadata_timeout` in seconds from zero to one. The default remains zero because a checkout can replace paths, permissions and sizes behind the kernel's back. Applications that tolerate this delay can opt in. A new live mount test checks that remote size changes and deletes become visible after expiry.
+This earlier build added `metadata_timeout` in seconds from zero to one, with a default of zero. See the [subsequent checkout invalidation measurements](benchmarks/memory/invalidation.md) for the updated Linux read-only default.
 
 The [separate experiment](benchmarks/metadata.csv) compares the same candidate binary built with Rust 1.91.1, toggling just this option. It ran one warmup and four alternating pairs per size. The medium lookup median fell from 170.12 ms to 33.40 ms. The candidate results are excluded from all 2.0.1 comparisons. The small and medium follow-up runs overlapped some of the WordPress work. With only four pairs these ratios are exploratory.
 
