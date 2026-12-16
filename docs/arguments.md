@@ -28,7 +28,7 @@ On Linux, [mount -t fuse.gitfs](usage.md#linux-mount) accepts GitFS options toge
 
 ## Git LFS
 
-See [Git LFS setup and recovery](usage.md#git-lfs). Transfer operations require the Git LFS client on PATH. The following options are available in source builds after 2.0.1.
+See [Git LFS setup and recovery](usage.md#git-lfs). Transfer operations require the Git LFS client on PATH. These options are available starting in GitFS 2.1.0.
 
 | Option | Default | Meaning |
 | --- | --- | --- |

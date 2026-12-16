@@ -124,7 +124,7 @@ The script leaves a new timestamped branch on your fork. Setting `GITFS_DEMO_WOR
 
 ## Git LFS
 
-Git LFS support is available in builds from this branch. The GitFS 2.0.2 release predates this feature. Install `git-lfs` alongside Git on the mounting machine. GitFS uses the Git LFS client for remote transfers. Test authentication with an ordinary clone first. Configure an SSH agent, `ssh_key` or a Git credential helper. The LFS client does not receive GitFS’s `password` option.
+GitFS 2.1.0 and later use Git and `git-lfs` for LFS transfers. The Ubuntu package installs both. For other installations, make sure `git lfs version` works as the user running the mount. Test authentication with an ordinary clone first. Configure an SSH agent, `ssh_key` or a Git credential helper. The LFS client does not receive GitFS’s `password` option.
 
 For interoperability, commit a tracking rule from an ordinary checkout before adding large files. In the example above, unmount GitFS first, then run these commands from the peer checkout.
 

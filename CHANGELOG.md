@@ -5,6 +5,12 @@ All notable changes to GitFS will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.1.0 - 2026-12-16
+
+- Add [Git LFS support](docs/usage.md#git-lfs) in `current/` and `history/`. Fetch missing objects on demand and verify their size and SHA-256 before serving them.
+- Store files tracked by `filter=lfs` as pointers and upload the objects before pushing Git commits. Retry failed transfers.
+- Configure automatic transfers and a size threshold with [mount options](docs/arguments.md#git-lfs). The default 10 MiB write limit still applies. Raise `max_size` to write larger files.
+
 ## 2.0.2 - 2026-12-15
 
 - Support Linux `mount -t fuse.gitfs` with the flags supplied by `mount.fuse`. Honor read-only mounts and retain the FUSE defaults for device files and setuid bits.
