@@ -646,6 +646,41 @@ fn worker_blocks_checkout_while_writing_then_batches_and_pulls() {
 }
 
 #[test]
+fn stalled_fetch_does_not_block_local_commits() {
+    // Accept a git:// connection but withhold the remote's advertisement.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let f = fixture("merge_timeout=0.03,fetch_timeout=0.05,min_idle_times=100");
+    let url = format!("git://{}/project.git", listener.local_addr().unwrap());
+    f.fs.repo.remote_set_url("origin", &url).unwrap();
+    let state = Arc::new(Mutex::new(f.fs));
+    let worker = Worker::start(state.clone()).unwrap();
+    let mut connection = None;
+    wait_for(|| {
+        connection = listener.accept().ok();
+        connection.is_some()
+    });
+    write(
+        &mut state.lock().unwrap(),
+        "/current/during-fetch",
+        b"saved",
+    );
+    wait_for(|| exists(&state.lock().unwrap().repo, "during-fetch"));
+    assert_eq!(state.lock().unwrap().progress.network, "fetching");
+    assert!(!exists(&f.remote, "during-fetch"));
+    state
+        .lock()
+        .unwrap()
+        .repo
+        .remote_set_url("origin", f.remote.path().to_str().unwrap())
+        .unwrap();
+    drop(listener);
+    drop(connection);
+    worker.finish().unwrap();
+    assert_eq!(content(&f.remote, "during-fetch"), b"saved");
+}
+
+#[test]
 fn shutdown_flushes_open_file() {
     let f = fixture("merge_timeout=60");
     let state = Arc::new(Mutex::new(f.fs));

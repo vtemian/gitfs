@@ -1,4 +1,5 @@
 mod config;
+mod control;
 mod fs;
 mod fuse;
 mod history;
@@ -15,6 +16,9 @@ use repository::Checkout;
 use std::sync::Arc;
 
 fn run() -> Result<()> {
+    if let Some(result) = control::dispatch() {
+        return result;
+    }
     let mut cfg = Cli::parse().config()?;
     cfg.prepare()?;
     logging::init(&cfg)?;

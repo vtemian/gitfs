@@ -1,4 +1,8 @@
-use crate::{fs::Filesystem, repository};
+use crate::{
+    control::{Reply, Server},
+    fs::Filesystem,
+    repository,
+};
 use anyhow::{Context, Result, anyhow};
 use git2::{Oid, Repository};
 use std::{
@@ -12,17 +16,35 @@ use std::{
 
 pub type Shared = Arc<Mutex<Filesystem>>;
 
-fn lock(fs: &Shared) -> Result<MutexGuard<'_, Filesystem>> {
+pub(super) fn lock(fs: &Shared) -> Result<MutexGuard<'_, Filesystem>> {
     fs.lock().map_err(|_| anyhow!("filesystem lock poisoned"))
 }
 
-enum Event {
+pub struct Progress {
+    pub network: &'static str,
+    pub retry: Option<Instant>,
+    pub last_push: Option<Oid>,
+}
+
+impl Default for Progress {
+    fn default() -> Self {
+        Self {
+            network: "idle",
+            retry: None,
+            last_push: None,
+        }
+    }
+}
+
+pub(super) enum Event {
+    Sync(Option<Reply>),
     Fetched(Result<Oid>),
     Stop,
 }
 
 pub struct Worker {
     events: Sender<Event>,
+    server: Option<Server>,
     thread: JoinHandle<Result<()>>,
 }
 
@@ -30,13 +52,23 @@ impl Worker {
     pub fn start(state: Shared) -> Result<Self> {
         let (events, rx) = mpsc::channel();
         let tx = events.clone();
+        let server = Server::start(state.clone(), tx.clone())
+            .map_err(|e| {
+                log::warn!("Mount control unavailable ({e:#})");
+            })
+            .ok();
         let thread = thread::Builder::new()
             .name("gitfs-sync".into())
             .spawn(move || run(state, tx, rx))?;
-        Ok(Self { events, thread })
+        Ok(Self {
+            events,
+            server,
+            thread,
+        })
     }
 
     pub fn finish(self) -> Result<()> {
+        drop(self.server);
         let _ = self.events.send(Event::Stop);
         self.thread
             .join()
@@ -110,11 +142,17 @@ fn schedule(
     let mut last_fetch = Instant::now();
     let mut fetching = false;
     let mut pending = None;
+    let mut force = false;
+    let mut waiting = Vec::<Reply>::new();
     let mut backoff = Backoff::default();
     let mut commit_backoff = Backoff::default();
     loop {
         let mut fs = lock(state)?;
         let busy = fs.busy();
+        if busy && (force || !waiting.is_empty()) {
+            respond(&mut waiting, "ERR close writable files before syncing");
+            force = false;
+        }
         let idle = !busy && fs.last_access.elapsed() >= cfg.merge.saturating_mul(cfg.min_idle);
         let interval = if idle { cfg.idle_fetch } else { cfg.fetch };
         let mut wait = cfg.merge.min(Duration::from_secs(1));
@@ -126,37 +164,54 @@ fn schedule(
                 || cfg.merge.saturating_sub(fs.last_change.elapsed()),
                 |at| at.saturating_duration_since(Instant::now()),
             );
-            if delay.is_zero() {
+            if force || delay.is_zero() {
                 match fs.commit() {
                     Ok(()) => {
                         commit_backoff = Backoff::default();
                         committed = true;
                     }
-                    Err(err) => commit_backoff.failed(err),
+                    Err(err) => {
+                        commit_backoff.failed(err);
+                        respond(&mut waiting, "ERR local commit failed");
+                        force = false;
+                    }
                 }
             } else {
                 wait = wait.min(delay);
             }
         }
         let ready = !busy && fs.batch.is_empty();
+        fs.progress.retry = commit_backoff.retry.into_iter().chain(backoff.retry).min();
         drop(fs);
         if !fetching {
             let delay = backoff.retry.map_or_else(
                 || interval.saturating_sub(last_fetch.elapsed()),
                 |at| at.saturating_duration_since(Instant::now()),
             );
-            if (committed && backoff.retry.is_none())
+            if force
+                || (committed && backoff.retry.is_none())
                 || (delay.is_zero() && !(ready && pending.is_some()))
             {
+                lock(state)?.progress.network = "fetching";
                 fetch.send(())?;
+                force = false;
                 fetching = true;
                 pending = None;
                 backoff.retry = None;
             } else if ready && let Some(tip) = pending.take() {
                 match apply(state, network, tip) {
-                    Ok(true) => backoff = Backoff::default(),
+                    Ok(true) => {
+                        backoff = Backoff::default();
+                        respond(&mut waiting, "OK synchronized");
+                    }
                     Ok(false) => pending = Some(tip),
-                    Err(err) => backoff.failed(err),
+                    Err(err) => {
+                        backoff.failed(err);
+                        respond(
+                            &mut waiting,
+                            "ERR integration or push failed, retry scheduled",
+                        );
+                    }
                 }
                 continue;
             } else {
@@ -165,16 +220,36 @@ fn schedule(
         }
         match rx.recv_timeout(wait) {
             Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            Ok(Event::Sync(reply)) => {
+                if let Some(reply) = reply {
+                    waiting.push(reply);
+                }
+                force = true;
+            }
             Ok(Event::Fetched(result)) => {
+                lock(state)?.progress.network = "idle";
                 fetching = false;
                 last_fetch = Instant::now();
+                // A manual request that arrived mid-fetch needs a new poll.
+                if force {
+                    continue;
+                }
                 match result {
                     Ok(tip) => pending = Some(tip),
-                    Err(err) => backoff.failed(err),
+                    Err(err) => {
+                        backoff.failed(err);
+                        respond(&mut waiting, "ERR fetch failed, retry scheduled");
+                    }
                 }
             }
             Err(RecvTimeoutError::Timeout) => (),
         }
+    }
+}
+
+fn respond(waiting: &mut Vec<Reply>, message: &str) {
+    for reply in waiting.drain(..) {
+        reply.send(message);
     }
 }
 
@@ -184,10 +259,16 @@ fn apply(state: &Shared, network: &Repository, upstream: Oid) -> Result<bool> {
         return Ok(false);
     }
     let push = fs.integrate(upstream)?;
-    let cfg = fs.config.clone();
-    drop(fs);
     if push {
-        repository::push(network, &cfg)?;
+        let cfg = fs.config.clone();
+        let head = fs.repo.head()?.peel_to_commit()?.id();
+        fs.progress.network = "pushing";
+        drop(fs);
+        let result = repository::push(network, &cfg);
+        let mut fs = lock(state)?;
+        fs.progress.network = "idle";
+        result?;
+        fs.progress.last_push = Some(head);
     }
     Ok(true)
 }

@@ -251,6 +251,10 @@ impl Batch {
         }
     }
 
+    pub fn paths(&self) -> impl Iterator<Item = &PathBuf> {
+        self.paths.iter()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.paths.is_empty()
     }

@@ -82,6 +82,7 @@ pub struct Filesystem {
     handles: HashMap<u64, Handle>,
     next: u64,
     pub batch: Batch,
+    pub progress: crate::worker::Progress,
     pub last_change: Instant,
     pub last_access: Instant,
 }
@@ -110,6 +111,7 @@ impl Filesystem {
             handles: HashMap::new(),
             next: 1,
             batch: Batch::default(),
+            progress: Default::default(),
             last_change: Instant::now(),
             last_access: Instant::now(),
         };
@@ -127,10 +129,35 @@ impl Filesystem {
         Ok(())
     }
 
+    pub fn pending_paths(&self) -> usize {
+        let open = self.handles.values().filter_map(|h| match h {
+            Handle::Working {
+                path,
+                dirty: Some(_),
+                ..
+            } => Some(path),
+            _ => None,
+        });
+        self.batch
+            .paths()
+            .chain(open)
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+    }
+
+    pub fn writers(&self) -> impl Iterator<Item = &Path> {
+        self.handles.values().filter_map(|h| match h {
+            Handle::Working {
+                path,
+                writable: true,
+                ..
+            } => Some(path.as_path()),
+            _ => None,
+        })
+    }
+
     pub fn busy(&self) -> bool {
-        self.handles
-            .values()
-            .any(|h| matches!(h, Handle::Working { writable: true, .. }))
+        self.writers().next().is_some()
     }
 
     pub fn commit(&mut self) -> anyhow::Result<()> {

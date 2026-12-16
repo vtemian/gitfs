@@ -384,3 +384,117 @@ fn mounted_lfs_retries_before_publishing_git_ref() {
     );
     m.finish();
 }
+
+fn control(project: &Project, args: &[&str], success: bool) -> String {
+    let output = Command::new(BIN)
+        .args(args)
+        .arg(&project.mount)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.success(), success, "{output:?}");
+    String::from_utf8(if success {
+        output.stdout
+    } else {
+        output.stderr
+    })
+    .unwrap()
+}
+
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
+fn status_observes_fetch_during_writes_and_sync_waits_for_push() {
+    use std::io::Write;
+    let project = seeded_project();
+    let mut m =
+        Mounted::start_with_options(&project, &["-o", "merge_timeout=60,idle_fetch_timeout=60"]);
+    let current = m.mount.join("current");
+    let seed = current.join("seed");
+    m.until(|| seed.is_file());
+    let mut file = fs::File::create(current.join("local")).unwrap();
+    file.write_all(b"first").unwrap();
+    fs::write(project.peer.join("seed"), b"peer").unwrap();
+    project.publish("peer change");
+    let incoming = git(&project.remote, &["rev-parse", "main"]);
+    m.until(|| {
+        file.write_all(b".").unwrap();
+        control(&project, &["status"], true).contains(&incoming)
+    });
+    let status = Command::new(BIN)
+        .current_dir(&current)
+        .arg("status")
+        .output()
+        .unwrap();
+    assert!(status.status.success());
+    let status = String::from_utf8(status.stdout).unwrap();
+    for field in ["Pending paths: 1", "Open writers: 1", "1 behind"] {
+        assert!(status.contains(field), "{status}");
+    }
+    assert!(control(&project, &["sync", "--wait"], false).contains("close writable files"));
+    assert_eq!(fs::read(&seed).unwrap(), b"before");
+    assert_eq!(git(&project.remote, &["rev-parse", "main"]), incoming);
+    drop(file);
+    m.until(|| control(&project, &["status"], true).contains("Open writers: 0"));
+    assert_eq!(
+        control(&project, &["sync", "--wait"], true).trim(),
+        "synchronized"
+    );
+    assert_eq!(fs::read(&seed).unwrap(), b"peer");
+    let tip = git(&project.remote, &["rev-parse", "main"]);
+    assert_eq!(git(&project.remote, &["show", "main:seed"]), "peer");
+    assert_eq!(
+        git(&project.remote, &["show", "main:local"]),
+        fs::read_to_string(current.join("local")).unwrap()
+    );
+    let status = control(&project, &["status"], true);
+    for field in [
+        "Pending paths: 0",
+        "0 ahead, 0 behind",
+        &format!("Last push: {tip}"),
+    ] {
+        assert!(status.contains(field), "{status}");
+    }
+    m.finish();
+    assert!(control(&project, &["status"], false).contains("no GitFS control socket"));
+}
+
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
+fn explicit_sync_reports_failure_and_can_retry_offline_commit() {
+    let project = seeded_project();
+    let mut m = Mounted::start_with_options(
+        &project,
+        &[
+            "-o",
+            "merge_timeout=60,fetch_timeout=60,idle_fetch_timeout=60",
+        ],
+    );
+    let seed = m.mount.join("current/seed");
+    m.until(|| seed.is_file());
+    let backup = project.remote.with_extension("offline");
+    fs::rename(&project.remote, &backup).unwrap();
+    fs::write(&seed, b"saved offline").unwrap();
+    m.until(|| control(&project, &["status"], true).contains("Open writers: 0"));
+    assert!(control(&project, &["sync", "--wait"], false).contains("fetch failed"));
+    assert_eq!(
+        git(&project.checkout, &["show", "HEAD:seed"]),
+        "saved offline"
+    );
+    assert_eq!(git(&backup, &["show", "main:seed"]), "before");
+    let status = control(&project, &["status"], true);
+    assert!(
+        status.contains("1 ahead") && !status.contains("Retry: none"),
+        "{status}"
+    );
+    fs::rename(backup, &project.remote).unwrap();
+    assert_eq!(control(&project, &["sync"], true).trim(), "sync requested");
+    m.until(|| git(&project.remote, &["show", "main:seed"]) == "saved offline");
+    fs::write(project.peer.join("extra"), b"external").unwrap();
+    project.pull(&project.peer);
+    project.publish("extra");
+    control(&project, &["sync", "--wait"], true);
+    assert_eq!(
+        fs::read(m.mount.join("current/extra")).unwrap(),
+        b"external"
+    );
+    m.finish();
+}
