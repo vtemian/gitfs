@@ -1,7 +1,7 @@
 //! Use Git for shallow transfers. libgit2 1.7 can drop .git/shallow on
 //! an incremental fetch, leaving missing parents on the next mount.
 //! libgit2 still populates the working tree, keeping LFS pointers intact.
-use crate::config::Config;
+use crate::{config::Config, diagnostic::Issue};
 use anyhow::{Context, Result, ensure};
 use git2::{Repository, build::CheckoutBuilder};
 use std::{
@@ -33,7 +33,7 @@ fn git(cfg: &Config) -> Result<Command> {
         .args(["-c", "gc.auto=0"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     if !cfg.credentials.ssh_user.is_empty() || cfg.credentials.ssh_key.is_some() {
         let mut ssh = String::from("ssh -o BatchMode=yes");
         if !cfg.credentials.ssh_user.is_empty() {
@@ -82,16 +82,16 @@ pub fn clone(cfg: &Config, path: &Path) -> Result<Repository> {
     if cfg.depth > 0 {
         cmd.arg("--depth").arg(cfg.depth.to_string());
     }
-    let status = cmd
+    let output = cmd
         .arg("--")
         .arg(&cfg.remote)
         .arg(path)
-        .status()
+        .output()
         .context("starting git clone for shallow repository")?;
-    ensure!(
-        status.success(),
-        "shallow clone failed, check repository, branch and credentials"
-    );
+    if !output.status.success() {
+        return Err(Issue::output("shallow clone", &output.stderr))
+            .with_context(|| format!("could not clone branch {}", cfg.branch));
+    }
     let repo = Repository::open(path)?;
     repo.checkout_head(Some(CheckoutBuilder::new().force()))?;
     Ok(repo)
@@ -103,7 +103,7 @@ pub fn fetch(repo: &Repository, cfg: &Config, spec: &str) -> Result<bool> {
     }
     // Keep the original shallow boundary. Reapplying --depth here would
     // disconnect local work from new upstream commits.
-    let status = git(cfg)?
+    let output = git(cfg)?
         .current_dir(repo.workdir().context("missing checkout")?)
         .args([
             "fetch",
@@ -112,11 +112,10 @@ pub fn fetch(repo: &Repository, cfg: &Config, spec: &str) -> Result<bool> {
             "origin",
             spec,
         ])
-        .status()
+        .output()
         .context("starting git fetch for shallow checkout")?;
-    ensure!(
-        status.success(),
-        "fetch failed, check the remote, branch and credentials"
-    );
+    if !output.status.success() {
+        return Err(Issue::output("fetch", &output.stderr).into());
+    }
     Ok(true)
 }

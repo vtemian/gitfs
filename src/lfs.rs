@@ -10,7 +10,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use crate::config::Config;
+use crate::{config::Config, diagnostic::Issue};
 
 #[derive(Clone)]
 pub struct Options {
@@ -141,18 +141,24 @@ fn transfer(cmd: &mut Command, input: Option<&str>) -> Result<()> {
     if input.is_some() {
         cmd.stdin(Stdio::piped());
     }
-    let mut child = cmd.spawn().context("starting Git LFS")?;
+    let action = if input.is_some() {
+        "Git LFS download"
+    } else {
+        "Git LFS upload"
+    };
+    let mut child = cmd
+        .stderr(Stdio::piped())
+        .spawn()
+        .context(Issue(action, "check that git and git-lfs are installed"))?;
     let wrote = if let Some(data) = input {
         child.stdin.take().unwrap().write_all(data.as_bytes())
     } else {
         Ok(())
     };
-    let status = child.wait()?;
-    // stderr can include credentials or signed transfer URLs.
-    ensure!(
-        status.success(),
-        "Git LFS transfer failed ({status}), check git-lfs and remote access"
-    );
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        return Err(Issue::output(action, &output.stderr).into());
+    }
     wrote?;
     Ok(())
 }

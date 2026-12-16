@@ -12,7 +12,10 @@ use git2::{
     build::{CheckoutBuilder, RepoBuilder},
 };
 
-use crate::config::{Config, Credentials};
+use crate::{
+    config::{Config, Credentials},
+    diagnostic::Issue,
+};
 
 impl Credentials {
     fn callbacks(&self) -> RemoteCallbacks<'_> {
@@ -220,14 +223,8 @@ fn clone_branch(cfg: &Config, path: &Path) -> Result<Repository> {
         .branch(&cfg.branch)
         .fetch_options(opts)
         .clone(&cfg.remote, path)
-        .map_err(|e| {
-            anyhow::anyhow!(
-                "could not clone branch {} ({:?}, {:?}), check the remote, branch and credentials",
-                cfg.branch,
-                e.class(),
-                e.code()
-            )
-        })
+        .map_err(|e| Issue::git("clone", &e))
+        .with_context(|| format!("could not clone branch {}", cfg.branch))
 }
 
 pub fn fetch(repo: &Repository, cfg: &Config) -> Result<Oid> {
@@ -240,7 +237,7 @@ pub fn fetch(repo: &Repository, cfg: &Config) -> Result<Oid> {
     }
     repo.find_remote("origin")?
         .fetch(&[&spec], Some(&mut opts), None)
-        .map_err(|e| anyhow::anyhow!("fetch failed ({:?}, {:?})", e.class(), e.code()))?;
+        .map_err(|e| Issue::git("fetch", &e))?;
     Ok(repo.refname_to_id(&reference)?)
 }
 
@@ -256,7 +253,7 @@ pub fn push(repo: &Repository, cfg: &Config) -> Result<()> {
     let name = format!("refs/heads/{}", cfg.branch);
     repo.find_remote("origin")?
         .push(&[&format!("{name}:{name}")], Some(&mut opts))
-        .map_err(|e| anyhow::anyhow!("push failed ({:?}, {:?})", e.class(), e.code()))?;
+        .map_err(|e| Issue::git("push", &e))?;
     log::info!("Pushed {}", cfg.branch);
     Ok(())
 }
@@ -453,8 +450,10 @@ pub fn integrate(repo: &Repository, cfg: &Config, upstream: Oid) -> Result<bool>
     let target = if ahead == 0 {
         upstream
     } else {
-        repo.merge_base(local.id(), upstream)
-            .context("unrelated histories")?;
+        repo.merge_base(local.id(), upstream).context(Issue(
+            "integration",
+            "no common ancestor, check for rewritten history or use a deeper clone",
+        ))?;
         let tree = repo.find_tree(merge_tree(repo, &local, &remote)?)?;
         let sig = Signature::now(&cfg.name, &cfg.email)?;
         let msg = format!("Merge origin/{} into {}", cfg.branch, cfg.branch);

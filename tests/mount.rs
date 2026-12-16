@@ -360,7 +360,16 @@ fn mounted_lfs_retries_before_publishing_git_ref() {
     let data = vec![42u8; 256 * 1024];
     fs::write(root.join("threshold.dat"), &data).unwrap();
     m.until(|| git(&project.checkout, &["rev-parse", "HEAD"]) != before);
-    std::thread::sleep(Duration::from_millis(550));
+    let failed = control(&project, &["sync", "--wait"], false);
+    assert!(
+        failed.contains("Git LFS upload failed") && failed.contains("retry in"),
+        "{failed}"
+    );
+    let status = control(&project, &["status"], true);
+    assert!(
+        status.contains("Last error: Git LFS upload failed") && !status.contains("127.0.0.1"),
+        "{status}"
+    );
     assert_eq!(git(&project.remote, &["rev-parse", "main"]), before);
     let id = format!("{:x}", Sha256::digest(&data));
     assert_eq!(
@@ -474,7 +483,12 @@ fn explicit_sync_reports_failure_and_can_retry_offline_commit() {
     fs::rename(&project.remote, &backup).unwrap();
     fs::write(&seed, b"saved offline").unwrap();
     m.until(|| control(&project, &["status"], true).contains("Open writers: 0"));
-    assert!(control(&project, &["sync", "--wait"], false).contains("fetch failed"));
+    let error = control(&project, &["sync", "--wait"], false);
+    assert!(
+        error.contains("fetch failed") && error.contains("retry in"),
+        "{error}"
+    );
+    assert!(control(&project, &["status"], true).contains("Last error: fetch failed"));
     assert_eq!(
         git(&project.checkout, &["show", "HEAD:seed"]),
         "saved offline"
@@ -492,6 +506,7 @@ fn explicit_sync_reports_failure_and_can_retry_offline_commit() {
     project.pull(&project.peer);
     project.publish("extra");
     control(&project, &["sync", "--wait"], true);
+    assert!(control(&project, &["status"], true).contains("Last error: none"));
     assert_eq!(
         fs::read(m.mount.join("current/extra")).unwrap(),
         b"external"

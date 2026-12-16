@@ -1,6 +1,7 @@
 mod cache;
 mod config;
 mod control;
+mod diagnostic;
 mod fs;
 mod fuse;
 mod history;

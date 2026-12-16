@@ -241,8 +241,11 @@ fn status(state: &Shared) -> Result<String> {
     } else {
         "full"
     };
+    let failure = progress
+        .error
+        .map_or_else(|| "none".into(), |issue| issue.to_string());
     Ok(format!(
-        "Branch: {branch}\nLocal: {local}\nOrigin: {remote} ({ahead} ahead, {behind} behind)\nPending paths: {}\nOpen writers: {}\nNetwork: {}\nRetry: {retry}\nLast push: {last_push}\nCheckout: {storage} ({})\nHistory: {history}",
+        "Branch: {branch}\nLocal: {local}\nOrigin: {remote} ({ahead} ahead, {behind} behind)\nPending paths: {}\nOpen writers: {}\nNetwork: {}\nRetry: {retry}\nLast push: {last_push}\nCheckout: {storage} ({})\nHistory: {history}\nLast error: {failure}",
         fs.pending_paths(),
         fs.writers().count(),
         progress.network,

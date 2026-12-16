@@ -1,5 +1,6 @@
 use crate::{
     control::{Reply, Server},
+    diagnostic::Issue,
     fs::Filesystem,
     repository,
 };
@@ -24,6 +25,7 @@ pub struct Progress {
     pub network: &'static str,
     pub retry: Option<Instant>,
     pub last_push: Option<Oid>,
+    pub error: Option<Issue>,
 }
 
 impl Default for Progress {
@@ -32,6 +34,7 @@ impl Default for Progress {
             network: "idle",
             retry: None,
             last_push: None,
+            error: None,
         }
     }
 }
@@ -122,11 +125,24 @@ struct Backoff {
 }
 
 impl Backoff {
-    fn failed(&mut self, err: anyhow::Error) {
+    fn failed(
+        &mut self,
+        err: anyhow::Error,
+        fallback: Issue,
+        progress: &mut Progress,
+        waiting: &mut Vec<Reply>,
+    ) {
         let delay = Duration::from_secs(1 << self.failures.min(5));
         self.failures = self.failures.saturating_add(1);
-        log::error!("Sync failed ({err:#}), retrying in {delay:?}");
+        let issue = Issue::sync(&err, fallback);
+        log::error!("{issue}, retrying in {delay:?}");
         self.retry = Some(Instant::now() + delay);
+        progress.retry = self.retry;
+        progress.error = Some(issue);
+        respond(
+            waiting,
+            &format!("ERR {issue} (retry in {}s)", delay.as_secs()),
+        );
     }
 }
 
@@ -174,8 +190,15 @@ fn schedule(
                         refresh = true;
                     }
                     Err(err) => {
-                        commit_backoff.failed(err);
-                        respond(&mut waiting, "ERR local commit failed");
+                        commit_backoff.failed(
+                            err,
+                            Issue(
+                                "local commit",
+                                "check disk space, permissions and unrelated staged changes",
+                            ),
+                            &mut fs.progress,
+                            &mut waiting,
+                        );
                         force = false;
                     }
                 }
@@ -206,14 +229,23 @@ fn schedule(
                 match apply(state, network, tip) {
                     Ok(true) => {
                         backoff = Backoff::default();
+                        {
+                            let mut fs = lock(state)?;
+                            fs.progress.error = None;
+                            fs.progress.retry = None;
+                        }
                         respond(&mut waiting, "OK synchronized");
                     }
                     Ok(false) => pending = Some(tip),
                     Err(err) => {
-                        backoff.failed(err);
-                        respond(
+                        backoff.failed(
+                            err,
+                            Issue(
+                                "integration",
+                                "check the checkout for conflicts or unrelated local edits",
+                            ),
+                            &mut lock(state)?.progress,
                             &mut waiting,
-                            "ERR integration or push failed, retry scheduled",
                         );
                     }
                 }
@@ -242,8 +274,12 @@ fn schedule(
                     Ok(_) if refresh => continue,
                     Ok(tip) => pending = Some(tip),
                     Err(err) => {
-                        backoff.failed(err);
-                        respond(&mut waiting, "ERR fetch failed, retry scheduled");
+                        backoff.failed(
+                            err,
+                            Issue("fetch", "check the remote, branch and network access"),
+                            &mut lock(state)?.progress,
+                            &mut waiting,
+                        );
                     }
                 }
             }
@@ -272,7 +308,12 @@ fn apply(state: &Shared, network: &Repository, upstream: Oid) -> Result<bool> {
         let result = repository::push(network, &cfg);
         let mut fs = lock(state)?;
         fs.progress.network = "idle";
-        result?;
+        result.map_err(|err| {
+            Issue::sync(
+                &err,
+                Issue("push", "check write access and branch protection"),
+            )
+        })?;
         fs.progress.last_push = Some(head);
     }
     Ok(true)
