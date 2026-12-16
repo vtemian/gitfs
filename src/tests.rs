@@ -424,7 +424,7 @@ fn explicit_clone_reserves_an_empty_checkout_and_unlocks_on_error() {
     reservation.try_lock().unwrap();
     assert!(Checkout::clone(&cfg).is_err());
     assert!(path.read_dir().unwrap().next().is_none());
-    drop(reservation);
+    reservation.unlock().unwrap();
     cfg.branch = "missing".into();
     assert!(Checkout::clone(&cfg).is_err());
     cfg.branch = "main".into();

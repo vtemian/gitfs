@@ -54,6 +54,17 @@ impl Credentials {
     }
 }
 
+// A concurrently spawned child can briefly inherit a copy of the directory
+// descriptor. Explicitly unlock at the end of clone, including error paths,
+// so the next attempt need not wait for the child's exec or exit.
+struct Reservation(std::fs::File);
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// A checkout survives abnormal termination. Removing it is an explicit last step,
 /// only after the worker reports that all local work is on the remote.
 pub struct Checkout {
@@ -111,7 +122,7 @@ impl Checkout {
     pub fn clone(cfg: &Config) -> Result<(Self, Repository)> {
         // Lock the directory itself before checking for an existing checkout.
         // libgit2 needs an empty destination, so a lock file cannot live in it yet.
-        let reservation;
+        let _reservation;
         let path = if let Some(path) = &cfg.repo {
             ensure!(!path.starts_with(&cfg.mount), "checkout inside mount point");
             std::fs::create_dir_all(path)?;
@@ -120,8 +131,9 @@ impl Checkout {
                 !cfg.mount.starts_with(&path) && !path.starts_with(&cfg.mount),
                 "checkout and mount point must not overlap"
             );
-            reservation = std::fs::File::open(&path)?;
-            reservation.try_lock().context("repo_path already in use")?;
+            let directory = std::fs::File::open(&path)?;
+            directory.try_lock().context("repo_path already in use")?;
+            _reservation = Reservation(directory);
             if path.read_dir()?.next().is_some() {
                 return Self::reopen(path, cfg);
             }
@@ -432,6 +444,20 @@ pub fn integrate(repo: &Repository, cfg: &Config, upstream: Oid) -> Result<bool>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clone_reservation_unlocks_with_an_inherited_descriptor() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = std::fs::File::open(dir.path()).unwrap();
+        file.try_lock().unwrap();
+        let _inherited = file.try_clone().unwrap();
+        let next = std::fs::File::open(dir.path()).unwrap();
+        let reservation = Reservation(file);
+        assert!(next.try_lock().is_err());
+        drop(reservation);
+        next.try_lock().unwrap();
+    }
+
     #[test]
     fn temporary_cleanup_checks_for_uncommitted_and_unpushed_data() {
         let f = crate::tests::fixture("");
