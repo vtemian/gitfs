@@ -83,6 +83,17 @@ struct Host {
 }
 impl Host {
     fn start(remote: &Path, name: &str, fuse: bool, read_only: bool) -> Self {
+        Self::start_with(remote, name, fuse.then_some("gitfs"), read_only, "")
+    }
+
+    fn start_with(
+        remote: &Path,
+        name: &str,
+        binary: Option<&str>,
+        read_only: bool,
+        extra: &str,
+    ) -> Self {
+        let fuse = binary.is_some();
         let dir = remote.parent().unwrap().join(name);
         let mount = dir.join("mnt");
         let sandbox = dir.join("sandbox");
@@ -93,7 +104,7 @@ impl Host {
         let log = File::create(dir.join("host.log")).unwrap();
         let mut cmd;
         let view;
-        if fuse {
+        if let Some(binary) = binary {
             view = mount.join("current/memory");
             let mode = if read_only { "ro" } else { "rw" };
             let interval = env::var("INTERVAL").unwrap();
@@ -101,8 +112,8 @@ impl Host {
                 format!(
                 "{mode},branch=main,allow_other,user=nobody,group=nogroup,foreground=true,log=-,\
                  sentry_dsn=,merge_timeout={interval},fetch_timeout={interval},\
-                 idle_fetch_timeout={interval},repo_path={}",checkout.display());
-            cmd = Command::new("gitfs");
+                 idle_fetch_timeout={interval},repo_path={}{extra}",checkout.display());
+            cmd = Command::new(binary);
             cmd.arg(remote).arg(&mount).args(["-o", &opts]);
         } else {
             git(
@@ -378,8 +389,11 @@ fn main() {
     if args.first().is_some_and(|s| s == "idle") {
         return idle(&root);
     }
-    if args.first().is_some_and(|s| s == "search") {
-        return search(&root);
+    if args
+        .first()
+        .is_some_and(|s| s == "search" || s == "compare")
+    {
+        return search(&root, &args);
     }
     let manual = args.first().is_some_and(|s| s == "flush");
     if manual {
@@ -445,7 +459,7 @@ fn idle(root: &Path) {
 }
 
 // Warm reads through a fresh, unprivileged process for every request.
-fn search(root: &Path) {
+fn search(root: &Path, args: &[String]) {
     env::set_var("INTERVAL", "60");
     let seed = root.join("seed");
     let archive = seed.join("memory/archive");
@@ -470,18 +484,40 @@ fn search(root: &Path) {
     fs::write(seed.join("memory/archive.tsv"), ledger).unwrap();
     git(&seed, &["add", "memory/archive", "memory/archive.tsv"]);
     git(&seed, &["commit", "-qm", "Archive 1000 case notes"]);
+    let (variants, rounds) = match args {
+        [cmd] if cmd == "search" => (vec![("gitfs", Some("gitfs"), ""), ("git", None, "")], 10),
+        [cmd, before, after] if cmd == "compare" => {
+            assert!(Path::new(before).is_absolute() && Path::new(after).is_absolute());
+            let ttl = ",metadata_timeout=0.01";
+            (
+                vec![
+                    ("git", None, ""),
+                    ("package", Some("/usr/bin/gitfs"), ""),
+                    ("before", Some(before.as_str()), ""),
+                    ("after", Some(after.as_str()), ""),
+                    ("before-10ms", Some(before.as_str()), ttl),
+                    ("after-10ms", Some(after.as_str()), ttl),
+                ],
+                24,
+            )
+        }
+        _ => panic!("expected search or compare /absolute/before /absolute/after"),
+    };
     let mut readers = Vec::new();
-    for engine in ["gitfs", "git"] {
+    for (engine, binary, extra) in variants {
         let remote = remote(root, &format!("search-{engine}"));
         readers.push((
             engine,
-            Host::start(&remote, "reader", engine == "gitfs", true),
+            Host::start_with(&remote, "reader", binary, true, extra),
         ));
     }
     println!("round,engine,recall_ms,scan_ms,ledger_ms,bytes,hits");
-    for i in 0..=10 {
-        for j in 0..2 {
-            let (engine, reader) = &readers[(i + j) % 2];
+    let n = readers.len();
+    for i in 0..=rounds {
+        for j in 0..n {
+            // Rotate the starting point and reverse each full cycle.
+            let step = if (i / n) % 2 == 0 { j } else { n - j };
+            let (engine, reader) = &readers[(i + step) % n];
             let t = Instant::now();
             reader.recall(SEED);
             let recall = elapsed(t);
