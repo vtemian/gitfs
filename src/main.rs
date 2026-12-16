@@ -6,6 +6,7 @@ mod history;
 mod lfs;
 mod logging;
 mod repository;
+mod shallow;
 mod worker;
 
 use anyhow::{Context, Result};

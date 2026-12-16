@@ -498,3 +498,47 @@ fn explicit_sync_reports_failure_and_can_retry_offline_commit() {
     );
     m.finish();
 }
+
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
+fn shallow_mount_pushes_and_remounts_after_upstream_advances() {
+    let project = seeded_project();
+    fs::write(project.peer.join("seed"), "two").unwrap();
+    let boundary = project.publish("second");
+    let opts = ["-o", "depth=1,merge_timeout=60"];
+    let mut m = Mounted::start_with_options(&project, &opts);
+    let current = m.mount.join("current");
+    let history = m.mount.join("history");
+    m.until(|| current.join("seed").is_file());
+    let snapshots: Vec<_> = history
+        .read_dir()
+        .unwrap()
+        .flat_map(|day| day.unwrap().path().read_dir().unwrap())
+        .collect();
+    assert_eq!(snapshots.len(), 1);
+    let snapshot = snapshots.into_iter().next().unwrap().unwrap().path();
+    assert!(
+        snapshot
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .ends_with(&boundary[..10])
+    );
+    fs::write(current.join("local"), "saved").unwrap();
+    fs::write(project.peer.join("seed"), "three").unwrap();
+    project.publish("third");
+    control(&project, &["sync", "--wait"], true);
+    assert_eq!(git(&project.remote, &["show", "main:local"]), "saved");
+    assert_eq!(fs::read(current.join("seed")).unwrap(), b"three");
+    assert_eq!(fs::read(snapshot.join("seed")).unwrap(), b"two");
+    m.finish();
+    project.pull(&project.peer);
+    fs::write(project.peer.join("seed"), "four").unwrap();
+    project.publish("fourth");
+    let mut m = Mounted::start_with_options(&project, &opts);
+    m.until(|| current.join("seed").is_file());
+    assert_eq!(fs::read(current.join("seed")).unwrap(), b"four");
+    assert_eq!(fs::read(snapshot.join("seed")).unwrap(), b"two");
+    m.finish();
+}

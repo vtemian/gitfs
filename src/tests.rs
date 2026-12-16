@@ -1303,3 +1303,59 @@ fn lfs_disabled_exposes_literal_pointers_and_never_filters() {
         assert_eq!(read(fs, path), text);
     }
 }
+
+#[test]
+fn shallow_checkout_merges_new_commits_without_losing_the_boundary() {
+    let f = fixture("");
+    upstream(&f.remote, &[("file", Some(b"second"))]);
+    let tip = upstream(&f.remote, &[("file", Some(b"third"))]);
+    let mut cfg = (*f.fs.config).clone();
+    cfg.depth = 2;
+    cfg.repo = Some(f._tmp.path().join("shallow"));
+    let (checkout, repo) = Checkout::clone(&cfg).unwrap();
+    assert!(repo.is_shallow());
+    let mut fs = Filesystem::new(repo, Arc::new(cfg.clone())).unwrap();
+    let day = fs.list("/history".as_ref()).unwrap().pop().unwrap();
+    let day = Path::new("/history").join(day);
+    assert_eq!(fs.list(&day).unwrap().len(), 2);
+    write(&mut fs, "/current/local", b"unpublished");
+    fs.commit().unwrap();
+    upstream(&f.remote, &[("file", Some(b"fourth"))]);
+    let other = upstream(&f.remote, &[("file", Some(b"fifth"))]);
+    assert_eq!(fetch(&fs.repo, &cfg).unwrap(), other);
+    assert!(fs.integrate(other).unwrap());
+    push(&fs.repo, &cfg).unwrap();
+    assert_eq!(content(&f.remote, "local"), b"unpublished");
+    assert_eq!(content(&f.remote, "file"), b"fifth");
+    assert!(
+        f.remote
+            .graph_descendant_of(f.remote.head().unwrap().target().unwrap(), tip)
+            .unwrap()
+    );
+    drop(fs);
+    checkout.clean().unwrap();
+    let (checkout, repo) = Checkout::clone(&cfg).unwrap();
+    assert!(repo.is_shallow());
+    drop((repo, checkout));
+    cfg.depth = 1;
+    assert!(Checkout::clone(&cfg).is_err());
+}
+
+#[test]
+fn mounting_a_shallow_local_source_keeps_its_boundary() {
+    let f = fixture("");
+    upstream(&f.remote, &[("file", Some(b"next"))]);
+    let mut cfg = (*f.fs.config).clone();
+    cfg.depth = 1;
+    cfg.repo = Some(f._tmp.path().join("partial"));
+    let (checkout, repo) = Checkout::clone(&cfg).unwrap();
+    assert!(repo.is_shallow());
+    cfg.remote = checkout.path.to_str().unwrap().into();
+    cfg.repo = Some(f._tmp.path().join("copy"));
+    cfg.depth = 0;
+    let (_checkout, repo) = Checkout::clone(&cfg).unwrap();
+    assert!(repo.is_shallow());
+    let mut fs = Filesystem::new(repo, Arc::new(cfg)).unwrap();
+    let old = snapshot(&mut fs, "/history");
+    assert_eq!(fs.list(old.parent().unwrap()).unwrap().len(), 1);
+}

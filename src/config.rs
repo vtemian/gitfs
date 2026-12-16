@@ -41,6 +41,7 @@ pub struct Config {
     pub remote: String,
     pub mount: PathBuf,
     pub repo: Option<PathBuf>,
+    pub depth: i32,
     pub branch: String,
     pub current: String,
     pub history: String,
@@ -110,6 +111,7 @@ impl Cli {
             remote: self.remote_url,
             mount: self.mount_point,
             repo: None,
+            depth: 0,
             branch: "main".into(),
             current: "current".into(),
             history: "history".into(),
@@ -154,6 +156,15 @@ impl Cli {
                 continue;
             };
             match key {
+                "depth" => {
+                    opts.depth = value
+                        .parse()
+                        .context("depth must be a nonnegative integer")?;
+                    ensure!(
+                        (0..i32::MAX).contains(&opts.depth),
+                        "depth must be between 0 and 2147483646"
+                    );
+                }
                 "repo_path" => opts.repo = Some(std::path::absolute(value)?),
                 "branch" => opts.branch = value.into(),
                 "current_path" => opts.current = value.into(),
@@ -358,6 +369,9 @@ mod tests {
             "current_path=../x",
             "history_path=/",
             "branch=..",
+            "depth=-1",
+            "depth=2147483647",
+            "depth=1.5",
             "fetch_timeout=0",
             "merge_timeout=NaN",
             "metadata_timeout=1.1",

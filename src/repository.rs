@@ -98,6 +98,14 @@ impl Checkout {
                 && repo.head()?.shorthand() == Some(&cfg.branch),
             "repo_path belongs to another branch or remote"
         );
+        let depth = match repo.config()?.get_i32("gitfs.depth") {
+            Err(e) if e.code() == git2::ErrorCode::NotFound => 0,
+            value => value?,
+        };
+        ensure!(
+            depth == cfg.depth,
+            "repo_path was created with depth={depth}, use a separate checkout for a different depth"
+        );
         ensure!(
             Self::clean_and_synced(&repo)?,
             "repo_path contains unsynchronized work, recover it before remounting"
@@ -165,24 +173,18 @@ impl Checkout {
             cfg.branch,
             checkout.path.display()
         );
-        let mut opts = FetchOptions::new();
-        opts.remote_callbacks(cfg.credentials.callbacks());
-        let repo = RepoBuilder::new()
-            .branch(&cfg.branch)
-            .fetch_options(opts)
-            .clone(&cfg.remote, &checkout.path)
-            .map_err(|e| {
+        let repo = match clone_branch(cfg, &checkout.path) {
+            Ok(repo) => repo,
+            Err(e) => {
                 if checkout.temporary {
                     let _ = std::fs::remove_dir_all(&checkout.path);
                 }
-                // Transport messages can contain a password from the URL.
-                anyhow::anyhow!(
-                    "could not clone branch {} ({:?}, {:?})",
-                    cfg.branch,
-                    e.class(),
-                    e.code()
-                )
-            })?;
+                return Err(e);
+            }
+        };
+        if cfg.depth > 0 {
+            repo.config()?.set_i32("gitfs.depth", cfg.depth)?;
+        }
         ensure!(repo.head()?.is_branch(), "expected a checked-out branch");
         if !checkout.temporary {
             let lock = std::fs::File::create_new(repo.path().join("gitfs.lock"))?;
@@ -207,11 +209,34 @@ impl Checkout {
     }
 }
 
+fn clone_branch(cfg: &Config, path: &Path) -> Result<Repository> {
+    if crate::shallow::needs_git(cfg) {
+        return crate::shallow::clone(cfg, path);
+    }
+    let mut opts = FetchOptions::new();
+    opts.remote_callbacks(cfg.credentials.callbacks());
+    RepoBuilder::new()
+        .branch(&cfg.branch)
+        .fetch_options(opts)
+        .clone(&cfg.remote, path)
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "could not clone branch {} ({:?}, {:?}), check the remote, branch and credentials",
+                cfg.branch,
+                e.class(),
+                e.code()
+            )
+        })
+}
+
 pub fn fetch(repo: &Repository, cfg: &Config) -> Result<Oid> {
     let mut opts = FetchOptions::new();
     opts.remote_callbacks(cfg.credentials.callbacks());
     let reference = format!("refs/remotes/origin/{}", cfg.branch);
     let spec = format!("+refs/heads/{}:{reference}", cfg.branch);
+    if crate::shallow::fetch(repo, cfg, &spec)? {
+        return Ok(repo.refname_to_id(&reference)?);
+    }
     repo.find_remote("origin")?
         .fetch(&[&spec], Some(&mut opts), None)
         .map_err(|e| anyhow::anyhow!("fetch failed ({:?}, {:?})", e.class(), e.code()))?;
