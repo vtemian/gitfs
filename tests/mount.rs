@@ -55,10 +55,25 @@ impl Mounted {
         #[cfg(target_os = "linux")]
         let mut command = Command::new("fusermount3");
         #[cfg(target_os = "linux")]
-        command.arg("-u");
+        command.arg("-u").env("LC_ALL", "C");
         #[cfg(target_os = "macos")]
         let mut command = Command::new("umount");
         let output = command.arg(&self.mount).output()?;
+        // Parallel tests sometimes see a transient EBUSY just after closing
+        // the last reader. Still require a normal unmount.
+        #[cfg(target_os = "linux")]
+        let output = {
+            let start = Instant::now();
+            let mut output = output;
+            while !output.status.success()
+                && String::from_utf8_lossy(&output.stderr).contains("Device or resource busy")
+                && start.elapsed() < Duration::from_millis(500)
+            {
+                thread::sleep(Duration::from_millis(20));
+                output = command.output()?;
+            }
+            output
+        };
         if !output.status.success() {
             return Err(std::io::Error::other(format!(
                 "{command:?} failed ({}): {}",
