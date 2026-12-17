@@ -7,12 +7,16 @@ work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
 cp Cargo.toml Cargo.lock "$work/"
 ln -s "$PWD/src" "$work/src"
-cp benchmarks/memory/index_host.rs "$work/"
+cp benchmarks/memory/index_host.rs benchmarks/memory/index/cpu.rs "$work/"
 cat >>"$work/Cargo.toml" <<'TOML'
 
 [[bin]]
 name = "git-index-host"
 path = "index_host.rs"
+
+[[bin]]
+name = "index-cpu"
+path = "cpu.rs"
 TOML
 cargo build --manifest-path "$work/Cargo.toml" --target-dir "${CARGO_TARGET_DIR:-"$PWD/target"}" \
-    --locked --release --bin git-index-host
+    --locked --release --bin "${1:-git-index-host}"
