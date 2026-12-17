@@ -324,6 +324,23 @@ mod tests {
     }
 
     #[test]
+    fn index_path_matches_only_the_configured_directory() {
+        for (opts, path) in [
+            ("current_path=/,search_index=.", "/"),
+            ("current_path=/,search_index=sub", "/sub"),
+            ("current_path=live,search_index=sub", "/live/sub"),
+        ] {
+            let mut f = crate::tests::fixture(&format!("ro,{opts}"));
+            let fs = &mut f.fs;
+            fs::create_dir(fs.root.join("sub")).unwrap();
+            assert!(fs.search(Path::new(path), 0, "missing").is_ok());
+            for wrong in ["/history", "/subdir", "/live", "/live/../sub", "/current"] {
+                assert!(fs.search(Path::new(wrong), 0, "missing").is_err());
+            }
+        }
+    }
+
+    #[test]
     fn visibility_and_limits() {
         let mut f = crate::tests::fixture("ro,search_index=.");
         let fs = &mut f.fs;

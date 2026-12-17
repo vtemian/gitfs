@@ -127,6 +127,8 @@ pub struct Filesystem {
     #[cfg(target_os = "linux")]
     index: Option<crate::search::Index>,
     #[cfg(target_os = "linux")]
+    index_path: Option<PathBuf>,
+    #[cfg(target_os = "linux")]
     directories: DirectoryCache,
     #[cfg(target_os = "linux")]
     listed: indexmap::IndexMap<PathBuf, Instant>,
@@ -154,6 +156,16 @@ impl Filesystem {
             keep_pages: false,
             root,
             repo,
+            // Config validates each component and excludes the history
+            // overlay. FUSE supplies normalized absolute callback paths.
+            #[cfg(target_os = "linux")]
+            index_path: config.search_index.as_ref().map(|dir| {
+                let mut path = Path::new("/").join(&config.current);
+                if !dir.as_os_str().is_empty() {
+                    path.push(dir);
+                }
+                path
+            }),
             config,
             history,
             lfs: crate::lfs::Cache::default(),
@@ -422,7 +434,7 @@ impl Filesystem {
         let Some(dir) = &self.config.search_index else {
             return Err(errno(libc::ENOSYS));
         };
-        if self.view(path)? != View::Current(dir) {
+        if self.index_path.as_ref().map(|p| p.as_os_str()) != Some(path.as_os_str()) {
             return Err(errno(libc::ENODATA));
         }
         // Every mounted file has this owner. Directory read permission
