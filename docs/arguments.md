@@ -77,7 +77,7 @@ printf '%s\n' 'escalate to payments' 'close after retry' |
   sudo gitfs search --stdin notes/current/memory/archive
 ```
 
-The client opens the indexed directory once. Every line triggers a fresh lookup, including after checkout. LF and CRLF are accepted. EOF closes the client. A blank, invalid or oversized query or a failed lookup ends the process with a nonzero status and a diagnostic on stderr. Use a single command-line query for text that contains a newline. Close the process before unmounting and reopen it if you replace the indexed directory itself.
+The client opens the indexed directory once. Every line reaches the mounted filesystem for a permission check and a lookup against the current index. LF and CRLF are accepted. EOF closes the client. A blank, invalid or oversized query or a failed lookup ends the process with a nonzero status and a diagnostic on stderr. Use a single command-line query for text that contains a newline. Close the process before unmounting and reopen it if you replace the indexed directory itself.
 
 For a dedicated Linux mount where one agent waits for each reply, try `-o ro,search_index=memory/archive,singlethread`. This runs all FUSE callbacks on one thread. The sync and control workers remain separate. Keep the default worker pool on shared mounts or when reading LFS objects. A slow read or download in single-thread mode blocks other filesystem requests on that mount.
 
@@ -97,6 +97,7 @@ names = json.loads(os.getxattr("/memory/archive", "user.gitfs.search." + query))
 * Queries take 1–237 UTF-8 bytes without NUL. The JSON result is limited to 64 KiB. Narrow the query if it overflows. Queries are visible in attribute names and may appear in tracing or debug logs.
 * The directory can contain up to 4,096 entries, including skipped entries. The index build can read up to 8 MiB of file contents, including binary files. Exceeding either limit fails the query. Results are never silently truncated.
 * The first query builds a private in-memory index under the filesystem lock. A large build can delay other requests. The text, names and lookup tables live until invalidation or unmount. No index file enters the checkout or Git history.
+* The mount keeps up to four successful queries and their JSON answers in RAM, including empty results. A repeated query can reuse an answer after the usual path and ownership checks. At most 256 KiB of answer data is retained per index. A checkout affecting the indexed directory clears these answers before the next lookup.
 * The next query refreshes edited notes after a checkout. Membership changes, failed checkouts and unavailable change tracking can trigger a full rebuild. An ordinary poll without changes retains the index when change tracking is available. Use `gitfs sync --wait` on the host for an immediate refresh from upstream. Direct edits to the private backing tree bypass checkout notifications.
 
 ## Git LFS
