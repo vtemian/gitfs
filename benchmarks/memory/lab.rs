@@ -392,7 +392,7 @@ fn main() {
     if args.first().is_some_and(|s| {
         matches!(
             s.as_str(),
-            "search" | "compare" | "trace" | "reuse" | "fresh" | "listing"
+            "search" | "compare" | "trace" | "checkout" | "reuse" | "fresh" | "listing"
         )
     }) {
         return search(&root, &args);
@@ -493,7 +493,11 @@ fn fresh(root: &Path, before: &str, after: &str, expected: &[String]) {
     }
 }
 
-// Separate back-to-back reuse from scans that miss the one-second timeout.
+// Compare immediate repeats with scans on either side of the retention limit.
+fn delay() -> Duration {
+    Duration::from_millis(env::var("DELAY_MS").map_or(1200, |s| s.parse().unwrap()))
+}
+
 fn reuse(root: &Path, before: &str, after: &str, expected: &[String], list_only: bool) {
     let mut hosts = [("before", before), ("after", after)].map(|(name, binary)| {
         (
@@ -522,13 +526,24 @@ fn reuse(root: &Path, before: &str, after: &str, expected: &[String], list_only:
     } else {
         ("bytes,hits", "1024000,10")
     };
-    println!("round,engine,expired_ms,repeat_ms,{columns}");
-    for i in 0..=12 {
-        sleep(Duration::from_millis(1200));
+    let wait = delay();
+    let rounds = if wait >= Duration::from_secs(30) {
+        4
+    } else {
+        12
+    };
+    println!("round,engine,delay_ms,delayed_ms,repeat_ms,{columns}");
+    for i in 0..=rounds {
+        if i != 0 {
+            sleep(wait);
+        }
         for (engine, reader) in &hosts {
-            let expired = measure(reader);
+            let delayed = measure(reader);
             let repeat = measure(reader);
-            println!("{i},{engine},{expired:.3},{repeat:.3},{result}");
+            println!(
+                "{i},{engine},{},{delayed:.3},{repeat:.3},{result}",
+                if i == 0 { 0 } else { wait.as_millis() }
+            );
         }
         hosts.reverse();
     }
@@ -537,8 +552,30 @@ fn reuse(root: &Path, before: &str, after: &str, expected: &[String], list_only:
     }
 }
 
+// A same-size edit changes the result set without changing the byte count.
+fn update_note(remote: &Path, binary: &str, reader: &Host) {
+    let dir = remote.parent().unwrap();
+    git(dir, &["clone", "-q", "remote.git", "peer"]);
+    let peer = dir.join("peer");
+    let file = "memory/archive/case-0000.md";
+    let body = "# case-0000\nDecision: escalate to payments\n";
+    let text = format!("{body:1023}\n");
+    fs::write(peer.join(file), &text).unwrap();
+    git(&peer, &["commit", "-qam", "Escalate case 0000"]);
+    git(&peer, &["push", "-q", "origin", "HEAD:main"]);
+    assert_eq!(
+        git(remote, &["show", &format!("main:{file}")]),
+        text.trim_end_matches('\n')
+    );
+    check(
+        Command::new(binary)
+            .args(["sync", "--wait"])
+            .arg(reader.dir.join("mnt")),
+    );
+}
+
 // Count requests separately so FUSE debug logging never enters timing runs.
-fn trace(root: &Path, before: &str, after: &str, expected: &[String]) {
+fn trace(root: &Path, before: &str, after: &str, expected: &[String], checkout: bool) {
     println!("engine,pass,lookup,getattr,open,read,flush,readdir,readdirplus");
     for (name, binary) in [("before", before), ("after", after)] {
         let remote = remote(root, name);
@@ -557,11 +594,22 @@ fn trace(root: &Path, before: &str, after: &str, expected: &[String]) {
             .map(|op| log.matches(&format!("opcode: {op} (")).count())
         };
         let mut last = counts();
-        for pass in ["first", "repeat", "expired"] {
-            if pass == "expired" {
-                sleep(Duration::from_millis(1200));
+        let delayed = format!("after_{}ms", delay().as_millis());
+        let mut hits = expected.to_vec();
+        let passes = ["first", "repeat"]
+            .into_iter()
+            .chain(checkout.then_some("checkout"))
+            .chain([delayed.as_str()]);
+        for pass in passes {
+            if pass == "checkout" {
+                update_note(&remote, binary, &reader);
+                hits.insert(0, "case-0000".into());
+                last = counts();
             }
-            verified_scan(&reader, expected);
+            if pass == delayed {
+                sleep(delay());
+            }
+            verified_scan(&reader, &hits);
             let now = counts();
             let [lookup, getattr, open, read, flush, list, plus] =
                 [0, 1, 2, 3, 4, 5, 6].map(|i| now[i] - last[i]);
@@ -582,7 +630,14 @@ fn trace(root: &Path, before: &str, after: &str, expected: &[String]) {
 
 // Warm reads through a fresh, unprivileged process for every request.
 fn search(root: &Path, args: &[String]) {
-    env::set_var("INTERVAL", "60");
+    env::set_var(
+        "INTERVAL",
+        if delay() >= Duration::from_secs(30) {
+            "300"
+        } else {
+            "60"
+        },
+    );
     let seed = root.join("seed");
     let archive = seed.join("memory/archive");
     fs::create_dir(&archive).unwrap();
@@ -611,7 +666,9 @@ fn search(root: &Path, args: &[String]) {
         [cmd, before, after] if cmd == "reuse" || cmd == "listing" => {
             return reuse(root, before, after, &expected, cmd == "listing")
         }
-        [cmd, before, after] if cmd == "trace" => return trace(root, before, after, &expected),
+        [cmd, before, after] if cmd == "trace" || cmd == "checkout" => {
+            return trace(root, before, after, &expected, cmd == "checkout")
+        }
         [cmd] if cmd == "search" => (vec![("gitfs", Some("gitfs"), ""), ("git", None, "")], 10),
         [cmd, before, after] if cmd == "compare" => {
             assert!(Path::new(before).is_absolute() && Path::new(after).is_absolute());
