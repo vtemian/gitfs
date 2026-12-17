@@ -89,6 +89,7 @@ impl Api {
         }
         // Match the fuse_main_real sequence. No worker exists until init
         // runs inside the loop, after daemonization.
+        let can_stop = can_install_termination_handler();
         let rc = unsafe {
             if (self.mount)(fuse, path.as_ptr()) != 0 {
                 4
@@ -99,9 +100,13 @@ impl Api {
                 } else if (self.signals)(session) != 0 {
                     6
                 } else {
-                    let active = Arc::new(Mutex::new(Some(Live { fuse, session })));
+                    let active = Arc::new(Mutex::new(Some(Live {
+                        fuse,
+                        session,
+                        loop_thread: libc::pthread_self(),
+                    })));
                     if !cfg.attribute_timeout().is_zero() {
-                        mount.entries = self.entries.and_then(|api| api.install(session));
+                        mount.entries = self.entries.and_then(|api| api.install(session, can_stop));
                     }
                     let notify =
                         notifier(active.clone(), self.invalidate, cfg, mount.entries.clone());
@@ -122,9 +127,24 @@ impl Api {
     }
 }
 
+// libfuse only installs its handler for a signal with default disposition.
+// Check the loop thread before installation, not an INIT thread (which
+// normally has termination signals blocked).
+fn can_install_termination_handler() -> bool {
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        let mut mask: libc::sigset_t = std::mem::zeroed();
+        libc::sigaction(libc::SIGTERM, ptr::null(), &mut action) == 0
+            && action.sa_sigaction == libc::SIG_DFL
+            && libc::pthread_sigmask(libc::SIG_BLOCK, ptr::null(), &mut mask) == 0
+            && libc::sigismember(&mask, libc::SIGTERM) == 0
+    }
+}
+
 struct Live {
     fuse: Buffer,
     session: Buffer,
+    loop_thread: libc::pthread_t,
 }
 // Only notifications use these pointers on the worker thread. The loop
 // owner revokes both under the same mutex before tearing down libfuse.
@@ -151,7 +171,7 @@ fn notifier(
             let rc = {
                 let guard = active.lock().unwrap();
                 let Some(live) = guard.as_ref() else {
-                    return false;
+                    return Ok(false);
                 };
                 if entries.is_some() {
                     match Entries::invalidate(live, invalidate, &name) {
@@ -168,6 +188,18 @@ fn notifier(
             match rc {
                 0 => sent += 1,
                 n if n == -libc::ENOENT => (),
+                n if entries.is_some_and(|api| api.zero_open()) => {
+                    // Linux cannot restore OPEN once it has accepted ENOSYS.
+                    // A metadata timeout cannot evict stale data pages. Stop
+                    // this read-only session via libfuse's installed handler,
+                    // targeting the loop thread blocked in sem_wait.
+                    let guard = active.lock().unwrap();
+                    if let Some(live) = guard.as_ref() {
+                        log::error!("inode invalidation failed ({n}), stopping read-only mount");
+                        unsafe { libc::pthread_kill(live.loop_thread, libc::SIGTERM) };
+                    }
+                    return Err(crate::fs::InvalidationFailure);
+                }
                 _ => failure = Some(rc),
             }
         }
@@ -184,7 +216,7 @@ fn notifier(
                 };
                 let guard = active.lock().unwrap();
                 let Some(live) = guard.as_ref() else {
-                    return false;
+                    return Ok(false);
                 };
                 match api.expire(live, id, child) {
                     0 => expired += 1,
@@ -200,6 +232,6 @@ fn notifier(
         log::debug!(
             "Invalidated {sent} of {count} checkout paths, expired {expired} directory entries"
         );
-        failure.is_none()
+        Ok(failure.is_none())
     })
 }

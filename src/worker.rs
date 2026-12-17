@@ -237,6 +237,13 @@ fn schedule(
                         respond(&mut waiting, "OK synchronized");
                     }
                     Ok(false) => pending = Some(tip),
+                    Err(err) if err.is::<crate::fs::InvalidationFailure>() => {
+                        respond(
+                            &mut waiting,
+                            &format!("ERR {}", crate::fs::InvalidationFailure),
+                        );
+                        return Err(err);
+                    }
                     Err(err) => {
                         backoff.failed(
                             err,
@@ -314,7 +321,7 @@ fn apply(state: &Shared, network: &Repository, upstream: Oid) -> Result<bool> {
         // The kernel may need to finish a callback before it can invalidate
         // an inode. Never hold the callback lock across a notification.
         drop(fs);
-        let invalidated = notify(paths);
+        let invalidated = notify(paths)?;
         fs = lock(state)?;
         fs.keep_pages = reuse && invalidated;
     }

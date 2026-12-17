@@ -257,11 +257,12 @@ fn check_replaced_pages(name: &str) {
         )
         .unwrap();
     }
-    let old = vec![b'a'; 3 * 4096 + 13];
+    // Span multiple kernel reads, including a partial final page.
+    let old: Vec<_> = (0..2 * 1024 * 1024 + 13).map(|i| (i % 251) as u8).collect();
     let new = vec![b'b'; old.len()];
     let peer = project.peer.join(name);
     fs::write(&peer, &old).unwrap();
-    project.publish("multi-page file");
+    let initial = project.publish("multi-page file");
     let mut m = Mounted::start_with_options(
         &project,
         &["-o", "ro,fetch_timeout=60,idle_fetch_timeout=60"],
@@ -270,6 +271,23 @@ fn check_replaced_pages(name: &str) {
     m.until(|| path.is_file());
     let stable = fs::File::open(m.mount.join("current/seed")).unwrap();
     let held = fs::File::open(&path).unwrap();
+    held.sync_all().unwrap();
+    let snapshot = fs::read_dir(m.mount.join("history"))
+        .unwrap()
+        .flat_map(|day| fs::read_dir(day.unwrap().path()).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .ends_with(&initial[..10])
+        })
+        .unwrap()
+        .join(name);
+    let mut part = [0; 8192];
+    held.read_exact_at(&mut part, 65531).unwrap();
+    assert_eq!(part, old[65531..65531 + part.len()]);
+    assert!(fs::read(&snapshot).unwrap() == old);
     fs::write(peer, &new).unwrap();
     project.publish("same size replacement");
     for _ in 0..2 {
@@ -285,6 +303,7 @@ fn check_replaced_pages(name: &str) {
     for _ in 0..2 {
         assert!(fs::read(&path).unwrap() == new);
     }
+    assert!(fs::read(&snapshot).unwrap() == old);
     assert_eq!(std::io::read_to_string(stable).unwrap(), "before");
     drop(held);
     m.finish();

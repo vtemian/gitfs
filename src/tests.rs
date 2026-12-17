@@ -635,7 +635,7 @@ fn worker_suspends_page_reuse_until_successful_invalidation() {
             let error = fs.read(id, &mut [0], 0).unwrap_err();
             assert_eq!(error.raw_os_error(), Some(libc::ESTALE));
             sent.send(()).unwrap();
-            success
+            Ok(success)
         }));
         upstream(&f.remote, &[("file", Some(b"replaced"))]);
         let worker = Worker::start(state.clone()).unwrap();

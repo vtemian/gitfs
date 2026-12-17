@@ -37,9 +37,11 @@ The development build also caches existing names when the kernel supports FUSE e
 
 On little-endian Linux, read-only mounts with entry expiry enabled also reuse file pages across opens. The kernel can keep pages past the metadata timeout until checkout invalidates them or memory pressure evicts them. Set `-o ro,metadata_timeout=0` to opt out. Writable mounts do not request page reuse, even with a positive timeout.
 
-During checkout, GitFS pauses reuse and retires open readers for changed working files, including Git LFS payloads. This prevents a reader from putting obsolete bytes back into the shared cache. If a read or file stat returns `ESTALE`, reopen the path. Unchanged readers and historical snapshots stay open. A notification failure disables reuse for the rest of the mount.
+On these read-only mounts, GitFS also uses Linux's zero-message opens when the kernel supports them and libfuse can handle termination signals. After the first open, Linux skips per-file open and release requests. On a page miss GitFS reads by path, so a Git LFS download or a backing file error can occur on first read. A descriptor held across checkout can see the new version or return an error if its path disappears. Use `history/` to pin a specific version.
 
-If entry expiry is unavailable, Linux keeps checking names on every lookup. If inode notifications are unavailable too, Linux disables metadata caching. A failed notification is logged and the worker waits for the configured timeout before completing sync. Writable mounts still default to zero. Changes made directly to the backing checkout bypass GitFS and its notifications.
+GitFS drops its last read handle before changing the checkout. If Linux still sends open requests, GitFS pauses page reuse and retires affected readers during checkout. Reopen the path if a read or stat returns `ESTALE`. A failed inode notification disables reuse for the rest of that mount. With zero-message opens, Linux cannot resume sending open requests. An inode notification failure therefore fails sync and stops the read-only mount to prevent stale reads. Remount to resume.
+
+If entry expiry is unavailable, Linux keeps checking names on every lookup. If inode notifications are unavailable too, Linux disables metadata caching. A failed name expiry is logged and the worker waits for the configured timeout before completing sync. Writable mounts still default to zero. Changes made directly to the backing checkout bypass GitFS and its notifications.
 
 GitFS 2.2.0 and macOS default to zero and cache both names and attributes when given a positive timeout. Changes may remain stale until that timeout expires on those versions.
 

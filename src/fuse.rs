@@ -179,14 +179,13 @@ extern "C" fn init(_conn: Buffer, #[cfg(target_os = "linux")] cfg: Buffer) -> Bu
     let mount = unsafe { (*fuse_get_context()).private_data.cast::<Mount>() };
     let m = unsafe { &*mount };
     #[cfg(target_os = "linux")]
-    if let Some(entries) = &m.entries {
-        unsafe { entries.init(_conn, cfg) };
-        #[cfg(target_endian = "little")]
-        if entries.enabled()
-            && let Ok(mut fs) = m.state.lock()
-        {
-            fs.keep_pages = fs.config.read_only() && fs.invalidate.is_some();
-        }
+    if let Some(entries) = &m.entries
+        && let Ok(mut fs) = m.state.lock()
+    {
+        let reuse =
+            cfg!(target_endian = "little") && fs.config.read_only() && fs.invalidate.is_some();
+        unsafe { entries.init(_conn, cfg, reuse) };
+        fs.keep_pages = reuse && entries.enabled() && !entries.zero_open();
     }
     let _ = m.worker.set(Worker::start(m.state.clone()));
     mount.cast()
@@ -200,7 +199,7 @@ fn call(mut f: impl FnMut(&mut Filesystem) -> io::Result<c_int>) -> c_int {
         if !matches!(m.worker.get(), Some(Ok(_))) {
             return -libc::EIO;
         }
-        // Open and nonzero truncate can request a missing payload before
+        // Open, read and nonzero truncate can request a missing payload before
         // making any changes. Release the mount lock for network I/O and
         // resolve the path again in case a checkout landed during download.
         for _ in 0..3 {
@@ -413,7 +412,20 @@ extern "C" fn mknod(p: Name, mode: mode_t, _: dev_t) -> c_int {
     })
 }
 
+#[cfg(target_os = "linux")]
+fn zero_open() -> bool {
+    // Called only inside a libfuse callback, while Mount is live.
+    let m = unsafe { &*(*fuse_get_context()).private_data.cast::<Mount>() };
+    m.entries.as_ref().is_some_and(|e| e.zero_open())
+}
+
 extern "C" fn open(p: Name, fi: Info) -> c_int {
+    // Linux treats ENOSYS as a mount-wide handshake. All subsequent
+    // reads have fh=0 and the kernel retains pages across opens.
+    #[cfg(target_os = "linux")]
+    if zero_open() {
+        return -libc::ENOSYS;
+    }
     call(|fs| {
         let fi = unsafe { &mut *fi };
         fi.fh = fs.open(&path(p), fi.flags, None)?;
@@ -441,13 +453,17 @@ extern "C" fn create(p: Name, mode: mode_t, fi: Info) -> c_int {
     })
 }
 
-extern "C" fn read(_: Name, buf: *mut c_char, len: usize, off: off_t, fi: Info) -> c_int {
+extern "C" fn read(_p: Name, buf: *mut c_char, len: usize, off: off_t, fi: Info) -> c_int {
     if len == 0 {
         return 0;
     }
     call(|fs| {
         // FUSE owns the request buffer and the associated file-info record.
         let dst = unsafe { slice::from_raw_parts_mut(buf.cast(), len) };
+        #[cfg(target_os = "linux")]
+        if zero_open() {
+            return Ok(fs.read_path(&path(_p), dst, offset(off)?)? as c_int);
+        }
         Ok(fs.read(unsafe { (*fi).fh }, dst, offset(off)?)? as c_int)
     })
 }
@@ -467,12 +483,22 @@ extern "C" fn release(_: Name, fi: Info) -> c_int {
     })
 }
 extern "C" fn flush(_: Name, fi: Info) -> c_int {
+    // With no OPEN reply we cannot set noflush. Linux remembers ENOSYS
+    // independently for FLUSH, which is a no-op on a read-only mount.
+    #[cfg(target_os = "linux")]
+    if zero_open() {
+        return -libc::ENOSYS;
+    }
     call(|fs| {
         fs.flush(unsafe { (*fi).fh }, false, false)?;
         Ok(0)
     })
 }
 extern "C" fn fsync(_: Name, datasync: c_int, fi: Info) -> c_int {
+    #[cfg(target_os = "linux")]
+    if zero_open() {
+        return 0;
+    }
     call(|fs| {
         fs.flush(unsafe { (*fi).fh }, true, datasync != 0)?;
         Ok(0)

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Skip per-file FUSE open and close requests on read-only Linux mounts with zero-message open support. Git LFS downloads and backing file errors can now occur on the first read.
 - Reuse kernel file pages across opens on supported read-only Linux mounts. A checkout invalidates changed files, including Git LFS objects. Reopen a changed file if an existing reader receives `ESTALE`.
 - Cache existing directory entries on supported Linux mounts and expire changed names during checkout. Keep checking names on every lookup when the kernel or libfuse lacks entry expiry support.
 

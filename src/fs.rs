@@ -71,7 +71,19 @@ enum Handle {
     Stale,
 }
 
-pub type Invalidate = Arc<dyn Fn(std::collections::HashSet<PathBuf>) -> bool + Send + Sync>;
+#[derive(Debug)]
+pub struct InvalidationFailure;
+
+impl std::fmt::Display for InvalidationFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("inode invalidation failed, remount the read-only filesystem")
+    }
+}
+impl std::error::Error for InvalidationFailure {}
+
+pub type Invalidate = Arc<
+    dyn Fn(std::collections::HashSet<PathBuf>) -> Result<bool, InvalidationFailure> + Send + Sync,
+>;
 
 pub struct Filesystem {
     pub invalidate: Option<Invalidate>,
@@ -85,6 +97,8 @@ pub struct Filesystem {
     hard_ignore: Vec<glob::Pattern>,
     submodules: Vec<PathBuf>,
     handles: HashMap<u64, Handle>,
+    #[cfg(target_os = "linux")]
+    reader: Option<(PathBuf, Handle)>,
     next: u64,
     pub batch: Batch,
     pub progress: crate::worker::Progress,
@@ -117,6 +131,8 @@ impl Filesystem {
             mounted: chrono::Local::now().timestamp(),
             handles: HashMap::new(),
             next: 1,
+            #[cfg(target_os = "linux")]
+            reader: None,
             batch: Batch::default(),
             progress: Default::default(),
             last_change: Instant::now(),
@@ -182,6 +198,8 @@ impl Filesystem {
         upstream: git2::Oid,
         changed: Option<&mut std::collections::HashSet<PathBuf>>,
     ) -> anyhow::Result<bool> {
+        #[cfg(target_os = "linux")]
+        self.reader.take();
         let push = repository::integrate(&self.repo, &self.config, upstream, changed)?;
         self.history.refresh(&self.repo)?;
         self.update_submodules()?;
@@ -393,6 +411,14 @@ impl Filesystem {
     }
 
     pub fn open(&mut self, path: &Path, flags: i32, create: Option<u32>) -> io::Result<u64> {
+        let handle = self.open_handle(path, flags, create)?;
+        let id = self.next;
+        self.next += 1;
+        self.handles.insert(id, handle);
+        Ok(id)
+    }
+
+    fn open_handle(&mut self, path: &Path, flags: i32, create: Option<u32>) -> io::Result<Handle> {
         let access = flags & libc::O_ACCMODE;
         let writable = access != libc::O_RDONLY
             || create.is_some()
@@ -472,14 +498,32 @@ impl Filesystem {
                 }
             }
         };
-        let id = self.next;
-        self.next += 1;
-        self.handles.insert(id, handle);
-        Ok(id)
+        Ok(handle)
+    }
+
+    // Zero-message opens have no corresponding RELEASE. Keep at most one
+    // multi-request reader to avoid expanding a whole snapshot per chunk.
+    // Checkout discards it under the same lock before changing the tree.
+    #[cfg(target_os = "linux")]
+    pub fn read_path(&mut self, path: &Path, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+        let handle = match self.reader.take() {
+            Some((p, handle)) if p == path => handle,
+            _ => self.open_handle(path, libc::O_RDONLY, None)?,
+        };
+        let size = Self::read_handle(&handle, buf, offset)?;
+        if size == buf.len() {
+            self.reader = Some((path.to_owned(), handle));
+        }
+        Ok(size)
     }
 
     pub fn read(&self, id: u64, buf: &mut [u8], offset: u64) -> io::Result<usize> {
-        match self.handles.get(&id).ok_or_else(|| errno(libc::EBADF))? {
+        let handle = self.handles.get(&id).ok_or_else(|| errno(libc::EBADF))?;
+        Self::read_handle(handle, buf, offset)
+    }
+
+    fn read_handle(handle: &Handle, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+        match handle {
             Handle::Working { file, .. } | Handle::Object(file, _) => file.read_at(buf, offset),
             Handle::Stale => Err(errno(libc::ESTALE)),
             Handle::Snapshot(data) => {

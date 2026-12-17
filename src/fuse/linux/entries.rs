@@ -33,7 +33,7 @@ impl Api {
         })
     }
 
-    pub(super) fn install(self, session: Buffer) -> Option<Arc<Entries>> {
+    pub(super) fn install(self, session: Buffer, can_stop: bool) -> Option<Arc<Entries>> {
         let io = Io {
             writev,
             read,
@@ -48,7 +48,9 @@ impl Api {
         }
         Some(Arc::new(Entries {
             expire: self.expire,
+            can_stop,
             enabled: AtomicBool::new(false),
+            zero_open: AtomicBool::new(false),
         }))
     }
 }
@@ -106,19 +108,34 @@ struct Options {
 
 pub(crate) struct Entries {
     expire: Expire,
+    can_stop: bool,
     enabled: AtomicBool,
+    zero_open: AtomicBool,
 }
 
 impl Entries {
-    pub(crate) unsafe fn init(&self, conn: Buffer, cfg: Buffer) {
+    pub(crate) unsafe fn init(&self, conn: Buffer, cfg: Buffer, read_only: bool) {
         let conn = unsafe { &*conn.cast::<Connection>() };
         let cfg = unsafe { &mut *cfg.cast::<Options>() };
         const FUSE_CAP_EXPIRE_ONLY: u32 = 1 << 26;
+        const FUSE_CAP_NO_OPEN_SUPPORT: u32 = 1 << 17;
         if conn.major == 7 && conn.minor >= 38 && conn.capable & FUSE_CAP_EXPIRE_ONLY != 0 {
             cfg.entry_timeout = cfg.attr_timeout;
             self.enabled.store(true, Ordering::Release);
             log::debug!("Directory entry cache enabled for {}s", cfg.entry_timeout);
+            if self.can_stop
+                && read_only
+                && cfg.entry_timeout > 0.
+                && conn.capable & FUSE_CAP_NO_OPEN_SUPPORT != 0
+            {
+                self.zero_open.store(true, Ordering::Release);
+                log::debug!("Zero-message opens enabled on read-only mount");
+            }
         }
+    }
+
+    pub(crate) fn zero_open(&self) -> bool {
+        self.zero_open.load(Ordering::Acquire)
     }
 
     pub(crate) fn enabled(&self) -> bool {
@@ -165,12 +182,19 @@ mod tests {
     #[test]
     fn only_enable_positive_entries_with_kernel_expiry_support() {
         let capability = 1 << 26;
-        for (minor, capable, expected) in
-            [(37, capability, 0.), (39, 0, 0.), (38, capability, 0.25)]
-        {
+        let both = capability | (1 << 17);
+        for (minor, capable, ro, expected, zero_open) in [
+            (37, both, true, 0., false),
+            (39, 1 << 17, true, 0., false),
+            (38, capability, true, 0.25, false),
+            (38, both, false, 0.25, false),
+            (38, both, true, 0.25, true),
+        ] {
             let entries = Entries {
                 expire: unused,
+                can_stop: true,
                 enabled: AtomicBool::new(false),
+                zero_open: AtomicBool::new(false),
             };
             let mut conn = Connection {
                 major: 7,
@@ -188,11 +212,13 @@ mod tests {
                 entries.init(
                     ptr::from_mut(&mut conn).cast(),
                     ptr::from_mut(&mut cfg).cast(),
+                    ro,
                 )
             };
             assert_eq!(cfg.entry_timeout, expected);
             assert_eq!(cfg.negative_timeout, 0.);
             assert_eq!(entries.enabled(), expected > 0.);
+            assert_eq!(entries.zero_open(), zero_open);
         }
     }
 
