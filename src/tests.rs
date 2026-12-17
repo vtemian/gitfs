@@ -531,6 +531,33 @@ fn platform_filenames_and_binary_content() {
     assert_eq!(read(fs, &old.join(name)), b"\0\xff");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn checkout_evicts_names_without_replacing_in_flight_listings() {
+    let mut f = fixture("ro,current_path=/");
+    let fs = &mut f.fs;
+    let dir = Path::new("/");
+    let old = fs.opendir();
+    let (names, _) = fs.directory_page(old, dir, 0, true).unwrap().unwrap();
+    let target = upstream(&f.remote, &[("new", Some(b"new")), ("remove", None)]);
+    assert_eq!(fetch(&fs.repo, &fs.config).unwrap(), target);
+    let mut changed = crate::fs::CheckoutChanges::default();
+    fs.checkout(target, Some(&mut changed)).unwrap();
+    let fresh = fs.opendir();
+    let (updated, _) = fs.directory_page(fresh, dir, 0, true).unwrap().unwrap();
+    assert!(updated.iter().any(|n| n.as_c_str() == c"new"));
+    assert!(!updated.iter().any(|n| n.as_c_str() == c"remove"));
+    let (last, _) = fs
+        .directory_page(old, dir, names.len() + 2, true)
+        .unwrap()
+        .unwrap();
+    assert!(Arc::ptr_eq(&last, &names));
+    let (again, _) = fs.directory_page(old, dir, 0, true).unwrap().unwrap();
+    assert!(Arc::ptr_eq(&again, &updated));
+    fs.release(old).unwrap();
+    fs.release(fresh).unwrap();
+}
+
 #[test]
 fn remote_fast_forward_and_push() {
     let mut f = fixture("");

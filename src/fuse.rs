@@ -299,13 +299,16 @@ extern "C" fn readdir(
             const FUSE_READDIR_PLUS: c_int = 1;
             let plus = flags & FUSE_READDIR_PLUS != 0;
             let start = usize::try_from(off).map_err(|_| errno(libc::EINVAL))?;
-            if let Some(names) = fs.directory_page(unsafe { (*_fi).fh }, &dir, start, plus)? {
+            if let Some((names, refresh)) =
+                fs.directory_page(unsafe { (*_fi).fh }, &dir, start, plus)?
+            {
                 return linux::fill_page(
                     fs,
                     &dir,
                     &names,
                     start,
                     plus,
+                    refresh,
                     |item, attr, cookie, flags| unsafe { fill(buf, item, attr, cookie, flags) },
                 );
             }

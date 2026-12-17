@@ -58,6 +58,11 @@ enum View<'a> {
     History(&'a Path),
 }
 
+#[cfg(target_os = "linux")]
+mod directory;
+#[cfg(target_os = "linux")]
+use directory::{DirectoryCache, DirectoryScan, Names};
+
 enum Handle {
     Working {
         file: File,
@@ -69,7 +74,7 @@ enum Handle {
     Snapshot(Arc<[u8]>),
     Object(File, Option<PathBuf>),
     #[cfg(target_os = "linux")]
-    Directory(Option<(Arc<[OsString]>, Instant)>),
+    Directory(Option<DirectoryScan>),
     Stale,
 }
 
@@ -113,6 +118,8 @@ pub struct Filesystem {
     #[cfg(target_os = "linux")]
     reader: Option<(PathBuf, Handle)>,
     #[cfg(target_os = "linux")]
+    directories: DirectoryCache,
+    #[cfg(target_os = "linux")]
     listed: indexmap::IndexMap<PathBuf, Instant>,
     next: u64,
     pub batch: Batch,
@@ -148,6 +155,8 @@ impl Filesystem {
             next: 1,
             #[cfg(target_os = "linux")]
             reader: None,
+            #[cfg(target_os = "linux")]
+            directories: Default::default(),
             #[cfg(target_os = "linux")]
             listed: Default::default(),
             batch: Batch::default(),
@@ -217,12 +226,21 @@ impl Filesystem {
     ) -> anyhow::Result<bool> {
         #[cfg(target_os = "linux")]
         self.reader.take();
-        let push = repository::integrate(
+        let result = repository::integrate(
             &self.repo,
             &self.config,
             upstream,
             changed.as_deref_mut().map(|paths| &mut paths.current),
-        )?;
+        );
+        // A failed checkout may have modified the worktree too. Only evict
+        // reusable names. Active scans still own their original enumeration.
+        #[cfg(target_os = "linux")]
+        if let Some(paths) = changed.as_deref() {
+            self.directories.invalidate(&paths.current);
+        } else {
+            self.directories = DirectoryCache::default();
+        }
+        let push = result?;
         self.history
             .refresh(&self.repo, changed.map(|paths| &mut paths.days))?;
         self.update_submodules()?;
@@ -459,36 +477,45 @@ impl Filesystem {
         path: &Path,
         start: usize,
         plus: bool,
-    ) -> io::Result<Option<Arc<[OsString]>>> {
+    ) -> io::Result<Option<(Names, bool)>> {
         if start == 0 {
-            let ttl = self.config.attribute_timeout();
-            // The timestamp only skips speculative stats. Eviction or a
-            // checkout still causes LOOKUP for each missing or expired name.
-            if !plus
-                || !matches!(self.view(path)?, View::Current(_))
-                || self.listed.get(path).is_some_and(|t| t.elapsed() < ttl)
-            {
+            let View::Current(relative) = self.view(path)? else {
                 return Ok(None);
-            }
-            let names = Arc::from(self.list(path)?);
+            };
+            let ttl = self.config.attribute_timeout();
+            let now = Instant::now();
+            let refresh = plus && !self.listed.get(path).is_some_and(|t| t.elapsed() < ttl);
+            let names = match self.directories.get(relative, ttl) {
+                Some(names) => names,
+                None => {
+                    let names = self.list(path)?;
+                    self.directories.insert(relative, names, now)
+                }
+            };
             let Some(Handle::Directory(slot)) = self.handles.get_mut(&id) else {
                 return Err(errno(libc::EBADF));
             };
-            *slot = Some((names, Instant::now()));
+            *slot = Some(DirectoryScan {
+                names,
+                refresh: refresh.then_some(now),
+            });
         }
-        let Some(Handle::Directory(Some((names, started)))) = self.handles.get(&id) else {
+        let Some(Handle::Directory(Some(scan))) = self.handles.get(&id) else {
             return Ok(None);
         };
         // A partial scan must not suppress metadata on the next full scan.
         // Include "." and ".." in the offset. Never slide the deadline.
-        if plus && start == names.len() + 2 {
+        if plus
+            && start == scan.names.len() + 2
+            && let Some(started) = scan.refresh
+        {
             self.listed.shift_remove(path);
             if self.listed.len() >= 256 {
                 self.listed.shift_remove_index(0);
             }
-            self.listed.insert(path.to_owned(), *started);
+            self.listed.insert(path.to_owned(), started);
         }
-        Ok(Some(Arc::clone(names)))
+        Ok(Some((scan.names.clone(), scan.refresh.is_some())))
     }
 
     fn open_handle(&mut self, path: &Path, flags: i32, create: Option<u32>) -> io::Result<Handle> {
