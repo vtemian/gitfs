@@ -239,13 +239,6 @@ impl Filesystem {
     ) -> anyhow::Result<bool> {
         #[cfg(target_os = "linux")]
         {
-            // The mount lock serializes queries and checkout. Keep a warm
-            // index on unchanged polls. Even a failed checkout can edit files.
-            if self.index.is_some()
-                && self.repo.head().ok().and_then(|h| h.target()) != Some(upstream)
-            {
-                self.index = None;
-            }
             self.reader.take();
             if let Some(probes) = &mut self.probes {
                 probes.clear();
@@ -257,6 +250,17 @@ impl Filesystem {
             upstream,
             changed.as_deref_mut().map(|paths| &mut paths.current),
         );
+        // Queries run under this same lock. Discard the index on a failed
+        // checkout or when we have no reliable list of affected paths.
+        #[cfg(target_os = "linux")]
+        if let (Some(index), Some(dir)) = (&mut self.index, &self.config.search_index)
+            && (result.is_err()
+                || changed
+                    .as_deref()
+                    .is_none_or(|paths| !index.invalidate(dir, &paths.current)))
+        {
+            self.index = None;
+        }
         // A failed checkout may have modified the worktree too. Only evict
         // reusable names. Active scans still own their original enumeration.
         #[cfg(target_os = "linux")]
@@ -428,6 +432,18 @@ impl Filesystem {
         }
         if query.is_empty() {
             return Err(errno(libc::EINVAL));
+        }
+        if self
+            .index
+            .as_ref()
+            .is_some_and(crate::search::Index::pending)
+        {
+            let full = self.local(dir)?;
+            if let Some(index) = &mut self.index
+                && !index.refresh(&full, self.config.lfs.enabled)
+            {
+                self.index = None;
+            }
         }
         if self.index.is_none() {
             let overlay = (self.config.current == "/" && dir.as_os_str().is_empty())

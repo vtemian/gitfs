@@ -4,10 +4,11 @@
 use crate::{fs::errno, lfs::Pointer};
 use anyhow::{Context, Result, ensure};
 use std::{
+    collections::{BTreeSet, HashSet},
     ffi::CString,
     io::{self, Read},
     os::unix::{ffi::OsStrExt, fs::PermissionsExt},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 pub const PREFIX: &str = "user.gitfs.search.";
@@ -59,6 +60,8 @@ pub fn client(dir: &Path, query: &str) -> Result<()> {
 pub struct Index {
     files: Vec<(String, String)>,
     masks: Vec<Box<[u64]>>,
+    dirty: BTreeSet<usize>,
+    remaining: usize,
 }
 
 fn grams(text: &str) -> impl Iterator<Item = usize> + '_ {
@@ -66,6 +69,26 @@ fn grams(text: &str) -> impl Iterator<Item = usize> + '_ {
         let key = u32::from_be_bytes([0, w[0], w[1], w[2]]);
         (key.wrapping_mul(0x9e3779b1) >> (32 - BUCKETS.ilog2())) as usize
     })
+}
+
+fn read_text(path: &Path, lfs: bool, remaining: &mut usize) -> io::Result<Option<String>> {
+    let file = crate::lfs::open_regular(path)?;
+    let meta = file.metadata()?;
+    if meta.permissions().mode() & 0o400 == 0 {
+        return Ok(None);
+    }
+    if meta.len() > *remaining as u64 {
+        return Err(errno(libc::EFBIG));
+    }
+    let mut data = Vec::with_capacity(meta.len() as usize);
+    file.take(*remaining as u64 + 1).read_to_end(&mut data)?;
+    *remaining = remaining
+        .checked_sub(data.len())
+        .ok_or_else(|| errno(libc::EFBIG))?;
+    if data.contains(&0) || (lfs && Pointer::parse(&data).is_some()) {
+        return Ok(None);
+    }
+    Ok(String::from_utf8(data).ok())
 }
 
 impl Index {
@@ -94,26 +117,11 @@ impl Index {
             {
                 continue;
             }
-            let file = crate::lfs::open_regular(&entry.path())?;
-            let meta = file.metadata()?;
-            if meta.permissions().mode() & 0o400 == 0 {
-                continue;
-            }
-            if meta.len() > remaining as u64 {
-                return Err(errno(libc::EFBIG));
-            }
-            let mut data = Vec::with_capacity(meta.len() as usize);
-            file.take(remaining as u64 + 1).read_to_end(&mut data)?;
-            remaining = remaining
-                .checked_sub(data.len())
-                .ok_or_else(|| errno(libc::EFBIG))?;
-            if data.contains(&0) || (lfs && Pointer::parse(&data).is_some()) {
-                continue;
-            }
-            if let Ok(text) = String::from_utf8(data) {
+            if let Some(text) = read_text(&entry.path(), lfs, &mut remaining)? {
                 index.files.push((name, text));
             }
         }
+        index.remaining = remaining;
         index.files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         for group in index.files.chunks(64) {
             let mut masks = vec![0; BUCKETS];
@@ -125,6 +133,59 @@ impl Index {
             index.masks.push(masks.into_boxed_slice());
         }
         Ok(index)
+    }
+
+    // Git's diff includes both sides of renames and all ancestors. An
+    // unknown direct child could change membership, so rebuild in that case.
+    // Repeated checkouts can accumulate pending edits before the next query.
+    pub fn invalidate(&mut self, dir: &Path, changes: &HashSet<PathBuf>) -> bool {
+        if !changes.contains(dir) {
+            return true;
+        }
+        let mut found = false;
+        for path in changes.iter().filter(|p| p.parent() == Some(dir)) {
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                return false;
+            };
+            let Ok(id) = self.files.binary_search_by(|(n, _)| n.as_str().cmp(name)) else {
+                return false;
+            };
+            self.dirty.insert(id);
+            found = true;
+        }
+        found
+    }
+
+    pub fn pending(&self) -> bool {
+        !self.dirty.is_empty()
+    }
+
+    // The caller discards the whole index on any failure, including when a
+    // former text file disappears or turns into a link, binary or pointer.
+    pub fn refresh(&mut self, dir: &Path, lfs: bool) -> bool {
+        if !dir
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_dir() && m.permissions().mode() & 0o500 == 0o500)
+        {
+            return false;
+        }
+        for id in std::mem::take(&mut self.dirty) {
+            let (name, old) = &mut self.files[id];
+            self.remaining += old.len();
+            let Ok(Some(new)) = read_text(&dir.join(name), lfs, &mut self.remaining) else {
+                return false;
+            };
+            let masks = &mut self.masks[id / 64];
+            let bit = 1u64 << (id % 64);
+            for gram in grams(old) {
+                masks[gram] &= !bit;
+            }
+            for gram in grams(&new) {
+                masks[gram] |= bit;
+            }
+            *old = new;
+        }
+        true
     }
 
     pub fn query(&self, query: &str) -> io::Result<Vec<u8>> {
@@ -183,6 +244,35 @@ mod tests {
                 serde_json::to_vec(&wanted).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn refresh_accumulates_edits_and_rechecks_membership() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        for n in 0..130 {
+            fs::write(dir.join(format!("{n:03}")), "same text").unwrap();
+        }
+        let mut index = Index::build(dir, true, None).unwrap();
+        let changed = |name: &str| HashSet::from([PathBuf::new(), PathBuf::from(name)]);
+        for name in ["001", "064", "129", "064"] {
+            fs::write(dir.join(name), "different text").unwrap();
+            assert!(index.invalidate(Path::new(""), &changed(name)));
+        }
+        assert!(index.pending());
+        assert!(index.refresh(dir, true));
+        assert!(!index.pending());
+        for q in ["same", "different", "text", "missing"] {
+            assert_eq!(
+                index.query(q).unwrap(),
+                Index::build(dir, true, None).unwrap().query(q).unwrap()
+            );
+        }
+        assert!(!index.invalidate(Path::new(""), &changed("new")));
+        fs::remove_file(dir.join("064")).unwrap();
+        symlink("001", dir.join("064")).unwrap();
+        assert!(index.invalidate(Path::new(""), &changed("064")));
+        assert!(!index.refresh(dir, true));
     }
 
     #[test]
