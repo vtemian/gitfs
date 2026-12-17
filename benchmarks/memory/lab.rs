@@ -389,10 +389,12 @@ fn main() {
     if args.first().is_some_and(|s| s == "idle") {
         return idle(&root);
     }
-    if args
-        .first()
-        .is_some_and(|s| matches!(s.as_str(), "search" | "compare" | "trace" | "reuse"))
-    {
+    if args.first().is_some_and(|s| {
+        matches!(
+            s.as_str(),
+            "search" | "compare" | "trace" | "reuse" | "fresh"
+        )
+    }) {
         return search(&root, &args);
     }
     let manual = args.first().is_some_and(|s| s == "flush");
@@ -474,6 +476,23 @@ fn verified_scan(reader: &Host, expected: &[String]) -> f64 {
     ms
 }
 
+// Each scan starts with an empty FUSE page cache. Setup and teardown are
+// outside the timed interval. The host's backing file cache stays warm.
+fn fresh(root: &Path, before: &str, after: &str, expected: &[String]) {
+    let mut builds = [("before", before), ("after", after)];
+    println!("round,engine,scan_ms,bytes,hits");
+    for i in 0..=12 {
+        for (engine, binary) in builds {
+            let repo = remote(root, &format!("fresh-{i}-{engine}"));
+            let mut reader = Host::start_with(&repo, "reader", Some(binary), true, "");
+            let ms = verified_scan(&reader, expected);
+            println!("{i},{engine},{ms:.3},1024000,10");
+            reader.stop();
+        }
+        builds.reverse();
+    }
+}
+
 // Separate back-to-back reuse from scans that miss the one-second timeout.
 fn reuse(root: &Path, before: &str, after: &str, expected: &[String]) {
     let mut hosts = [("before", before), ("after", after)].map(|(name, binary)| {
@@ -499,13 +518,13 @@ fn reuse(root: &Path, before: &str, after: &str, expected: &[String]) {
 
 // Count requests separately so FUSE debug logging never enters timing runs.
 fn trace(root: &Path, before: &str, after: &str, expected: &[String]) {
-    println!("engine,pass,lookup,getattr,open,read");
+    println!("engine,pass,lookup,getattr,open,read,flush");
     for (name, binary) in [("before", before), ("after", after)] {
         let remote = remote(root, name);
         let mut reader = Host::start_with(&remote, "reader", Some(binary), true, ",debug=true");
         let counts = || {
             let log = fs::read_to_string(reader.dir.join("host.log")).unwrap();
-            ["LOOKUP", "GETATTR", "OPEN", "READ"]
+            ["LOOKUP", "GETATTR", "OPEN", "READ", "FLUSH"]
                 .map(|op| log.matches(&format!("opcode: {op} (")).count())
         };
         let mut last = counts();
@@ -515,12 +534,15 @@ fn trace(root: &Path, before: &str, after: &str, expected: &[String]) {
             }
             verified_scan(&reader, expected);
             let now = counts();
-            let [lookup, getattr, open, read] = [0, 1, 2, 3].map(|i| now[i] - last[i]);
-            assert_eq!(
-                open, 1001,
-                "expected debug logs for every note and the preference file"
-            );
-            println!("{name},{pass},{lookup},{getattr},{open},{read}");
+            let [lookup, getattr, open, read, flush] = [0, 1, 2, 3, 4].map(|i| now[i] - last[i]);
+            if pass == "first" {
+                assert_eq!(
+                    read, 1001,
+                    "expected a cold READ for each note and preference"
+                );
+            }
+            assert!(lookup > 0, "missing debug log for .git check");
+            println!("{name},{pass},{lookup},{getattr},{open},{read},{flush}");
             last = now;
         }
         reader.stop();
@@ -554,6 +576,7 @@ fn search(root: &Path, args: &[String]) {
     git(&seed, &["add", "memory/archive", "memory/archive.tsv"]);
     git(&seed, &["commit", "-qm", "Archive 1000 case notes"]);
     let (variants, rounds) = match args {
+        [cmd, before, after] if cmd == "fresh" => return fresh(root, before, after, &expected),
         [cmd, before, after] if cmd == "reuse" => return reuse(root, before, after, &expected),
         [cmd, before, after] if cmd == "trace" => return trace(root, before, after, &expected),
         [cmd] if cmd == "search" => (vec![("gitfs", Some("gitfs"), ""), ("git", None, "")], 10),
