@@ -23,7 +23,7 @@ On Linux, [mount -t fuse.gitfs](usage.md#linux-mount) accepts GitFS options toge
 | `history_path` | `history` | Read-only directory name. This name is reserved at the root, including in root mode |
 | `max_size` | 10 | Maximum resulting write end or truncate length in MiB. Zero disables the limit |
 | `max_offset` | 0 | Maximum write start in MiB. Zero disables the additional offset limit |
-| `metadata_timeout` | 1 for Linux `ro` since 2.3.0, otherwise 0 | Maximum kernel attribute and supported directory entry cache lifetime in seconds (0 to 1). Zero also disables page reuse across opens. |
+| `metadata_timeout` | 30 on supported Linux `ro` mounts in development, 1 on other Linux `ro` mounts, otherwise 0 | Kernel metadata lifetime in seconds. Accepts fractional values from 0 to 30 on Linux `ro`, 0 to 1 elsewhere. See [kernel requirements](#kernel-cache-behavior). Zero also disables page reuse across opens. |
 | `cache_size` | 800 | Number of cached snapshot path lookups. Zero disables caching |
 | `ignore_file` | Empty | Extra Git ignore rules loaded at startup |
 | `hard_ignore` | Empty | Additional glob patterns separated by a vertical bar, for example `*.bak&#124;cache` |
@@ -31,7 +31,7 @@ On Linux, [mount -t fuse.gitfs](usage.md#linux-mount) accepts GitFS options toge
 
 ### Kernel cache behavior
 
-Since 2.3.0, Linux invalidates cached attributes and file pages for changed paths and their parent directories after checkout, before `gitfs sync --wait` reports success. GitFS 2.3.0 rechecks names on every lookup.
+Since 2.3.0, Linux invalidates cached attributes and file pages for changed paths and their parent directories after checkout, before `gitfs sync --wait` reports success. GitFS 2.3.0 caches attributes for one second by default on read-only Linux mounts and rechecks names on every lookup.
 
 The development build also caches existing names when the kernel supports FUSE entry expiry (protocol 7.38 or newer) and libfuse provides the required notification and I/O functions. A checkout expires changed names so the next lookup rechecks them. Missing names stay uncached. This works for renamed and deleted entries and for changes in file type. Expiry preserves submounts.
 
@@ -39,11 +39,13 @@ On little-endian Linux, read-only mounts with entry expiry enabled also reuse fi
 
 On these read-only mounts, GitFS also uses Linux's zero-message opens when the kernel supports them and libfuse can handle termination signals. After the first open, Linux skips per-file open and release requests. On a page miss GitFS reads by path, so a Git LFS download or a backing file error can occur on first read. A descriptor held across checkout can see the new version or return an error if its path disappears. Use `history/` to pin a specific version.
 
+With zero-message opens, the development build keeps attributes and existing names for up to **30 seconds** by default. A checkout invalidates changed paths, their parents and affected `history/` dates, even for an empty commit. Unchanged files can stay warm. This setting does not change how often GitFS fetches. Use `-o ro,metadata_timeout=1` for a one-second limit. When zero-message opens are unavailable, GitFS caps the Linux timeout at one second.
+
 On the same mounts, GitFS can include file attributes in Linux `READDIRPLUS` replies for working directories. It holds a sorted list of names for each paginated scan and reads attributes for each page as requested. A repeat scan within `metadata_timeout` can skip those extra checks. GitFS remembers up to 256 directory timestamps for that decision. The kernel still requests missing or expired entries, and a repeat scan does not extend the timeout. A names-only listing can cost more if Linux asks for attributes that the caller never uses.
 
 GitFS drops its last read handle before changing the checkout. If Linux still sends open requests, GitFS pauses page reuse and retires affected readers during checkout. Reopen the path if a read or stat returns `ESTALE`. A failed inode notification disables reuse for the rest of that mount. With zero-message opens, Linux cannot resume sending open requests. An inode notification failure therefore fails sync and stops the read-only mount to prevent stale reads. Remount to resume.
 
-If entry expiry is unavailable, Linux keeps checking names on every lookup. If inode notifications are unavailable too, Linux disables metadata caching. A failed name expiry is logged and the worker waits for the configured timeout before completing sync. Writable mounts still default to zero. Changes made directly to the backing checkout bypass GitFS and its notifications.
+If entry expiry is unavailable, Linux keeps checking names on every lookup. If inode notifications are unavailable too, Linux disables metadata caching. A failed name expiry is logged and the worker waits for the effective timeout (up to 30 seconds) before completing sync. Writable mounts still default to zero. Changes made directly to the backing checkout bypass GitFS and its notifications.
 
 GitFS 2.2.0 and macOS default to zero and cache both names and attributes when given a positive timeout. Changes may remain stale until that timeout expires on those versions.
 

@@ -307,7 +307,7 @@ fn apply(state: &Shared, network: &Repository, upstream: Oid) -> Result<bool> {
         return Ok(false);
     }
     let invalidate = fs.invalidate.clone();
-    let mut paths = std::collections::HashSet::new();
+    let mut paths = crate::fs::CheckoutChanges::default();
     let result = fs.checkout(upstream, invalidate.as_ref().map(|_| &mut paths));
     if let Some(notify) = invalidate
         && !paths.is_empty()
@@ -316,7 +316,7 @@ fn apply(state: &Shared, network: &Repository, upstream: Oid) -> Result<bool> {
         // dropping them on every open for the remainder of this mount.
         let reuse = std::mem::take(&mut fs.keep_pages);
         if reuse {
-            fs.retire_readers(&paths);
+            fs.retire_readers(&paths.current);
         }
         // The kernel may need to finish a callback before it can invalidate
         // an inode. Never hold the callback lock across a notification.

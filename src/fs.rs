@@ -83,9 +83,20 @@ impl std::fmt::Display for InvalidationFailure {
 }
 impl std::error::Error for InvalidationFailure {}
 
-pub type Invalidate = Arc<
-    dyn Fn(std::collections::HashSet<PathBuf>) -> Result<bool, InvalidationFailure> + Send + Sync,
->;
+#[derive(Default)]
+pub struct CheckoutChanges {
+    pub current: std::collections::HashSet<PathBuf>,
+    pub days: std::collections::HashSet<String>,
+}
+
+impl CheckoutChanges {
+    pub fn is_empty(&self) -> bool {
+        self.current.is_empty() && self.days.is_empty()
+    }
+}
+
+pub type Invalidate =
+    Arc<dyn Fn(CheckoutChanges) -> Result<bool, InvalidationFailure> + Send + Sync>;
 
 pub struct Filesystem {
     pub invalidate: Option<Invalidate>,
@@ -191,7 +202,7 @@ impl Filesystem {
 
     pub fn commit(&mut self) -> anyhow::Result<()> {
         self.batch.commit(&self.repo, &self.config)?;
-        self.history.refresh(&self.repo)
+        self.history.refresh(&self.repo, None)
     }
 
     #[cfg(test)]
@@ -202,12 +213,18 @@ impl Filesystem {
     pub fn checkout(
         &mut self,
         upstream: git2::Oid,
-        changed: Option<&mut std::collections::HashSet<PathBuf>>,
+        mut changed: Option<&mut CheckoutChanges>,
     ) -> anyhow::Result<bool> {
         #[cfg(target_os = "linux")]
         self.reader.take();
-        let push = repository::integrate(&self.repo, &self.config, upstream, changed)?;
-        self.history.refresh(&self.repo)?;
+        let push = repository::integrate(
+            &self.repo,
+            &self.config,
+            upstream,
+            changed.as_deref_mut().map(|paths| &mut paths.current),
+        )?;
+        self.history
+            .refresh(&self.repo, changed.map(|paths| &mut paths.days))?;
         self.update_submodules()?;
         Ok(push)
     }

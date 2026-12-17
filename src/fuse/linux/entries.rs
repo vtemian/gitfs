@@ -114,23 +114,29 @@ pub(crate) struct Entries {
 }
 
 impl Entries {
-    pub(crate) unsafe fn init(&self, conn: Buffer, cfg: Buffer, read_only: bool) {
+    pub(crate) unsafe fn init(
+        &self,
+        conn: Buffer,
+        cfg: Buffer,
+        retention: Option<std::time::Duration>,
+    ) {
         let conn = unsafe { &*conn.cast::<Connection>() };
         let cfg = unsafe { &mut *cfg.cast::<Options>() };
         const FUSE_CAP_EXPIRE_ONLY: u32 = 1 << 26;
         const FUSE_CAP_NO_OPEN_SUPPORT: u32 = 1 << 17;
         if conn.major == 7 && conn.minor >= 38 && conn.capable & FUSE_CAP_EXPIRE_ONLY != 0 {
-            cfg.entry_timeout = cfg.attr_timeout;
-            self.enabled.store(true, Ordering::Release);
-            log::debug!("Directory entry cache enabled for {}s", cfg.entry_timeout);
             if self.can_stop
-                && read_only
-                && cfg.entry_timeout > 0.
+                && let Some(ttl) = retention
+                && cfg.attr_timeout > 0.
                 && conn.capable & FUSE_CAP_NO_OPEN_SUPPORT != 0
             {
+                cfg.attr_timeout = ttl.as_secs_f64();
                 self.zero_open.store(true, Ordering::Release);
                 log::debug!("Zero-message opens enabled on read-only mount");
             }
+            cfg.entry_timeout = cfg.attr_timeout;
+            self.enabled.store(true, Ordering::Release);
+            log::debug!("Directory entry cache enabled for {}s", cfg.entry_timeout);
         }
     }
 
@@ -183,16 +189,19 @@ mod tests {
     fn only_enable_positive_entries_with_kernel_expiry_support() {
         let capability = 1 << 26;
         let both = capability | (1 << 17);
-        for (minor, capable, ro, expected, zero_open) in [
-            (37, both, true, 0., false),
-            (39, 1 << 17, true, 0., false),
-            (38, capability, true, 0.25, false),
-            (38, both, false, 0.25, false),
-            (38, both, true, 0.25, true),
+        for (minor, capable, requested, can_stop, expected, zero_open) in [
+            (37, both, Some(30.), true, 0., false),
+            (39, 1 << 17, Some(30.), true, 0., false),
+            (38, capability, Some(30.), true, 1., false),
+            (38, both, None, true, 0.25, false),
+            (38, both, Some(30.), false, 1., false),
+            (38, both, Some(0.25), true, 0.25, true),
+            (38, both, Some(30.), true, 30., true),
         ] {
+            let initial = f64::min(requested.unwrap_or(0.25), 1.);
             let entries = Entries {
                 expire: unused,
-                can_stop: true,
+                can_stop,
                 enabled: AtomicBool::new(false),
                 zero_open: AtomicBool::new(false),
             };
@@ -206,15 +215,16 @@ mod tests {
                 ownership_and_mode: [0; 6],
                 entry_timeout: 0.,
                 negative_timeout: 0.,
-                attr_timeout: 0.25,
+                attr_timeout: initial,
             };
             unsafe {
                 entries.init(
                     ptr::from_mut(&mut conn).cast(),
                     ptr::from_mut(&mut cfg).cast(),
-                    ro,
+                    requested.map(std::time::Duration::from_secs_f64),
                 )
             };
+            assert_eq!(cfg.attr_timeout, if zero_open { expected } else { initial });
             assert_eq!(cfg.entry_timeout, expected);
             assert_eq!(cfg.negative_timeout, 0.);
             assert_eq!(entries.enabled(), expected > 0.);

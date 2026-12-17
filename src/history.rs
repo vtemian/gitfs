@@ -3,7 +3,7 @@ use chrono::{Local, TimeZone};
 use git2::{Oid, Repository};
 use indexmap::IndexMap;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     ffi::{OsStr, OsString},
     io,
     os::unix::ffi::OsStringExt,
@@ -40,11 +40,15 @@ impl History {
             capacity,
             ..Default::default()
         };
-        history.refresh(repo)?;
+        history.refresh(repo, None)?;
         Ok(history)
     }
 
-    pub fn refresh(&mut self, repo: &Repository) -> anyhow::Result<()> {
+    pub fn refresh(
+        &mut self,
+        repo: &Repository,
+        mut changed: Option<&mut HashSet<String>>,
+    ) -> anyhow::Result<()> {
         let head = repo.head()?.peel_to_commit()?.id();
         if self.head == Some(head) {
             return Ok(());
@@ -55,6 +59,9 @@ impl History {
             if repo.graph_descendant_of(head, old)? {
                 walk.hide(old)?;
             } else {
+                if let Some(days) = &mut changed {
+                    days.extend(self.days.keys().cloned());
+                }
                 self.days.clear();
             }
         }
@@ -65,6 +72,11 @@ impl History {
                 continue;
             };
             let day = dt.format("%Y-%m-%d").to_string();
+            // Day directory timestamps depend on the commits in that day,
+            // even if the new tip has an identical tree.
+            if let Some(days) = &mut changed {
+                days.insert(day.clone());
+            }
             let name = format!("{}-{:.10}", dt.format("%H-%M-%S"), commit.id().to_string());
             self.days.entry(day).or_default().insert(
                 name,

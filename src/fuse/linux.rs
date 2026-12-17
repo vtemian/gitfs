@@ -157,17 +157,23 @@ fn notifier(
     entries: Option<Arc<Entries>>,
 ) -> crate::fs::Invalidate {
     let root = Path::new("/").join(&cfg.current);
-    let ttl = cfg.attribute_timeout();
+    let history = Path::new("/").join(&cfg.history);
+    let fallback = cfg.initial_attribute_timeout();
+    let requested = cfg.attribute_timeout();
     Arc::new(move |paths| {
-        let count = paths.len();
+        let mut names: Vec<_> = paths.current.into_iter().map(|p| root.join(p)).collect();
+        if !paths.days.is_empty() {
+            names.push(history.clone());
+            names.extend(paths.days.into_iter().map(|day| history.join(day)));
+        }
+        let count = names.len();
         let entries = entries.as_ref().filter(|e| e.enabled());
         let mut cached = std::collections::HashMap::new();
         let mut sent = 0;
         let mut expired = 0;
         let mut failure = None;
-        for path in &paths {
-            let name =
-                CString::new(root.join(path).as_os_str().as_bytes()).expect("Git path without NUL");
+        for path in &names {
+            let name = CString::new(path.as_os_str().as_bytes()).expect("Git path without NUL");
             let rc = {
                 let guard = active.lock().unwrap();
                 let Some(live) = guard.as_ref() else {
@@ -226,7 +232,14 @@ fn notifier(
             }
         }
         if let Some(rc) = failure {
-            log::warn!("kernel cache invalidation failed ({rc}), waiting for metadata expiry");
+            let ttl = if entries.is_some_and(|api| api.zero_open()) {
+                requested
+            } else {
+                fallback
+            };
+            log::warn!(
+                "kernel cache invalidation failed ({rc}), waiting for metadata expiry ({ttl:?})"
+            );
             std::thread::sleep(ttl);
         }
         log::debug!(

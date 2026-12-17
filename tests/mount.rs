@@ -266,6 +266,55 @@ fn checkout_expires_raw_names_and_both_sides_of_directory_rename() {
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires permission to mount a FUSE filesystem"]
+fn checkout_expires_history_day_even_for_an_unchanged_tree() {
+    use std::os::unix::fs::MetadataExt;
+    let project = seeded_project();
+    let publish = |seconds| {
+        let repo = git2::Repository::open(&project.peer).unwrap();
+        let parent = repo.head().unwrap().peel_to_commit().unwrap();
+        let sig = git2::Signature::new("Peer", "peer@example.test", &git2::Time::new(seconds, 0))
+            .unwrap();
+        repo.commit(
+            Some("HEAD"),
+            &sig,
+            &sig,
+            "Empty commit",
+            &parent.tree().unwrap(),
+            &[&parent],
+        )
+        .unwrap();
+        git(&project.peer, &["push", "origin", "HEAD:main"]);
+    };
+    let t = 2_000_000_000;
+    publish(t);
+    let mut m = Mounted::start_with_options(
+        &project,
+        &[
+            "-o",
+            "ro,history_path=versions,fetch_timeout=60,idle_fetch_timeout=60",
+        ],
+    );
+    let history = m.mount.join("versions");
+    m.until(|| history.is_dir());
+    let day = fs::read_dir(history)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| fs::metadata(p).unwrap().mtime() == t)
+        .unwrap();
+    let held = fs::File::open(&day).unwrap();
+    publish(t + 60);
+    assert_eq!(held.metadata().unwrap().mtime(), t);
+    control(&project, &["sync", "--wait"], true);
+    assert_eq!(held.metadata().unwrap().mtime(), t + 60);
+    assert_eq!(fs::metadata(&day).unwrap().mtime(), t + 60);
+    assert_eq!(fs::read_dir(day).unwrap().count(), 2);
+    drop(held);
+    m.finish();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
 fn checkout_cannot_refill_pages_from_a_replaced_file() {
     check_replaced_pages("pages");
 }

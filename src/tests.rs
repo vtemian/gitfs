@@ -539,10 +539,14 @@ fn remote_fast_forward_and_push() {
     let target = upstream(&f.remote, &[("file", Some(b"peer")), ("remove", None)]);
     let id = fetch(&fs.repo, &cfg).unwrap();
     assert_eq!(id, target);
-    let mut changed = std::collections::HashSet::new();
+    let mut changed = crate::fs::CheckoutChanges::default();
     assert!(!fs.checkout(id, Some(&mut changed)).unwrap());
-    assert_eq!(changed, ["", "file", "remove"].map(PathBuf::from).into());
-    changed.clear();
+    assert_eq!(
+        changed.current,
+        ["", "file", "remove"].map(PathBuf::from).into()
+    );
+    assert_eq!(changed.days.len(), 1);
+    changed = Default::default();
     assert!(!fs.checkout(id, Some(&mut changed)).unwrap());
     assert!(changed.is_empty());
     assert_eq!(read(fs, Path::new("/current/file")), b"peer");
@@ -631,7 +635,7 @@ fn worker_suspends_page_reuse_until_successful_invalidation() {
             let shared = weak.upgrade().unwrap();
             let fs = shared.lock().unwrap();
             assert!(!fs.keep_pages);
-            assert!(paths.contains(Path::new("file")));
+            assert!(paths.current.contains(Path::new("file")));
             let error = fs.read(id, &mut [0], 0).unwrap_err();
             assert_eq!(error.raw_os_error(), Some(libc::ESTALE));
             sent.send(()).unwrap();
@@ -1026,11 +1030,14 @@ fn divergent_path(local_directory: bool, path: &str) {
     git(&peer, &["push", "origin", "HEAD:main"]);
     f.fs.commit().unwrap();
     let upstream = fetch(&f.fs.repo, &f.fs.config).unwrap();
-    let mut changed = std::collections::HashSet::new();
+    let mut changed = crate::fs::CheckoutChanges::default();
     assert!(f.fs.checkout(upstream, Some(&mut changed)).unwrap());
     // The local path won the conflict. Only the independent upstream file
     // and its parent changed in the merged checkout.
-    assert_eq!(changed, ["", "independent"].map(PathBuf::from).into());
+    assert_eq!(
+        changed.current,
+        ["", "independent"].map(PathBuf::from).into()
+    );
     push(&f.fs.repo, &f.fs.config).unwrap();
     let remote = f.remote.path();
     assert_eq!(git(remote, &["show", "main:independent"]), "peer asset");

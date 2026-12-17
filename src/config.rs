@@ -209,10 +209,6 @@ impl Cli {
                 }
                 "metadata_timeout" => {
                     let ttl = Duration::try_from_secs_f64(value.parse()?)?;
-                    ensure!(
-                        ttl <= Duration::from_secs(1),
-                        "metadata_timeout must be 0 to 1 second"
-                    );
                     opts.metadata_timeout = Some(ttl);
                 }
                 "cache_size" => opts.cache_size = value.parse()?,
@@ -246,6 +242,13 @@ impl Cli {
                 _ => bail!("unknown mount option {key}"),
             }
         }
+        // Interpret ro/rw in their final order, independent of option placement.
+        let limit = opts.metadata_limit();
+        ensure!(
+            opts.metadata_timeout.is_none_or(|ttl| ttl <= limit),
+            "metadata_timeout must be between 0 and {} seconds",
+            limit.as_secs()
+        );
         if opts.debug {
             opts.level = log::LevelFilter::Debug;
         }
@@ -296,10 +299,23 @@ impl Config {
             == Some("ro")
     }
 
+    fn metadata_limit(&self) -> Duration {
+        Duration::from_secs(if cfg!(target_os = "linux") && self.read_only() {
+            30
+        } else {
+            1
+        })
+    }
+
+    // Only raise the one-second ceiling after negotiating checkout invalidation.
+    pub fn initial_attribute_timeout(&self) -> Duration {
+        self.attribute_timeout().min(Duration::from_secs(1))
+    }
+
     pub fn attribute_timeout(&self) -> Duration {
         self.metadata_timeout.unwrap_or_else(|| {
             if cfg!(target_os = "linux") && self.read_only() {
-                Duration::from_secs(1)
+                self.metadata_limit()
             } else {
                 Duration::ZERO
             }
@@ -379,12 +395,19 @@ mod tests {
 
     #[test]
     fn attribute_cache_defaults_and_overrides() {
+        if cfg!(target_os = "linux") {
+            let ro = config("metadata_timeout=7,ro").unwrap();
+            assert_eq!(ro.attribute_timeout(), Duration::from_secs(7));
+            assert_eq!(ro.initial_attribute_timeout(), Duration::from_secs(1));
+        } else {
+            assert!(config("metadata_timeout=7,ro").is_err());
+        }
         for options in ["branch=main", "ro,rw", "ro,metadata_timeout=0"] {
             assert_eq!(config(options).unwrap().attribute_timeout(), Duration::ZERO);
         }
         assert_eq!(
             config("rw,ro,noexec").unwrap().attribute_timeout(),
-            Duration::from_secs(u64::from(cfg!(target_os = "linux")))
+            Duration::from_secs(30 * u64::from(cfg!(target_os = "linux")))
         );
         assert_eq!(
             config("metadata_timeout=0.25").unwrap().attribute_timeout(),
@@ -421,6 +444,8 @@ mod tests {
             "fetch_timeout=0",
             "merge_timeout=NaN",
             "metadata_timeout=1.1",
+            "ro,metadata_timeout=30.1",
+            "ro,metadata_timeout=5,rw",
             "metadata_timeout=-1",
             "metadata_timeout=NaN",
             "max_size=-2",

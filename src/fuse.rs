@@ -190,7 +190,7 @@ extern "C" fn init(_conn: Buffer, #[cfg(target_os = "linux")] cfg: Buffer) -> Bu
     {
         let reuse =
             cfg!(target_endian = "little") && fs.config.read_only() && fs.invalidate.is_some();
-        unsafe { entries.init(_conn, cfg, reuse) };
+        unsafe { entries.init(_conn, cfg, reuse.then(|| fs.config.attribute_timeout())) };
         fs.keep_pages = reuse && entries.enabled() && !entries.zero_open();
     }
     let _ = m.worker.set(Worker::start(m.state.clone()));
@@ -607,7 +607,7 @@ pub fn mount(fs: Filesystem, cfg: &Config) -> Result<()> {
     let managed = api.is_some();
     #[cfg(target_os = "macos")]
     let managed = false;
-    let ttl = cfg.attribute_timeout().as_secs_f64();
+    let ttl = cfg.initial_attribute_timeout().as_secs_f64();
     // Linux init enables positive entry caching only after negotiating expiry.
     let (attr, entry) = if managed {
         (ttl, 0.0)

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Keep names and attributes for up to 30 seconds by default on Linux read-only mounts with zero-message opens. Checkout also refreshes `history/` date metadata for commits that leave the working tree unchanged.
 - Release the checkout lock on clean unmount even when a child process has inherited a duplicate descriptor.
 - Return file attributes with directory listings on supported read-only Linux mounts. A scan can refresh expired metadata without a separate lookup for every file.
 - Skip per-file FUSE open and close requests on read-only Linux mounts with zero-message open support. Git LFS downloads and backing file errors can now occur on the first read.
