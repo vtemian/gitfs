@@ -667,6 +667,9 @@ pub fn mount(fs: Filesystem, cfg: &Config) -> Result<()> {
             "-ofsname=gitfs,subtype=gitfs,default_permissions,attr_timeout={attr},entry_timeout={entry}"
         ))?,
     ];
+    if cfg.singlethread && !managed {
+        args.push(c"-s".to_owned());
+    }
     if cfg.foreground && !managed {
         args.push(c"-f".to_owned());
     }

@@ -35,6 +35,7 @@ pub(super) struct Api {
     daemonize: unsafe extern "C" fn(c_int) -> c_int,
     session: unsafe extern "C" fn(Buffer) -> Buffer,
     signals: unsafe extern "C" fn(Buffer) -> c_int,
+    run_single: unsafe extern "C" fn(Buffer) -> c_int,
     run: unsafe extern "C" fn(Buffer, c_int) -> c_int,
     remove_signals: SessionFn,
     unmount: SessionFn,
@@ -54,6 +55,7 @@ impl Api {
             daemonize: symbol!(lib, c"fuse_daemonize"),
             session: symbol!(lib, c"fuse_get_session"),
             signals: symbol!(lib, c"fuse_set_signal_handlers"),
+            run_single: symbol!(lib, c"fuse_loop"),
             run: symbol!(lib, c"fuse_loop_mt_31"),
             remove_signals: symbol!(lib, c"fuse_remove_signal_handlers"),
             unmount: symbol!(lib, c"fuse_unmount"),
@@ -111,7 +113,13 @@ impl Api {
                     let notify =
                         notifier(active.clone(), self.invalidate, cfg, mount.entries.clone());
                     mount.state.lock().unwrap().invalidate = Some(notify);
-                    let status = (self.run)(fuse, 0);
+                    // Only the FUSE dispatcher changes. The checkout and
+                    // control workers still run independently in both modes.
+                    let status = if cfg.singlethread {
+                        (self.run_single)(fuse)
+                    } else {
+                        (self.run)(fuse, 0)
+                    };
                     // Revoke the pointer and wait out any in-flight call
                     // before either unmount or destroy can free its resources.
                     active.lock().unwrap_or_else(|e| e.into_inner()).take();

@@ -20,6 +20,7 @@ On Linux, [mount -t fuse.gitfs](usage.md#linux-mount) accepts GitFS options toge
 | `cache_dir` | Unset | Development build. Enables caching in a dedicated directory owned by the mounting user with mode 0700. Conflicts with `cache=false` and `repo_path` |
 | `repo_path` | Temporary | Dedicated checkout. Initially empty or absent. Explicit paths persist and can be reused after a clean shutdown |
 | `search_index` | Off | Development build. [Index one directory for agent search](#agent-search) on read-only Linux mounts |
+| `singlethread` | Off | Development build. Linux flag to serve one FUSE request at a time for a dedicated reader |
 | `current_path` | `current` | Writable directory name. Use `/` to put the working tree at the mount root |
 | `history_path` | `history` | Read-only directory name. This name is reserved at the root, including in root mode |
 | `max_size` | 10 | Maximum resulting write end or truncate length in MiB. Zero disables the limit |
@@ -77,6 +78,8 @@ printf '%s\n' 'escalate to payments' 'close after retry' |
 ```
 
 The client opens the indexed directory once. Every line triggers a fresh lookup, including after checkout. LF and CRLF are accepted. EOF closes the client. A blank, invalid or oversized query or a failed lookup ends the process with a nonzero status and a diagnostic on stderr. Use a single command-line query for text that contains a newline. Close the process before unmounting and reopen it if you replace the indexed directory itself.
+
+For a dedicated Linux mount where one agent waits for each reply, try `-o ro,search_index=memory/archive,singlethread`. This runs all FUSE callbacks on one thread. The sync and control workers remain separate. Keep the default worker pool on shared mounts or when reading LFS objects. A slow read or download in single-thread mode blocks other filesystem requests on that mount.
 
 An agent only needs the indexed directory. For example, mount with `allow_other,user=agent` on a host with that account, then expose just `notes/current/memory/archive` at `/memory/archive` with a read-only bind mount. Search is restricted to root and the UID that owns the mounted files. `allow_other` also permits other host users to access ordinary files subject to their permissions. Keep the parent mount private if necessary.
 

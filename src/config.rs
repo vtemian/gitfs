@@ -46,6 +46,7 @@ pub struct Config {
     cache_dir: Option<PathBuf>,
     pub branch: String,
     pub current: String,
+    pub singlethread: bool,
     pub search_index: Option<PathBuf>,
     pub history: String,
     pub credentials: Credentials,
@@ -119,6 +120,7 @@ impl Cli {
             cache_dir: None,
             branch: "main".into(),
             current: "current".into(),
+            singlethread: false,
             search_index: None,
             history: "history".into(),
             credentials: Credentials::default(),
@@ -155,6 +157,10 @@ impl Cli {
                     "defaults" | "_netdev" | "dev" | "suid" | "nodev" | "nosuid" => (),
                     "rw" | "ro" | "exec" | "noexec" | "atime" | "noatime" | "sync" | "async"
                     | "dirsync" => opts.mount_flags.push(item.to_owned()),
+                    "singlethread" => {
+                        ensure!(cfg!(target_os = "linux"), "singlethread requires Linux");
+                        opts.singlethread = true;
+                    }
                     "allow_other" => opts.allow_other = true,
                     "allow_root" => opts.allow_root = true,
                     _ => bail!("expected a supported mount flag or key=value"),
@@ -391,6 +397,15 @@ mod tests {
     use super::*;
     fn config(options: &str) -> Result<Config> {
         Cli::try_parse_from(["gitfs", "-o", options, "git@example.test:org/repo", "/mnt"])?.config()
+    }
+
+    #[test]
+    fn singlethread_is_opt_in_on_linux() {
+        assert!(!config("ro").unwrap().singlethread);
+        assert_eq!(
+            config("ro,singlethread").is_ok_and(|c| c.singlethread),
+            cfg!(target_os = "linux")
+        );
     }
 
     #[test]

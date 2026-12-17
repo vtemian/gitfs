@@ -981,7 +981,7 @@ fn resident_search_handles_large_answers_and_checkout() {
         &project,
         &[
             "-o",
-            "ro,search_index=notes,fetch_timeout=60,idle_fetch_timeout=60",
+            "ro,singlethread,search_index=notes,fetch_timeout=60,idle_fetch_timeout=60",
         ],
     );
     let notes = m.mount.join("current/notes");
