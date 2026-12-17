@@ -4,6 +4,8 @@
 
 For read-only agents that search many notes, the [optional directory index](index.md) returns matching filenames through a single extended attribute read. The [same index on a plain checkout](paired-index.md) made warm queries slightly faster through a separate Unix socket service. GitFS synchronized peer edits faster than the periodic script in explicit sync tests.
 
+[Long-lived searches](resident.md) use the same directory handle for successive queries. The Linux development CLI supports `gitfs search --stdin DIRECTORY` for line-by-line requests.
+
 ## Working prototype
 
 The [file-only agent](agent.rs) reads a preference and a task, replaces the task via a temporary file and rename, then waits. The host kills that process as soon as the agent reports closing the file. A new process on another checkout must recover both the preference and the new task. The [demo transcript](results/demo.txt) includes the resulting Git commits.

@@ -4,6 +4,8 @@
 
 GitFS was faster when the task included an explicit sync. After a peer edit, the median time for sync plus the first correct query was **15.37 ms with GitFS versus 39.13 ms with the Git script**. These measurements used a local remote. The choice of Git client and synchronization procedure matters here.
 
+The [long-lived reader follow-up](resident.md) measures the newer descriptor-based client. The results here used path-based requests and the runner at `e70e859`.
+
 ## Query latency
 
 The [first run](results/paired-index/paired.csv) and [reverse-order run](results/paired-index/reverse.csv) alternated the reader that went first. Values below pool the measured rounds from both. Times are median / nearest-rank p95 in milliseconds. Each query started a fresh sandboxed agent. The last column counts pairs with a lower GitFS time.

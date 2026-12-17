@@ -18,6 +18,8 @@
 
 [Using the same index on both readers](benchmarks/memory/paired-index.md) reduced the warm gap to 1.246 ms on plain Git versus 1.278 ms on GitFS. Including an explicit sync after a peer edit, the Git script plus search took 39.13 ms and GitFS took 15.37 ms.
 
+[Long-lived agent searches](benchmarks/memory/resident.md) took 13.68 µs per request with the new reader, 16.24 µs with the previous reader and 11.57 µs on the same index behind a Unix socket.
+
 ## WordPress on Bastion
 
 On December 15, 2026, GitFS 2.0.1 read 12 historical versions of WordPress’s `wp-includes/version.php` **32.07× faster** than the Python release. A two-file edit to Twenty Twenty-Five through local push was **5.89× faster**. The Rust release took **1.81× as long** for 1,024 metadata lookups. These ratios apply to this checkout and access pattern. The documentation fixtures below showed much smaller gains on historical reads.

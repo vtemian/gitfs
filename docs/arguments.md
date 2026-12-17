@@ -69,6 +69,15 @@ sudo gitfs search notes/current/memory/archive "escalate to payments"
 
 Search returns a JSON array of matching filenames in sorted order. No matches returns `[]`. Match text literally and case-sensitively anywhere in a file. Use `--` before the query if it begins with a dash. Read the selected files through the mount. A concurrent checkout may change a file between the search and the read.
 
+For repeated searches, keep a single process open with `--stdin`. Send one literal UTF-8 query per line. GitFS flushes one JSON array per answer, so an agent can wait for a reply before sending its next question.
+
+```sh
+printf '%s\n' 'escalate to payments' 'close after retry' |
+  sudo gitfs search --stdin notes/current/memory/archive
+```
+
+The client opens the indexed directory once. Every line triggers a fresh lookup, including after checkout. LF and CRLF are accepted. EOF closes the client. A blank, invalid or oversized query or a failed lookup ends the process with a nonzero status and a diagnostic on stderr. Use a single command-line query for text that contains a newline. Close the process before unmounting and reopen it if you replace the indexed directory itself.
+
 An agent only needs the indexed directory. For example, mount with `allow_other,user=agent` on a host with that account, then expose just `notes/current/memory/archive` at `/memory/archive` with a read-only bind mount. Search is restricted to root and the UID that owns the mounted files. `allow_other` also permits other host users to access ordinary files subject to their permissions. Keep the parent mount private if necessary.
 
 Without a GitFS executable in the agent, read the same JSON through a Linux extended attribute.
