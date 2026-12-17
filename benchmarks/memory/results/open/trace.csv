@@ -1,0 +1,7 @@
+engine,pass,lookup,getattr,open,read,flush
+before,first,1003,0,1001,1001,0
+before,repeat,1,0,1001,0,0
+before,expired,1003,1,1001,0,0
+after,first,1003,0,1,1001,1
+after,repeat,1,0,0,0,0
+after,expired,1003,1,0,0,0
