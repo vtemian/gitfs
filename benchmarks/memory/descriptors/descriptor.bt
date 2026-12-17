@@ -1,0 +1,6 @@
+kprobe:fuse_open,kprobe:fuse_file_alloc,kprobe:fuse_flush,kprobe:fuse_release,kprobe:fuse_release_end,kprobe:fuse_prepare_release,kprobe:fuse_send_open,kprobe:fuse_file_read_iter,kprobe:fuse_simple_request,kprobe:fuse_file_put,kprobe:fuse_permission,kprobe:fuse_dentry_revalidate
+/pid == cpid/
+{ @calls[probe] = count(); }
+kprobe:fuse_flush /pid == cpid/ { @inside[tid] = 1; }
+kprobe:write_inode_now,kprobe:filemap_check_errors /pid == cpid && @inside[tid]/ { @calls[probe] = count(); }
+kretprobe:fuse_flush /pid == cpid/ { delete(@inside[tid]); }

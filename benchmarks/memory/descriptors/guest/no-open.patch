@@ -1,0 +1,81 @@
+SPDX-License-Identifier: GPL-2.0-only
+Experimental optimization for Linux 6.8 in disposable test guests only.
+
+--- a/fs/fuse/file.c
++++ b/fs/fuse/file.c
+@@ -59 +59 @@
+-struct fuse_file *fuse_file_alloc(struct fuse_mount *fm)
++static struct fuse_file *alloc_file_state(struct fuse_mount *fm, bool local)
+@@ -68,5 +68,7 @@
+-	ff->release_args = kzalloc(sizeof(*ff->release_args),
+-				   GFP_KERNEL_ACCOUNT);
+-	if (!ff->release_args) {
+-		kfree(ff);
+-		return NULL;
++	if (!local) {
++		ff->release_args = kzalloc(sizeof(*ff->release_args),
++					   GFP_KERNEL_ACCOUNT);
++		if (!ff->release_args) {
++			kfree(ff);
++			return NULL;
++		}
+@@ -85,0 +88,5 @@
++struct fuse_file *fuse_file_alloc(struct fuse_mount *fm)
++{
++	return alloc_file_state(fm, false);
++}
++
+@@ -111 +118,8 @@
+-		struct fuse_args *args = &ff->release_args->args;
++		struct fuse_args *args;
++
++		if (!ff->release_args) {
++			iput(ff->local_inode);
++			fuse_file_free(ff);
++			return;
++		}
++		args = &ff->release_args->args;
+@@ -174 +188,20 @@
+-	struct fuse_file *ff = fuse_file_open(fm, nodeid, file->f_flags, isdir);
++	struct fuse_file *ff;
++
++	/* Once OPEN is disabled there is no corresponding RELEASE to send.
++	 * Limit this experiment to read-only regular files on read-only
++	 * superblocks without writeback caching. Preserve the inode reference
++	 * for outstanding async reads, poll cleanup and error reporting.
++	 */
++	if (!isdir && fm->fc->no_open && !fm->fc->writeback_cache &&
++	    !(file->f_mode & FMODE_WRITE) && sb_rdonly(file_inode(file)->i_sb) &&
++	    S_ISREG(file_inode(file)->i_mode)) {
++		ff = alloc_file_state(fm, true);
++		if (!ff)
++			return -ENOMEM;
++		ff->nodeid = nodeid;
++		ff->open_flags = FOPEN_KEEP_CACHE;
++		file->private_data = ff;
++		return 0;
++	}
++
++	ff = fuse_file_open(fm, nodeid, file->f_flags, isdir);
+@@ -294,0 +328,3 @@
++	if (!ra)
++		return;
++
+@@ -314,0 +351,6 @@
++	if (!ra) {
++		ff->local_inode = igrab(inode);
++		fuse_file_put(ff, true, false);
++		return;
++	}
++
+@@ -495,0 +538,4 @@
++
++	/* No writer to drain on this read-only superblock. */
++	if (!ff->release_args && fm->fc->no_flush && sb_rdonly(inode->i_sb))
++		return filemap_check_errors(file->f_mapping);
+--- a/fs/fuse/fuse_i.h
++++ b/fs/fuse/fuse_i.h
+@@ -203,0 +204,3 @@
++	/* Held until the last async user drops a local-only open. */
++	struct inode *local_inode;
++

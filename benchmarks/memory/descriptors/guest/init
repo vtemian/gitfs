@@ -1,0 +1,24 @@
+#!/bin/sh
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+/bin/busybox --install -s /bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+exec </dev/console >/dev/console 2>&1
+uname -a
+ls -l /dev/fuse
+cd /lab
+export HOME=/tmp LANG=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+export GIT_AUTHOR_NAME='Memory host' GIT_AUTHOR_EMAIL=memory@example.test
+export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+export INTERVAL=60
+mode=profile; grep -qw gitfs_check /proc/cmdline && mode=checkout
+if ./lab "$mode" /bin/gitfs /bin/gitfs; then
+    echo LAB_OK
+else
+    echo FAILED
+    cat */reader/host.log
+fi
+# Allow the serial console to drain the last sample.
+sleep 1
+/bin/busybox reboot -f

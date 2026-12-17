@@ -1,0 +1,63 @@
+#!/bin/bash
+# Linux, as root. The fixture and binary inputs must be trusted.
+set -euo pipefail
+if [[ $# != 3 || $EUID != 0 ]]; then
+    echo "Usage: sudo $0 TRACE_FIXTURE BEFORE_BINARY AFTER_BINARY" >&2
+    exit 2
+fi
+base=$(realpath "$1")
+before=$(realpath "$2")
+after=$(realpath "$3")
+probes=$(realpath "$(dirname "$0")/descriptor.bt")
+[[ -x $base/agent && -d $base/before/remote.git && -x $before && -x $after ]]
+work=$(mktemp -d)
+echo "Trace logs in $work" >&2
+for engine in before after; do
+    binary=$before
+    [[ $engine == before ]] || binary=$after
+    unshare -m --propagation private --net bash -s -- "$base" "$binary" "$work/$engine" "$probes" <<'GUEST'
+set -euo pipefail
+base=$1
+binary=$2
+s=$3
+probes=$4
+m=$s/fs
+mkdir -p "$s"/{memory,fs}
+cp "$base/agent" "$s/agent"
+strace -f -qq -yy -e trace=openat,close,pread64 -o "$s/daemon.trace" \
+    "$binary" "$base/before/remote.git" "$m" \
+    -o "ro,metadata_timeout=3,branch=main,allow_other,user=nobody,group=nogroup,repo_path=$s/checkout,foreground=true,log=$s/daemon.log,fetch_timeout=60,idle_fetch_timeout=60,sentry_dsn=" &
+pid=$!
+cleanup() {
+    if mountpoint -q "$s/memory"; then umount "$s/memory"; fi
+    if mountpoint -q "$m"; then fusermount3 -u "$m"; fi
+    wait "$pid"
+}
+trap cleanup EXIT
+for i in {1..120}; do
+    test -d "$m/current/memory/archive" && break
+    sleep .03
+done
+test -d "$m/current/memory/archive"
+mount --bind "$m/current/memory" "$s/memory"
+mount -o remount,bind,ro "$s/memory"
+count() {
+    awk -v file="$s/checkout/memory/archive/case-" -v phase="$1" '
+        index($0, file) {split($2, op, /[(]/); n[op[1]]++}
+        END {printf "%s,%d,%d,%d\n", phase,n["openat"],n["close"],n["pread64"]}
+    ' "$s/daemon.trace"
+}
+expected="1024000 case-0017,case-0117,case-0217,case-0317,case-0417,case-0517,case-0617,case-0717,case-0817,case-0917"
+echo "pass,cumulative_openat,cumulative_close,cumulative_pread64" > "$s/counts.csv"
+count start >> "$s/counts.csv"
+for p in first warm expired; do
+    if test "$p" = expired; then sleep 3.25; fi
+    out=$(/usr/sbin/chroot --userspec=65534:65534 "$s" /agent search 'escalate to payments')
+    test "$out" = "$expected"
+    count "$p" >> "$s/counts.csv"
+done
+bpftrace -q -c "/usr/sbin/chroot --userspec=65534:65534 $s /agent search payments" "$probes" > "$s/kernel.log"
+grep -Fx "$expected" "$s/kernel.log"
+cat "$s/counts.csv" "$s/kernel.log"
+GUEST
+done
