@@ -960,3 +960,68 @@ fn search_tracks_peer_changes_through_a_read_only_mount() {
     assert_eq!(search(&notes, "Apple", true), "[]\n");
     m.finish();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
+fn resident_search_handles_large_answers_and_checkout() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        process::Stdio,
+    };
+    let project = seeded_project();
+    let dir = project.peer.join("notes");
+    fs::create_dir(&dir).unwrap();
+    let names: Vec<_> = (0..400).map(|id| format!("case-{id:04}.md")).collect();
+    for name in &names {
+        fs::write(dir.join(name), "common").unwrap();
+    }
+    project.publish("seed large answers");
+    let mut m = Mounted::start_with_options(
+        &project,
+        &[
+            "-o",
+            "ro,search_index=notes,fetch_timeout=60,idle_fetch_timeout=60",
+        ],
+    );
+    let notes = m.mount.join("current/notes");
+    m.until(|| notes.is_dir());
+    let mut client = Command::new(BIN)
+        .args(["search", "--stdin"])
+        .arg(&notes)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = client.stdin.take().unwrap();
+    let mut answers = BufReader::new(client.stdout.take().unwrap());
+    let mut check = |query: &str, expected: &[String]| {
+        writeln!(input, "{query}").unwrap();
+        let mut line = String::new();
+        assert_ne!(answers.read_line(&mut line).unwrap(), 0);
+        assert_eq!(
+            serde_json::from_str::<Vec<String>>(&line).unwrap(),
+            expected
+        );
+    };
+    check("common", &names);
+    check("common", &names);
+    for _ in 0..10 {
+        check("unique", &[]);
+    }
+    check("common", &names);
+    check(&"a".repeat(237), &[]);
+    check("unique", &[]);
+    fs::write(dir.join(&names[0]), "unique").unwrap();
+    project.publish("same-size edit");
+    control(&project, &["sync", "--wait"], true);
+    check("unique\r", &names[..1]);
+    check("common", &names[1..]);
+    fs::rename(dir.join(&names[0]), dir.join("moved")).unwrap();
+    project.publish("rename");
+    control(&project, &["sync", "--wait"], true);
+    check("unique", &["moved".to_owned()]);
+    drop(input);
+    assert!(client.wait().unwrap().success());
+    m.finish();
+}

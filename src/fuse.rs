@@ -281,7 +281,10 @@ extern "C" fn getxattr(p: Name, name: Name, out: *mut c_char, size: usize) -> c_
             .strip_prefix(crate::search::PREFIX.as_bytes())
             .ok_or_else(|| errno(libc::ENODATA))?;
         let query = std::str::from_utf8(query).map_err(|_| errno(libc::EINVAL))?;
-        let result = fs.search(&path(p), unsafe { (*fuse_get_context()).uid }, query)?;
+        // The callback owns the path for the duration of this synchronous lookup.
+        let bytes = unsafe { CStr::from_ptr(p) }.to_bytes();
+        let dir = Path::new(OsStr::from_bytes(bytes));
+        let result = fs.search(dir, unsafe { (*fuse_get_context()).uid }, query)?;
         if size != 0 {
             if size < result.len() {
                 return Err(errno(libc::ERANGE));

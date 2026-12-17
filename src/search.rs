@@ -6,10 +6,17 @@ use anyhow::{Context, Result, ensure};
 use std::{
     collections::{BTreeSet, HashSet},
     ffi::CString,
-    io::{self, Read},
+    fs::OpenOptions,
+    io::{self, BufRead, Read, Write},
+    os::unix::fs::OpenOptionsExt,
     os::unix::{ffi::OsStrExt, fs::PermissionsExt},
     path::{Path, PathBuf},
 };
+
+use libc::{ERANGE, fgetxattr};
+#[path = "search/reader.rs"]
+mod reader;
+use reader::Reader;
 
 pub const PREFIX: &str = "user.gitfs.search.";
 const MAX_QUERY: usize = 255 - PREFIX.len();
@@ -18,39 +25,80 @@ const MAX_ENTRIES: usize = 4096;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const BUCKETS: usize = 4096;
 
-pub fn client(dir: &Path, query: &str) -> Result<()> {
+fn attribute(query: &str) -> Result<CString> {
     ensure!(
         (1..=MAX_QUERY).contains(&query.len()),
         "search requires 1 to {MAX_QUERY} UTF-8 bytes"
     );
-    let path = CString::new(dir.as_os_str().as_bytes())?;
-    let attr = CString::new(format!("{PREFIX}{query}"))?;
-    let mut buf = vec![0u8; MAX_RESULT];
-    // One syscall, so the result cannot change between sizing and reading.
-    let len = unsafe {
-        libc::getxattr(
-            path.as_ptr(),
-            attr.as_ptr(),
-            buf.as_mut_ptr().cast(),
-            buf.len(),
-        )
+    Ok(CString::new(format!("{PREFIX}{query}"))?)
+}
+
+fn failure(dir: &Path, err: io::Error) -> anyhow::Error {
+    let hint = match err.raw_os_error() {
+        Some(libc::ENODATA | libc::ENOTSUP) => {
+            "check that search_index names this directory on a read-only GitFS mount"
+        }
+        Some(libc::E2BIG) => "too many matches, narrow your search",
+        Some(libc::EFBIG) => "directory exceeds the index limits (4096 entries or 8 MiB)",
+        Some(libc::EACCES) => "search requires the mounted file owner and a readable directory",
+        _ => "reading the search index",
     };
-    if len < 0 {
-        let err = io::Error::last_os_error();
-        let hint = match err.raw_os_error() {
-            Some(libc::ENODATA | libc::ENOTSUP) => {
-                "check that search_index names this directory on a read-only GitFS mount"
-            }
-            Some(libc::E2BIG) => "too many matches, narrow your search",
-            Some(libc::EFBIG) => "directory exceeds the index limits (4096 entries or 8 MiB)",
-            Some(libc::EACCES) => "search requires the mounted file owner and a readable directory",
-            _ => "reading the search index",
+    anyhow::Error::new(err).context(format!("{}: {hint}", dir.display()))
+}
+
+fn output(out: &mut impl Write, bytes: &[u8]) -> Result<()> {
+    // Treat other filesystems' xattr contents as untrusted.
+    let names: Vec<String> = serde_json::from_slice(bytes).context("invalid search response")?;
+    writeln!(out, "{}", serde_json::to_string(&names)?)?;
+    out.flush()?;
+    Ok(())
+}
+
+pub fn client(dir: &Path, query: Option<&str>) -> Result<()> {
+    let mut out = io::stdout().lock();
+    if let Some(q) = query {
+        let attr = attribute(q)?;
+        let path = CString::new(dir.as_os_str().as_bytes())?;
+        let mut buf = vec![0u8; MAX_RESULT];
+        let len = unsafe {
+            libc::getxattr(
+                path.as_ptr(),
+                attr.as_ptr(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+            )
         };
-        return Err(err).with_context(|| format!("{}: {hint}", dir.display()));
+        if len < 0 {
+            return Err(failure(dir, io::Error::last_os_error()));
+        }
+        return output(&mut out, &buf[..len as usize]);
     }
-    let names: Vec<String> =
-        serde_json::from_slice(&buf[..len as usize]).context("invalid search response")?;
-    println!("{}", serde_json::to_string(&names)?);
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY)
+        .open(dir)
+        .with_context(|| format!("opening search directory {}", dir.display()))?;
+    let mut reader = Reader::new(file);
+    let mut input = io::stdin().lock();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        // Limit even an unterminated input line. Allow a trailing CRLF.
+        if input
+            .by_ref()
+            .take((MAX_QUERY + 2) as u64)
+            .read_line(&mut line)?
+            == 0
+        {
+            break;
+        }
+        let q = line
+            .strip_suffix('\n')
+            .map_or(line.as_str(), |q| q.strip_suffix('\r').unwrap_or(q));
+        let attr = attribute(q)?;
+        let bytes = reader.read(&attr).map_err(|e| failure(dir, e))?;
+        output(&mut out, bytes)?;
+    }
     Ok(())
 }
 
