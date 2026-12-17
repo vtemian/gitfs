@@ -73,12 +73,21 @@ impl Pointer {
     }
 
     pub fn read(file: &File, len: u64) -> io::Result<Option<Self>> {
+        Self::inspect(file, len, |_| {})
+    }
+
+    fn inspect(file: &File, len: u64, plain: impl FnOnce(&[u8])) -> io::Result<Option<Self>> {
         if !Self::candidate(len) {
             return Ok(None);
         }
         let mut bytes = [0; MAX_POINTER];
         file.read_exact_at(&mut bytes[..len as usize], 0)?;
-        Ok(Self::parse(&bytes[..len as usize]))
+        let data = &bytes[..len as usize];
+        let pointer = Self::parse(data);
+        if pointer.is_none() {
+            plain(data);
+        }
+        Ok(pointer)
     }
 
     fn encode(&self) -> String {
@@ -216,6 +225,14 @@ impl Pointer {
 
     pub fn from_regular(path: &Path, len: u64) -> io::Result<Option<Self>> {
         Self::read(&open_regular(path)?, len)
+    }
+
+    // Only the zero-message read path can consume this copy. Never save a
+    // pointer as ordinary data, including a pointer to a missing object.
+    #[cfg(target_os = "linux")]
+    pub fn probe(path: &Path, len: u64, plain: impl FnOnce(&[u8])) -> io::Result<Option<Self>> {
+        let file = open_regular(path)?;
+        Self::inspect(&file, len, plain)
     }
 }
 

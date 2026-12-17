@@ -63,6 +63,11 @@ mod directory;
 #[cfg(target_os = "linux")]
 use directory::{DirectoryCache, DirectoryScan, Names};
 
+#[cfg(target_os = "linux")]
+mod probe;
+#[cfg(target_os = "linux")]
+use probe::Probes;
+
 enum Handle {
     Working {
         file: File,
@@ -118,6 +123,8 @@ pub struct Filesystem {
     #[cfg(target_os = "linux")]
     reader: Option<(PathBuf, Handle)>,
     #[cfg(target_os = "linux")]
+    probes: Option<Probes>,
+    #[cfg(target_os = "linux")]
     directories: DirectoryCache,
     #[cfg(target_os = "linux")]
     listed: indexmap::IndexMap<PathBuf, Instant>,
@@ -155,6 +162,8 @@ impl Filesystem {
             next: 1,
             #[cfg(target_os = "linux")]
             reader: None,
+            #[cfg(target_os = "linux")]
+            probes: None,
             #[cfg(target_os = "linux")]
             directories: Default::default(),
             #[cfg(target_os = "linux")]
@@ -225,7 +234,12 @@ impl Filesystem {
         mut changed: Option<&mut CheckoutChanges>,
     ) -> anyhow::Result<bool> {
         #[cfg(target_os = "linux")]
-        self.reader.take();
+        {
+            self.reader.take();
+            if let Some(probes) = &mut self.probes {
+                probes.clear();
+            }
+        }
         let result = repository::integrate(
             &self.repo,
             &self.config,
@@ -369,6 +383,25 @@ impl Filesystem {
         Ok(Some(s))
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn enable_probe_reuse(&mut self) {
+        self.probes = Some(Probes::default());
+    }
+
+    fn working_pointer(
+        &mut self,
+        _path: &Path,
+        full: &Path,
+        stat: &libc::stat,
+    ) -> io::Result<Option<Pointer>> {
+        let size = stat.st_size as u64;
+        #[cfg(target_os = "linux")]
+        if let Some(probes) = &mut self.probes {
+            return probes.inspect(_path, full, stat);
+        }
+        Pointer::from_regular(full, size)
+    }
+
     pub fn stat(&mut self, path: &Path) -> io::Result<libc::stat> {
         let mut s = match self.view(path)? {
             View::Root => virtual_stat(libc::S_IFDIR | 0o555, self.mounted),
@@ -382,7 +415,7 @@ impl Filesystem {
                 if self.config.lfs.enabled
                     && s.st_mode & libc::S_IFMT == libc::S_IFREG
                     && Pointer::candidate(s.st_size as u64)
-                    && let Some(ptr) = Pointer::from_regular(&full, s.st_size as u64)?
+                    && let Some(ptr) = self.working_pointer(path, &full, &s)?
                 {
                     s.st_size = ptr.size as i64;
                     s.st_blocks = ptr.size.div_ceil(512) as i64;
@@ -606,7 +639,22 @@ impl Filesystem {
     // Checkout discards it under the same lock before changing the tree.
     #[cfg(target_os = "linux")]
     pub fn read_path(&mut self, path: &Path, buf: &mut [u8], offset: u64) -> io::Result<usize> {
-        let handle = match self.reader.take() {
+        let probe = self.probes.as_mut().and_then(|p| p.take(path));
+        // A newer probe supersedes even a saved multi-request reader.
+        // On expiry or inode mismatch, always fall back to a fresh open.
+        let reader = self.reader.take().filter(|_| probe.is_none());
+        if let Some(probe) = probe
+            && let View::Current(relative) = self.view(path)?
+            && let Some(n) = probe.read(
+                &self.local(relative)?,
+                self.config.attribute_timeout(),
+                buf,
+                offset,
+            )?
+        {
+            return Ok(n);
+        }
+        let handle = match reader {
             Some((p, handle)) if p == path => handle,
             _ => self.open_handle(path, libc::O_RDONLY, None)?,
         };

@@ -192,6 +192,9 @@ extern "C" fn init(_conn: Buffer, #[cfg(target_os = "linux")] cfg: Buffer) -> Bu
             cfg!(target_endian = "little") && fs.config.read_only() && fs.invalidate.is_some();
         unsafe { entries.init(_conn, cfg, reuse.then(|| fs.config.attribute_timeout())) };
         fs.keep_pages = reuse && entries.enabled() && !entries.zero_open();
+        if entries.zero_open() && fs.config.lfs.enabled {
+            fs.enable_probe_reuse();
+        }
     }
     let _ = m.worker.set(Worker::start(m.state.clone()));
     mount.cast()
