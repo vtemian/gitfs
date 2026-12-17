@@ -148,7 +148,7 @@ impl Document {
     }
 }
 
-fn grams(text: &str) -> impl Iterator<Item = usize> + '_ {
+fn grams(text: &str) -> impl DoubleEndedIterator<Item = usize> + '_ {
     text.as_bytes().windows(3).map(|w| {
         let key = u32::from_be_bytes([0, w[0], w[1], w[2]]);
         (key.wrapping_mul(0x9e3779b1) >> (32 - BUCKETS.ilog2())) as usize
@@ -287,21 +287,23 @@ impl Index {
         if let Some(i) = self.answers.iter().position(|(key, _)| key == query) {
             return Ok(&self.answers[i].1);
         }
-        let bytes = self.matches(query)?;
-        if self.answers.len() == MAX_ANSWERS {
-            self.answers.pop_front();
-        }
-        self.answers.push_back((query.to_owned(), bytes));
-        Ok(&self.answers.back().unwrap().1)
-    }
-
-    fn matches(&self, query: &str) -> io::Result<Vec<u8>> {
-        let mut json = Vec::with_capacity(256);
+        // Evict before building so a miss can reuse both allocations.
+        // Never install a truncated or failed reply.
+        let (mut key, mut json) = if self.answers.len() == MAX_ANSWERS {
+            self.answers.pop_front().unwrap()
+        } else {
+            (String::new(), Vec::with_capacity(256))
+        };
+        key.clear();
+        key.push_str(query);
+        json.clear();
         json.push(b'[');
         for (group, masks) in self.files.chunks(64).zip(&self.masks) {
             // Short queries have no trigrams, so check every file.
             let mut candidates = u64::MAX >> (64 - group.len());
-            for gram in grams(query) {
+            // Identifiers often share a long prefix. Test the final
+            // trigram first, then verify every surviving match as usual.
+            for gram in grams(query).rev() {
                 candidates &= masks[gram];
                 if candidates == 0 {
                     break;
@@ -323,7 +325,11 @@ impl Index {
             }
         }
         json.push(b']');
-        Ok(json)
+        if json.capacity() > MAX_RESULT {
+            json.shrink_to_fit();
+        }
+        self.answers.push_back((key, json));
+        Ok(&self.answers.back().unwrap().1)
     }
 }
 
