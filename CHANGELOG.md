@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Cache existing directory entries on supported Linux mounts and expire changed names during checkout. Keep checking names on every lookup when the kernel or libfuse lacks entry expiry support.
+
 ## 2.3.0 - 2026-12-17
 
 - Invalidate Linux kernel caches for changed checkout paths and their parents before sync completes. Cache attributes for one second by default on Linux read-only mounts and revalidate names on every lookup.

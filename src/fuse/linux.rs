@@ -13,7 +13,22 @@ struct Args {
 type Invalidate = unsafe extern "C" fn(Buffer, Name) -> c_int;
 type SessionFn = unsafe extern "C" fn(Buffer);
 
+macro_rules! symbol {
+    ($lib:expr, $name:literal) => {{
+        let ptr = unsafe { libc::dlsym($lib, $name.as_ptr()) };
+        if ptr.is_null() {
+            return None;
+        }
+        // Signatures above follow fuse.h, fuse_opt.h and fuse_common.h.
+        unsafe { std::mem::transmute_copy(&ptr) }
+    }};
+}
+
+mod entries;
+pub(super) use entries::Entries;
+
 pub(super) struct Api {
+    entries: Option<entries::Api>,
     new: unsafe extern "C" fn(*mut Args, *const Operations, usize, Buffer) -> Buffer,
     free_args: unsafe extern "C" fn(*mut Args),
     mount: unsafe extern "C" fn(Buffer, Name) -> c_int,
@@ -31,28 +46,19 @@ impl Api {
     pub(super) fn load(lib: Buffer) -> Option<Self> {
         // Use the named 3.1 loop ABI. The unversioned fuse_loop_mt changed
         // its second parameter to a pointer in 3.2.
-        macro_rules! symbol {
-            ($name:literal) => {{
-                let ptr = unsafe { libc::dlsym(lib, $name.as_ptr()) };
-                if ptr.is_null() {
-                    return None;
-                }
-                // Signatures above follow fuse.h, fuse_opt.h and fuse_common.h.
-                unsafe { std::mem::transmute_copy(&ptr) }
-            }};
-        }
         Some(Self {
-            new: symbol!(c"fuse_new_31"),
-            free_args: symbol!(c"fuse_opt_free_args"),
-            mount: symbol!(c"fuse_mount"),
-            daemonize: symbol!(c"fuse_daemonize"),
-            session: symbol!(c"fuse_get_session"),
-            signals: symbol!(c"fuse_set_signal_handlers"),
-            run: symbol!(c"fuse_loop_mt_31"),
-            remove_signals: symbol!(c"fuse_remove_signal_handlers"),
-            unmount: symbol!(c"fuse_unmount"),
-            destroy: symbol!(c"fuse_destroy"),
-            invalidate: symbol!(c"fuse_invalidate_path"),
+            entries: entries::Api::load(lib),
+            new: symbol!(lib, c"fuse_new_31"),
+            free_args: symbol!(lib, c"fuse_opt_free_args"),
+            mount: symbol!(lib, c"fuse_mount"),
+            daemonize: symbol!(lib, c"fuse_daemonize"),
+            session: symbol!(lib, c"fuse_get_session"),
+            signals: symbol!(lib, c"fuse_set_signal_handlers"),
+            run: symbol!(lib, c"fuse_loop_mt_31"),
+            remove_signals: symbol!(lib, c"fuse_remove_signal_handlers"),
+            unmount: symbol!(lib, c"fuse_unmount"),
+            destroy: symbol!(lib, c"fuse_destroy"),
+            invalidate: symbol!(lib, c"fuse_invalidate_path"),
         })
     }
 
@@ -93,8 +99,12 @@ impl Api {
                 } else if (self.signals)(session) != 0 {
                     6
                 } else {
-                    let active = Arc::new(Mutex::new(Some(Live(fuse))));
-                    let notify = notifier(active.clone(), self.invalidate, cfg);
+                    let active = Arc::new(Mutex::new(Some(Live { fuse, session })));
+                    if !cfg.attribute_timeout().is_zero() {
+                        mount.entries = self.entries.and_then(|api| api.install(session));
+                    }
+                    let notify =
+                        notifier(active.clone(), self.invalidate, cfg, mount.entries.clone());
                     mount.state.lock().unwrap().invalidate = Some(notify);
                     let status = (self.run)(fuse, 0);
                     // Revoke the pointer and wait out any in-flight call
@@ -112,42 +122,79 @@ impl Api {
     }
 }
 
-struct Live(Buffer);
-// Only fuse_invalidate_path uses this pointer on the worker thread. The
-// loop owner revokes it under the same mutex before tearing down libfuse.
+struct Live {
+    fuse: Buffer,
+    session: Buffer,
+}
+// Only notifications use these pointers on the worker thread. The loop
+// owner revokes both under the same mutex before tearing down libfuse.
 unsafe impl Send for Live {}
 
 fn notifier(
     active: Arc<Mutex<Option<Live>>>,
     invalidate: Invalidate,
     cfg: &Config,
+    entries: Option<Arc<Entries>>,
 ) -> crate::fs::Invalidate {
     let root = Path::new("/").join(&cfg.current);
     let ttl = cfg.attribute_timeout();
     Arc::new(move |paths| {
         let count = paths.len();
+        let entries = entries.as_ref().filter(|e| e.enabled());
+        let mut cached = std::collections::HashMap::new();
         let mut sent = 0;
-        for path in paths {
+        let mut expired = 0;
+        let mut failure = None;
+        for path in &paths {
             let name =
                 CString::new(root.join(path).as_os_str().as_bytes()).expect("Git path without NUL");
             let rc = {
                 let guard = active.lock().unwrap();
                 let Some(live) = guard.as_ref() else { return };
-                unsafe { invalidate(live.0, name.as_ptr()) }
+                if entries.is_some() {
+                    match Entries::invalidate(live, invalidate, &name) {
+                        Ok(id) => {
+                            cached.insert(path.as_path(), id);
+                            0
+                        }
+                        Err(rc) => rc,
+                    }
+                } else {
+                    unsafe { invalidate(live.fuse, name.as_ptr()) }
+                }
             };
             match rc {
                 0 => sent += 1,
-                // Unvisited paths and evicted inodes need no notification.
                 n if n == -libc::ENOENT => (),
-                _ => {
-                    log::warn!(
-                        "kernel cache invalidation failed ({rc}), waiting for attribute expiry"
-                    );
-                    std::thread::sleep(ttl);
-                    return;
+                _ => failure = Some(rc),
+            }
+        }
+        if let Some(api) = entries {
+            // Negative lookups are never cached. Only expire positive names
+            // that existed in this session. In particular a file replaced
+            // by a directory cannot be the parent of cached children.
+            for path in cached.keys() {
+                let (Some(parent), Some(child)) = (path.parent(), path.file_name()) else {
+                    continue;
+                };
+                let Some(&id) = cached.get(parent) else {
+                    continue;
+                };
+                let guard = active.lock().unwrap();
+                let Some(live) = guard.as_ref() else { return };
+                match api.expire(live, id, child) {
+                    0 => expired += 1,
+                    n if n == -libc::ENOENT => (),
+                    rc => failure = Some(rc),
                 }
             }
         }
-        log::debug!("Invalidated {sent} of {count} checkout paths");
+        if let Some(rc) = failure {
+            log::warn!("kernel cache invalidation failed ({rc}), waiting for metadata expiry");
+            std::thread::sleep(ttl);
+        }
+        log::debug!(
+            "Invalidated {sent} of {count} checkout paths, expired {expired} directory entries"
+        );
     })
 }

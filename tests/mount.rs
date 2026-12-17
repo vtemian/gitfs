@@ -195,6 +195,45 @@ fn cached_metadata_tracks_remote_changes_after_expiry() {
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires permission to mount a FUSE filesystem"]
+fn checkout_expires_raw_names_and_both_sides_of_directory_rename() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let project = seeded_project();
+    let raw = OsStr::from_bytes(b"case-\xff");
+    let old = project.peer.join("old");
+    fs::create_dir(&old).unwrap();
+    fs::write(old.join(raw), "note").unwrap();
+    project.publish("seed raw name");
+    let mut m = Mounted::start_with_options(
+        &project,
+        &["-o", "ro,fetch_timeout=60,idle_fetch_timeout=60"],
+    );
+    let view = m.mount.join("current");
+    m.until(|| view.join("old").is_dir());
+    let new = project.peer.join("new");
+    fs::rename(&old, &new).unwrap();
+    project.publish("move directory");
+    assert_eq!(fs::read(view.join("old").join(raw)).unwrap(), b"note");
+    assert!(!view.join("new").try_exists().unwrap());
+    control(&project, &["sync", "--wait"], true);
+    assert!(!view.join("old").try_exists().unwrap());
+    assert_eq!(fs::read(view.join("new").join(raw)).unwrap(), b"note");
+
+    fs::remove_file(new.join(raw)).unwrap();
+    fs::create_dir(new.join(raw)).unwrap();
+    fs::write(new.join(raw).join("child"), "nested").unwrap();
+    project.publish("change raw file into directory");
+    assert!(view.join("new").join(raw).is_file());
+    control(&project, &["sync", "--wait"], true);
+    assert_eq!(
+        fs::read(view.join("new").join(raw).join("child")).unwrap(),
+        b"nested"
+    );
+    m.finish();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
 fn checkout_invalidates_cached_attributes_before_sync_returns() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     for (mode, view) in [("ro", "live"), ("rw,metadata_timeout=1", "/")] {

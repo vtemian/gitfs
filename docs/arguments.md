@@ -23,7 +23,7 @@ On Linux, [mount -t fuse.gitfs](usage.md#linux-mount) accepts GitFS options toge
 | `history_path` | `history` | Read-only directory name. This name is reserved at the root, including in root mode |
 | `max_size` | 10 | Maximum resulting write end or truncate length in MiB. Zero disables the limit |
 | `max_offset` | 0 | Maximum write start in MiB. Zero disables the additional offset limit |
-| `metadata_timeout` | 1 for Linux `ro` in the development build, otherwise 0 | Kernel attribute cache lifetime in seconds (0 to 1). Set to 0 to disable attribute caching. |
+| `metadata_timeout` | 1 for Linux `ro` since 2.3.0, otherwise 0 | Maximum kernel attribute and supported directory entry cache lifetime in seconds (0 to 1). Set to 0 to disable both. |
 | `cache_size` | 800 | Number of cached snapshot path lookups. Zero disables caching |
 | `ignore_file` | Empty | Extra Git ignore rules loaded at startup |
 | `hard_ignore` | Empty | Additional glob patterns separated by a vertical bar, for example `*.bak&#124;cache` |
@@ -31,9 +31,11 @@ On Linux, [mount -t fuse.gitfs](usage.md#linux-mount) accepts GitFS options toge
 
 ### Kernel cache behavior
 
-The Linux development build invalidates cached attributes and file pages for changed paths and their parent directories after checkout, before `gitfs sync --wait` reports success. It rechecks directory entry names on every lookup, even with a positive `metadata_timeout`. This keeps renames, deletions and file type changes visible. It can cost more on workloads that previously opted into caching names.
+Since 2.3.0, Linux invalidates cached attributes and file pages for changed paths and their parent directories after checkout, before `gitfs sync --wait` reports success. GitFS 2.3.0 rechecks names on every lookup.
 
-If the necessary libfuse functions are missing, Linux disables metadata caching. A failed notification is logged and the worker waits for the configured attribute lifetime before completing sync. Writable mounts still default to zero. Changes made directly to the backing checkout bypass GitFS and its notifications.
+The development build also caches existing names when the kernel supports FUSE entry expiry (protocol 7.38 or newer) and libfuse provides the required notification and I/O functions. A checkout expires changed names so the next lookup rechecks them. Missing names stay uncached. This works for renamed and deleted entries and for changes in file type. Expiry preserves submounts.
+
+If entry expiry is unavailable, Linux keeps checking names on every lookup. If inode notifications are unavailable too, Linux disables metadata caching. A failed notification is logged and the worker waits for the configured timeout before completing sync. Writable mounts still default to zero. Changes made directly to the backing checkout bypass GitFS and its notifications.
 
 GitFS 2.2.0 and macOS default to zero and cache both names and attributes when given a positive timeout. Changes may remain stale until that timeout expires on those versions.
 

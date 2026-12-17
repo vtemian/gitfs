@@ -168,14 +168,20 @@ unsafe fn fuse_get_context() -> *const FuseContext {
 }
 
 struct Mount {
+    #[cfg(target_os = "linux")]
+    entries: Option<Arc<linux::Entries>>,
     state: Shared,
     worker: OnceLock<Result<Worker>>,
 }
 
-extern "C" fn init(_: Buffer, #[cfg(target_os = "linux")] _: Buffer) -> Buffer {
+extern "C" fn init(_conn: Buffer, #[cfg(target_os = "linux")] cfg: Buffer) -> Buffer {
     // libfuse invokes init after daemonizing. Never start threads before fork.
     let mount = unsafe { (*fuse_get_context()).private_data.cast::<Mount>() };
     let m = unsafe { &*mount };
+    #[cfg(target_os = "linux")]
+    if let Some(entries) = &m.entries {
+        unsafe { entries.init(_conn, cfg) };
+    }
     let _ = m.worker.set(Worker::start(m.state.clone()));
     mount.cast()
 }
@@ -521,8 +527,7 @@ pub fn mount(fs: Filesystem, cfg: &Config) -> Result<()> {
     #[cfg(target_os = "macos")]
     let managed = false;
     let ttl = cfg.attribute_timeout().as_secs_f64();
-    // fuse_invalidate_path evicts inode attributes and pages, not dentries.
-    // Always revalidate names on Linux, including file-to-symlink changes.
+    // Linux init enables positive entry caching only after negotiating expiry.
     let (attr, entry) = if managed {
         (ttl, 0.0)
     } else if cfg!(target_os = "linux") {
@@ -560,6 +565,8 @@ pub fn mount(fs: Filesystem, cfg: &Config) -> Result<()> {
     let argc = argv.len() as c_int;
     argv.push(ptr::null_mut());
     let mut mount = Mount {
+        #[cfg(target_os = "linux")]
+        entries: None,
         state: Arc::new(Mutex::new(fs)),
         worker: OnceLock::new(),
     };
@@ -637,6 +644,8 @@ mod tests {
     fn callbacks_round_trip_without_kernel_mount() {
         let f = crate::tests::fixture("merge_timeout=60");
         let mut mount = Mount {
+            #[cfg(target_os = "linux")]
+            entries: None,
             state: Arc::new(Mutex::new(f.fs)),
             worker: OnceLock::new(),
         };
