@@ -391,7 +391,7 @@ fn main() {
     }
     if args
         .first()
-        .is_some_and(|s| matches!(s.as_str(), "search" | "compare" | "trace"))
+        .is_some_and(|s| matches!(s.as_str(), "search" | "compare" | "trace" | "reuse"))
     {
         return search(&root, &args);
     }
@@ -458,6 +458,45 @@ fn idle(root: &Path) {
     }
 }
 
+fn verified_scan(reader: &Host, expected: &[String]) -> f64 {
+    let start = Instant::now();
+    let out = reader
+        .agent("search")
+        .arg("escalate to payments")
+        .output()
+        .unwrap();
+    let ms = elapsed(start);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!("1024000 {}\n", expected.join(","))
+    );
+    ms
+}
+
+// Separate back-to-back reuse from scans that miss the one-second timeout.
+fn reuse(root: &Path, before: &str, after: &str, expected: &[String]) {
+    let mut hosts = [("before", before), ("after", after)].map(|(name, binary)| {
+        (
+            name,
+            Host::start_with(&remote(root, name), "reader", Some(binary), true, ""),
+        )
+    });
+    println!("round,engine,expired_ms,repeat_ms,bytes,hits");
+    for i in 0..=12 {
+        sleep(Duration::from_millis(1200));
+        for (engine, reader) in &hosts {
+            let expired = verified_scan(reader, expected);
+            let repeat = verified_scan(reader, expected);
+            println!("{i},{engine},{expired:.3},{repeat:.3},1024000,10");
+        }
+        hosts.reverse();
+    }
+    for (_, mut reader) in hosts {
+        reader.stop();
+    }
+}
+
 // Count requests separately so FUSE debug logging never enters timing runs.
 fn trace(root: &Path, before: &str, after: &str, expected: &[String]) {
     println!("engine,pass,lookup,getattr,open,read");
@@ -474,16 +513,7 @@ fn trace(root: &Path, before: &str, after: &str, expected: &[String]) {
             if pass == "expired" {
                 sleep(Duration::from_millis(1200));
             }
-            let out = reader
-                .agent("search")
-                .arg("escalate to payments")
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{out:?}");
-            assert_eq!(
-                String::from_utf8(out.stdout).unwrap(),
-                format!("1024000 {}\n", expected.join(","))
-            );
+            verified_scan(&reader, expected);
             let now = counts();
             let [lookup, getattr, open, read] = [0, 1, 2, 3].map(|i| now[i] - last[i]);
             assert_eq!(
@@ -524,6 +554,7 @@ fn search(root: &Path, args: &[String]) {
     git(&seed, &["add", "memory/archive", "memory/archive.tsv"]);
     git(&seed, &["commit", "-qm", "Archive 1000 case notes"]);
     let (variants, rounds) = match args {
+        [cmd, before, after] if cmd == "reuse" => return reuse(root, before, after, &expected),
         [cmd, before, after] if cmd == "trace" => return trace(root, before, after, &expected),
         [cmd] if cmd == "search" => (vec![("gitfs", Some("gitfs"), ""), ("git", None, "")], 10),
         [cmd, before, after] if cmd == "compare" => {
