@@ -392,7 +392,7 @@ fn main() {
     if args.first().is_some_and(|s| {
         matches!(
             s.as_str(),
-            "search" | "compare" | "trace" | "reuse" | "fresh"
+            "search" | "compare" | "trace" | "reuse" | "fresh" | "listing"
         )
     }) {
         return search(&root, &args);
@@ -494,20 +494,41 @@ fn fresh(root: &Path, before: &str, after: &str, expected: &[String]) {
 }
 
 // Separate back-to-back reuse from scans that miss the one-second timeout.
-fn reuse(root: &Path, before: &str, after: &str, expected: &[String]) {
+fn reuse(root: &Path, before: &str, after: &str, expected: &[String], list_only: bool) {
     let mut hosts = [("before", before), ("after", after)].map(|(name, binary)| {
         (
             name,
             Host::start_with(&remote(root, name), "reader", Some(binary), true, ""),
         )
     });
-    println!("round,engine,expired_ms,repeat_ms,bytes,hits");
+    let names = (0..1000)
+        .map(|i| format!("case-{i:04}.md"))
+        .collect::<Vec<_>>()
+        .join(",")
+        + "\n";
+    let measure = |reader: &Host| {
+        if !list_only {
+            return verified_scan(reader, expected);
+        }
+        let start = Instant::now();
+        let out = reader.agent("list").output().unwrap();
+        let ms = elapsed(start);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, names.as_bytes());
+        ms
+    };
+    let (columns, result) = if list_only {
+        ("names", "1000")
+    } else {
+        ("bytes,hits", "1024000,10")
+    };
+    println!("round,engine,expired_ms,repeat_ms,{columns}");
     for i in 0..=12 {
         sleep(Duration::from_millis(1200));
         for (engine, reader) in &hosts {
-            let expired = verified_scan(reader, expected);
-            let repeat = verified_scan(reader, expected);
-            println!("{i},{engine},{expired:.3},{repeat:.3},1024000,10");
+            let expired = measure(reader);
+            let repeat = measure(reader);
+            println!("{i},{engine},{expired:.3},{repeat:.3},{result}");
         }
         hosts.reverse();
     }
@@ -518,14 +539,22 @@ fn reuse(root: &Path, before: &str, after: &str, expected: &[String]) {
 
 // Count requests separately so FUSE debug logging never enters timing runs.
 fn trace(root: &Path, before: &str, after: &str, expected: &[String]) {
-    println!("engine,pass,lookup,getattr,open,read,flush");
+    println!("engine,pass,lookup,getattr,open,read,flush,readdir,readdirplus");
     for (name, binary) in [("before", before), ("after", after)] {
         let remote = remote(root, name);
         let mut reader = Host::start_with(&remote, "reader", Some(binary), true, ",debug=true");
         let counts = || {
             let log = fs::read_to_string(reader.dir.join("host.log")).unwrap();
-            ["LOOKUP", "GETATTR", "OPEN", "READ", "FLUSH"]
-                .map(|op| log.matches(&format!("opcode: {op} (")).count())
+            [
+                "LOOKUP",
+                "GETATTR",
+                "OPEN",
+                "READ",
+                "FLUSH",
+                "READDIR",
+                "READDIRPLUS",
+            ]
+            .map(|op| log.matches(&format!("opcode: {op} (")).count())
         };
         let mut last = counts();
         for pass in ["first", "repeat", "expired"] {
@@ -534,7 +563,8 @@ fn trace(root: &Path, before: &str, after: &str, expected: &[String]) {
             }
             verified_scan(&reader, expected);
             let now = counts();
-            let [lookup, getattr, open, read, flush] = [0, 1, 2, 3, 4].map(|i| now[i] - last[i]);
+            let [lookup, getattr, open, read, flush, list, plus] =
+                [0, 1, 2, 3, 4, 5, 6].map(|i| now[i] - last[i]);
             if pass == "first" {
                 assert_eq!(
                     read, 1001,
@@ -542,7 +572,8 @@ fn trace(root: &Path, before: &str, after: &str, expected: &[String]) {
                 );
             }
             assert!(lookup > 0, "missing debug log for .git check");
-            println!("{name},{pass},{lookup},{getattr},{open},{read},{flush}");
+            assert!(list + plus > 0, "missing directory scan");
+            println!("{name},{pass},{lookup},{getattr},{open},{read},{flush},{list},{plus}");
             last = now;
         }
         reader.stop();
@@ -577,7 +608,9 @@ fn search(root: &Path, args: &[String]) {
     git(&seed, &["commit", "-qm", "Archive 1000 case notes"]);
     let (variants, rounds) = match args {
         [cmd, before, after] if cmd == "fresh" => return fresh(root, before, after, &expected),
-        [cmd, before, after] if cmd == "reuse" => return reuse(root, before, after, &expected),
+        [cmd, before, after] if cmd == "reuse" || cmd == "listing" => {
+            return reuse(root, before, after, &expected, cmd == "listing")
+        }
         [cmd, before, after] if cmd == "trace" => return trace(root, before, after, &expected),
         [cmd] if cmd == "search" => (vec![("gitfs", Some("gitfs"), ""), ("git", None, "")], 10),
         [cmd, before, after] if cmd == "compare" => {

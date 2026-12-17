@@ -36,6 +36,14 @@ fn main() {
                 .collect();
             println!("{} {}", text.len(), hits.join(","));
         }
+        "list" => {
+            let mut names: Vec<_> = fs::read_dir("/memory/archive")
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            println!("{}", names.join(","));
+        }
         "search" => {
             let mut hits = Vec::new();
             let mut bytes = 0;
