@@ -181,6 +181,12 @@ extern "C" fn init(_conn: Buffer, #[cfg(target_os = "linux")] cfg: Buffer) -> Bu
     #[cfg(target_os = "linux")]
     if let Some(entries) = &m.entries {
         unsafe { entries.init(_conn, cfg) };
+        #[cfg(target_endian = "little")]
+        if entries.enabled()
+            && let Ok(mut fs) = m.state.lock()
+        {
+            fs.keep_pages = fs.config.read_only() && fs.invalidate.is_some();
+        }
     }
     let _ = m.worker.set(Worker::start(m.state.clone()));
     mount.cast()
@@ -418,6 +424,11 @@ extern "C" fn open(p: Name, fi: Info) -> c_int {
             == libc::O_RDONLY
         {
             fi.bits |= 1 << 7;
+            // fuse_file_info.keep_cache applies only to this open. The
+            // worker revokes reuse before invalidating changed paths.
+            if fs.keep_pages {
+                fi.bits |= 1 << 2;
+            }
         }
         Ok(0)
     })
@@ -684,18 +695,21 @@ mod tests {
         assert_eq!((OPERATIONS.release)(name, &mut info), 0);
         assert_eq!((OPERATIONS.release)(name, &mut info), -libc::EBADF);
         #[cfg(all(target_os = "linux", target_endian = "little"))]
-        for (flags, noflush) in [
-            (libc::O_RDONLY, true),
-            (libc::O_WRONLY, false),
-            (libc::O_RDWR, false),
-            (libc::O_WRONLY | libc::O_APPEND, false),
+        for (flags, reuse, noflush) in [
+            (libc::O_RDONLY, false, true),
+            (libc::O_RDONLY, true, true),
+            (libc::O_WRONLY, true, false),
+            (libc::O_RDWR, true, false),
+            (libc::O_WRONLY | libc::O_APPEND, true, false),
         ] {
+            mount.state.lock().unwrap().keep_pages = reuse;
             let mut handle = FileInfo {
                 flags,
                 ..unsafe { std::mem::zeroed() }
             };
             assert_eq!((OPERATIONS.open)(name, &mut handle), 0);
             assert_eq!(handle.bits & (1 << 7) != 0, noflush);
+            assert_eq!(handle.bits & (1 << 2) != 0, noflush && reuse);
             assert_eq!((OPERATIONS.release)(name, &mut handle), 0);
         }
         assert_eq!(

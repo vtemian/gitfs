@@ -121,7 +121,7 @@ impl Entries {
         }
     }
 
-    pub(super) fn enabled(&self) -> bool {
+    pub(crate) fn enabled(&self) -> bool {
         self.enabled.load(Ordering::Acquire)
     }
 

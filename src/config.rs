@@ -287,15 +287,18 @@ impl Cli {
 }
 
 impl Config {
+    pub fn read_only(&self) -> bool {
+        self.mount_flags
+            .iter()
+            .rev()
+            .map(String::as_str)
+            .find(|f| matches!(*f, "ro" | "rw"))
+            == Some("ro")
+    }
+
     pub fn attribute_timeout(&self) -> Duration {
         self.metadata_timeout.unwrap_or_else(|| {
-            let mode = self
-                .mount_flags
-                .iter()
-                .rev()
-                .map(String::as_str)
-                .find(|f| matches!(*f, "ro" | "rw"));
-            if cfg!(target_os = "linux") && mode == Some("ro") {
+            if cfg!(target_os = "linux") && self.read_only() {
                 Duration::from_secs(1)
             } else {
                 Duration::ZERO

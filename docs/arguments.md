@@ -23,7 +23,7 @@ On Linux, [mount -t fuse.gitfs](usage.md#linux-mount) accepts GitFS options toge
 | `history_path` | `history` | Read-only directory name. This name is reserved at the root, including in root mode |
 | `max_size` | 10 | Maximum resulting write end or truncate length in MiB. Zero disables the limit |
 | `max_offset` | 0 | Maximum write start in MiB. Zero disables the additional offset limit |
-| `metadata_timeout` | 1 for Linux `ro` since 2.3.0, otherwise 0 | Maximum kernel attribute and supported directory entry cache lifetime in seconds (0 to 1). Set to 0 to disable both. |
+| `metadata_timeout` | 1 for Linux `ro` since 2.3.0, otherwise 0 | Maximum kernel attribute and supported directory entry cache lifetime in seconds (0 to 1). Zero also disables page reuse across opens. |
 | `cache_size` | 800 | Number of cached snapshot path lookups. Zero disables caching |
 | `ignore_file` | Empty | Extra Git ignore rules loaded at startup |
 | `hard_ignore` | Empty | Additional glob patterns separated by a vertical bar, for example `*.bak&#124;cache` |
@@ -34,6 +34,10 @@ On Linux, [mount -t fuse.gitfs](usage.md#linux-mount) accepts GitFS options toge
 Since 2.3.0, Linux invalidates cached attributes and file pages for changed paths and their parent directories after checkout, before `gitfs sync --wait` reports success. GitFS 2.3.0 rechecks names on every lookup.
 
 The development build also caches existing names when the kernel supports FUSE entry expiry (protocol 7.38 or newer) and libfuse provides the required notification and I/O functions. A checkout expires changed names so the next lookup rechecks them. Missing names stay uncached. This works for renamed and deleted entries and for changes in file type. Expiry preserves submounts.
+
+On little-endian Linux, read-only mounts with entry expiry enabled also reuse file pages across opens. The kernel can keep pages past the metadata timeout until checkout invalidates them or memory pressure evicts them. Set `-o ro,metadata_timeout=0` to opt out. Writable mounts do not request page reuse, even with a positive timeout.
+
+During checkout, GitFS pauses reuse and retires open readers for changed working files, including Git LFS payloads. This prevents a reader from putting obsolete bytes back into the shared cache. If a read or file stat returns `ESTALE`, reopen the path. Unchanged readers and historical snapshots stay open. A notification failure disables reuse for the rest of the mount.
 
 If entry expiry is unavailable, Linux keeps checking names on every lookup. If inode notifications are unavailable too, Linux disables metadata caching. A failed notification is logged and the worker waits for the configured timeout before completing sync. Writable mounts still default to zero. Changes made directly to the backing checkout bypass GitFS and its notifications.
 

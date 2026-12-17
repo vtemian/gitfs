@@ -617,6 +617,35 @@ fn wait_for(mut condition: impl FnMut() -> bool) {
 }
 
 #[test]
+fn worker_suspends_page_reuse_until_successful_invalidation() {
+    for success in [true, false] {
+        let mut f = fixture("ro,fetch_timeout=0.04");
+        f.fs.keep_pages = true;
+        let id =
+            f.fs.open("/current/file".as_ref(), libc::O_RDONLY, None)
+                .unwrap();
+        let state = Arc::new(Mutex::new(f.fs));
+        let weak = Arc::downgrade(&state);
+        let (sent, notified) = std::sync::mpsc::channel();
+        state.lock().unwrap().invalidate = Some(Arc::new(move |paths| {
+            let shared = weak.upgrade().unwrap();
+            let fs = shared.lock().unwrap();
+            assert!(!fs.keep_pages);
+            assert!(paths.contains(Path::new("file")));
+            let error = fs.read(id, &mut [0], 0).unwrap_err();
+            assert_eq!(error.raw_os_error(), Some(libc::ESTALE));
+            sent.send(()).unwrap();
+            success
+        }));
+        upstream(&f.remote, &[("file", Some(b"replaced"))]);
+        let worker = Worker::start(state.clone()).unwrap();
+        notified.recv_timeout(Duration::from_secs(5)).unwrap();
+        worker.finish().unwrap();
+        assert_eq!(state.lock().unwrap().keep_pages, success);
+    }
+}
+
+#[test]
 fn worker_blocks_checkout_while_writing_then_batches_and_pulls() {
     let f = fixture("merge_timeout=0.04,fetch_timeout=0.04,min_idle_times=100");
     let state: Shared = Arc::new(Mutex::new(f.fs));

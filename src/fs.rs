@@ -67,13 +67,15 @@ enum Handle {
         dirty: Option<String>,
     },
     Snapshot(Arc<[u8]>),
-    Object(File),
+    Object(File, Option<PathBuf>),
+    Stale,
 }
 
-pub type Invalidate = Arc<dyn Fn(std::collections::HashSet<PathBuf>) + Send + Sync>;
+pub type Invalidate = Arc<dyn Fn(std::collections::HashSet<PathBuf>) -> bool + Send + Sync>;
 
 pub struct Filesystem {
     pub invalidate: Option<Invalidate>,
+    pub keep_pages: bool,
     pub config: Arc<Config>,
     pub repo: Repository,
     pub root: PathBuf,
@@ -104,6 +106,7 @@ impl Filesystem {
         }
         let mut state = Self {
             invalidate: None,
+            keep_pages: false,
             root,
             repo,
             config,
@@ -268,18 +271,38 @@ impl Filesystem {
         self.last_change = Instant::now();
     }
 
+    // An old working descriptor can refill the shared kernel page cache
+    // after invalidation. Retire only affected readers, never snapshots.
+    pub fn retire_readers(&mut self, changed: &std::collections::HashSet<PathBuf>) {
+        for handle in self.handles.values_mut() {
+            let path = match handle {
+                Handle::Working {
+                    path,
+                    writable: false,
+                    ..
+                }
+                | Handle::Object(_, Some(path)) => path,
+                _ => continue,
+            };
+            if changed.contains(path) {
+                *handle = Handle::Stale;
+            }
+        }
+    }
+
     // A read handle for an ordinary working file already passed the LFS
     // pointer check in open(). Stat that descriptor, even after a rename.
     // Snapshots and LFS payloads still need their virtual path attributes.
     #[cfg(target_os = "linux")]
     pub fn open_file_stat(&self, id: u64) -> io::Result<Option<libc::stat>> {
-        let Some(Handle::Working {
-            file,
-            writable: false,
-            ..
-        }) = self.handles.get(&id)
-        else {
-            return Ok(None);
+        let file = match self.handles.get(&id) {
+            Some(Handle::Working {
+                file,
+                writable: false,
+                ..
+            }) => file,
+            Some(Handle::Stale) => return Err(errno(libc::ESTALE)),
+            _ => return Ok(None),
         };
         let mut s = nix::sys::stat::fstat(file)?;
         s.st_uid = self.config.uid;
@@ -382,6 +405,7 @@ impl Filesystem {
                 Handle::Object(
                     self.lfs
                         .open(&ptr, &self.repo, self.config.lfs.auto_fetch)?,
+                    None,
                 )
             } else {
                 Handle::Snapshot(data)
@@ -436,6 +460,7 @@ impl Filesystem {
                 Handle::Object(
                     self.lfs
                         .open(&ptr, &self.repo, self.config.lfs.auto_fetch)?,
+                    Some(relative.into()),
                 )
             } else {
                 Handle::Working {
@@ -455,7 +480,8 @@ impl Filesystem {
 
     pub fn read(&self, id: u64, buf: &mut [u8], offset: u64) -> io::Result<usize> {
         match self.handles.get(&id).ok_or_else(|| errno(libc::EBADF))? {
-            Handle::Working { file, .. } | Handle::Object(file) => file.read_at(buf, offset),
+            Handle::Working { file, .. } | Handle::Object(file, _) => file.read_at(buf, offset),
+            Handle::Stale => Err(errno(libc::ESTALE)),
             Handle::Snapshot(data) => {
                 let tail = data.get(offset as usize..).unwrap_or_default();
                 let len = buf.len().min(tail.len());
@@ -507,7 +533,8 @@ impl Filesystem {
                 Ok(n)
             }
             Handle::Working { .. } => Err(errno(libc::EBADF)),
-            Handle::Snapshot(_) | Handle::Object(_) => Err(errno(libc::EROFS)),
+            Handle::Snapshot(_) | Handle::Object(..) => Err(errno(libc::EROFS)),
+            Handle::Stale => Err(errno(libc::ESTALE)),
         }
     }
 

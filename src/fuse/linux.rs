@@ -150,7 +150,9 @@ fn notifier(
                 CString::new(root.join(path).as_os_str().as_bytes()).expect("Git path without NUL");
             let rc = {
                 let guard = active.lock().unwrap();
-                let Some(live) = guard.as_ref() else { return };
+                let Some(live) = guard.as_ref() else {
+                    return false;
+                };
                 if entries.is_some() {
                     match Entries::invalidate(live, invalidate, &name) {
                         Ok(id) => {
@@ -181,7 +183,9 @@ fn notifier(
                     continue;
                 };
                 let guard = active.lock().unwrap();
-                let Some(live) = guard.as_ref() else { return };
+                let Some(live) = guard.as_ref() else {
+                    return false;
+                };
                 match api.expire(live, id, child) {
                     0 => expired += 1,
                     n if n == -libc::ENOENT => (),
@@ -196,5 +200,6 @@ fn notifier(
         log::debug!(
             "Invalidated {sent} of {count} checkout paths, expired {expired} directory entries"
         );
+        failure.is_none()
     })
 }

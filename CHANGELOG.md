@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Reuse kernel file pages across opens on supported read-only Linux mounts. A checkout invalidates changed files, including Git LFS objects. Reopen a changed file if an existing reader receives `ESTALE`.
 - Cache existing directory entries on supported Linux mounts and expire changed names during checkout. Keep checking names on every lookup when the kernel or libfuse lacks entry expiry support.
 
 ## 2.3.0 - 2026-12-17

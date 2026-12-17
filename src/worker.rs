@@ -305,11 +305,18 @@ fn apply(state: &Shared, network: &Repository, upstream: Oid) -> Result<bool> {
     if let Some(notify) = invalidate
         && !paths.is_empty()
     {
+        // Opens during notification must drop old pages. On failure keep
+        // dropping them on every open for the remainder of this mount.
+        let reuse = std::mem::take(&mut fs.keep_pages);
+        if reuse {
+            fs.retire_readers(&paths);
+        }
         // The kernel may need to finish a callback before it can invalidate
         // an inode. Never hold the callback lock across a notification.
         drop(fs);
-        notify(paths);
+        let invalidated = notify(paths);
         fs = lock(state)?;
+        fs.keep_pages = reuse && invalidated;
     }
     if result? {
         let cfg = fs.config.clone();

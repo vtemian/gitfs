@@ -234,6 +234,65 @@ fn checkout_expires_raw_names_and_both_sides_of_directory_rename() {
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires permission to mount a FUSE filesystem"]
+fn checkout_cannot_refill_pages_from_a_replaced_file() {
+    check_replaced_pages("pages");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires FUSE and git-lfs"]
+fn checkout_cannot_refill_pages_from_a_replaced_lfs_object() {
+    check_replaced_pages("pages.bin");
+}
+
+#[cfg(target_os = "linux")]
+fn check_replaced_pages(name: &str) {
+    use std::os::unix::fs::FileExt;
+    let project = seeded_project();
+    if name.ends_with(".bin") {
+        git(&project.peer, &["lfs", "install", "--local"]);
+        fs::write(
+            project.peer.join(".gitattributes"),
+            "*.bin filter=lfs -text\n",
+        )
+        .unwrap();
+    }
+    let old = vec![b'a'; 3 * 4096 + 13];
+    let new = vec![b'b'; old.len()];
+    let peer = project.peer.join(name);
+    fs::write(&peer, &old).unwrap();
+    project.publish("multi-page file");
+    let mut m = Mounted::start_with_options(
+        &project,
+        &["-o", "ro,fetch_timeout=60,idle_fetch_timeout=60"],
+    );
+    let path = m.mount.join("current").join(name);
+    m.until(|| path.is_file());
+    let stable = fs::File::open(m.mount.join("current/seed")).unwrap();
+    let held = fs::File::open(&path).unwrap();
+    fs::write(peer, &new).unwrap();
+    project.publish("same size replacement");
+    for _ in 0..2 {
+        assert!(fs::read(&path).unwrap() == old);
+    }
+    control(&project, &["sync", "--wait"], true);
+    // Try to repopulate the shared cache through the pre-checkout handle.
+    // On kernels without reuse this descriptor may still read the old file.
+    let mut buf = vec![0; old.len()];
+    if let Err(e) = held.read_at(&mut buf, 0) {
+        assert_eq!(e.raw_os_error(), Some(libc::ESTALE));
+    }
+    for _ in 0..2 {
+        assert!(fs::read(&path).unwrap() == new);
+    }
+    assert_eq!(std::io::read_to_string(stable).unwrap(), "before");
+    drop(held);
+    m.finish();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
 fn checkout_invalidates_cached_attributes_before_sync_returns() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     for (mode, view) in [("ro", "live"), ("rw,metadata_timeout=1", "/")] {
