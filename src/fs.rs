@@ -584,7 +584,7 @@ impl Filesystem {
             };
             let ttl = self.config.attribute_timeout();
             let now = Instant::now();
-            let refresh = plus && !self.listed.get(path).is_some_and(|t| t.elapsed() < ttl);
+            let refresh = plus && self.listed.get(path).is_none_or(|t| t.elapsed() >= ttl);
             let names = match self.directories.get(relative, ttl) {
                 Some(names) => names,
                 None => {
