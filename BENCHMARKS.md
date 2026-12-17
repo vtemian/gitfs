@@ -4,7 +4,9 @@
 
 [Agent memory on Bastion](benchmarks/memory/README.md) compares GitFS 2.2.0 with a periodic Git script for handoffs, recovery, conflicts and retrieval. The [small-file investigation](benchmarks/memory/reads.md) traces the 42× scan gap. Follow-up experiments measured [inode invalidation](benchmarks/memory/invalidation.md) and [directory entry expiry](benchmarks/memory/entries.md).
 
-[Zero-message opens](benchmarks/memory/open.md) reduced the median time to search 1,000 files from 39.22 to 9.85 ms against the [page reuse build](benchmarks/memory/pages.md) on the same host. Plain Git took 7.41 ms. A separate first-scan test on fresh read-only mounts measured 91.15 ms before and 72.37 ms after.
+[Zero-message opens](benchmarks/memory/open.md) reduced the median time to search 1,000 files from 39.22 to 9.85 ms against the [page reuse build](benchmarks/memory/pages.md) on the same host.
+
+[Batched directory metadata](benchmarks/memory/lookup.md) reduced LOOKUP requests from 1,003 to 3 after metadata expiry. The median for that scan fell from 44.89 to 30.47 ms. With a mix of warm and expired scans, the median rose from 9.47 to 9.67 ms and p95 fell from 55.89 to 35.67 ms.
 
 ## WordPress on Bastion
 
