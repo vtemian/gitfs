@@ -1,9 +1,9 @@
 //! File-only agent. Run inside a root containing the static binary and /memory.
 use std::{
     env, fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 fn main() {
@@ -43,6 +43,67 @@ fn main() {
                 .collect();
             names.sort();
             println!("{}", names.join(","));
+        }
+        "profile" => {
+            // Time one enumeration and then open exactly the paths it returned.
+            // Warm up using the normal interleaved search before measuring.
+            let start = Instant::now();
+            let paths: Vec<_> = fs::read_dir("/memory/archive")
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .collect();
+            let list = start.elapsed();
+            let mut hits = Vec::new();
+            let mut bytes = 0;
+            let read = Instant::now();
+            for path in &paths {
+                let text = fs::read_to_string(path).unwrap();
+                bytes += text.len();
+                if text.contains(&args[1]) {
+                    hits.push(path.file_stem().unwrap().to_str().unwrap());
+                }
+            }
+            hits.sort();
+            let io = read.elapsed();
+            // Independent fixed-order pass to locate the cost inside the
+            // file loop. Its clock reads never enter the original search.
+            let mut paths: Vec<_> = paths.iter().collect();
+            paths.sort_unstable();
+            assert_eq!(paths.len(), 1000);
+            let mut totals = [Duration::ZERO; 4];
+            let mut buf = [0; 1024];
+            for (i, path) in paths.iter().enumerate() {
+                let id = format!("case-{i:04}");
+                assert_eq!(
+                    path.file_name().unwrap().to_str().unwrap(),
+                    format!("{id}.md")
+                );
+                let begin = Instant::now();
+                let mut file = fs::File::open(path).unwrap();
+                let opened = Instant::now();
+                let size = file.metadata().unwrap().len();
+                let stat = Instant::now();
+                file.read_exact(&mut buf).unwrap();
+                let read = Instant::now();
+                drop(file);
+                let closed = Instant::now();
+                totals[0] += opened - begin;
+                totals[1] += stat - opened;
+                totals[2] += read - stat;
+                totals[3] += closed - read;
+                assert_eq!(size, 1024);
+                let decision = if i % 100 == 17 {
+                    "escalate to payments"
+                } else {
+                    "close after retry"
+                };
+                let body = format!("# {id}\nDecision: {decision}\n");
+                assert_eq!(buf.as_slice(), format!("{body:1023}\n").as_bytes());
+            }
+            for d in [list, io].into_iter().chain(totals) {
+                print!("{} ", d.as_nanos());
+            }
+            println!("{} {}", bytes, hits.join(","));
         }
         "search" => {
             let mut hits = Vec::new();

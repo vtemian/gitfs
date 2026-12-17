@@ -392,7 +392,7 @@ fn main() {
     if args.first().is_some_and(|s| {
         matches!(
             s.as_str(),
-            "search" | "compare" | "trace" | "checkout" | "reuse" | "fresh" | "listing"
+            "search" | "profile" | "compare" | "trace" | "checkout" | "reuse" | "fresh" | "listing"
         )
     }) {
         return search(&root, &args);
@@ -490,6 +490,57 @@ fn fresh(root: &Path, before: &str, after: &str, expected: &[String]) {
             reader.stop();
         }
         builds.reverse();
+    }
+}
+
+// Keep the original interleaved scan as a control. The split timings exclude
+// process startup, preference reads and the full filename verification.
+fn profile(root: &Path, before: &str, after: &str, expected: &[String]) {
+    let hosts = [
+        ("git", None),
+        ("before", Some(before)),
+        ("after", Some(after)),
+    ]
+    .map(|(name, binary)| {
+        let reader = Host::start_with(&remote(root, name), "reader", binary, true, "");
+        verified_scan(&reader, expected);
+        (name, reader)
+    });
+    let wanted = format!("1024000 {}\n", expected.join(","));
+    println!("round,engine,list_ms,files_ms,open_ms,stat_ms,read_ms,close_ms,scan_ms,bytes,hits");
+    for i in 0..=48 {
+        for j in 0..3 {
+            let (name, reader) = &hosts[(i + if (i / 3) % 2 == 0 { j } else { 3 - j }) % 3];
+            let split = || {
+                let out = reader
+                    .agent("profile")
+                    .arg("escalate to payments")
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "{out:?}");
+                let line = String::from_utf8(out.stdout).unwrap();
+                let mut fields = line.splitn(7, ' ');
+                let timers =
+                    [(); 6].map(|_| fields.next().unwrap().parse::<u64>().unwrap() as f64 / 1e6);
+                assert_eq!(fields.next().unwrap(), wanted);
+                timers
+            };
+            let scan = || verified_scan(reader, expected);
+            let (timers, elapsed) = if i % 2 == 0 {
+                (split(), scan())
+            } else {
+                let t = scan();
+                (split(), t)
+            };
+            print!("{i},{name}");
+            for ms in timers {
+                print!(",{ms:.6}");
+            }
+            println!(",{elapsed:.3},1024000,10");
+        }
+    }
+    for (_, mut reader) in hosts {
+        reader.stop();
     }
 }
 
@@ -662,6 +713,7 @@ fn search(root: &Path, args: &[String]) {
     git(&seed, &["add", "memory/archive", "memory/archive.tsv"]);
     git(&seed, &["commit", "-qm", "Archive 1000 case notes"]);
     let (variants, rounds) = match args {
+        [cmd, before, after] if cmd == "profile" => return profile(root, before, after, &expected),
         [cmd, before, after] if cmd == "fresh" => return fresh(root, before, after, &expected),
         [cmd, before, after] if cmd == "reuse" || cmd == "listing" => {
             return reuse(root, before, after, &expected, cmd == "listing")
