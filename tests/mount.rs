@@ -147,7 +147,7 @@ fn paged_directory_reads_and_replacement_after_sync() {
     let dir = project.peer.join("notes");
     fs::create_dir(&dir).unwrap();
     let names = (0..512)
-        .map(|i| format!("note-{i:04}.md"))
+        .map(|i| format!("note-{i:04}-{}.md", "a".repeat(i % 200)))
         .collect::<Vec<_>>();
     for name in &names {
         fs::write(dir.join(name), name.repeat(64)).unwrap();
@@ -159,6 +159,13 @@ fn paged_directory_reads_and_replacement_after_sync() {
     );
     let notes = m.mount.join("current/notes");
     m.until(|| notes.is_dir());
+    // Keep an enumeration open across checkout. Long, variable names span
+    // both FUSE pages and the application's getdents buffer.
+    #[cfg(target_os = "linux")]
+    let (first, rest) = {
+        let mut entries = notes.read_dir().unwrap();
+        (entries.next().unwrap().unwrap().file_name(), entries)
+    };
     let list = || {
         let mut items = notes
             .read_dir()
@@ -176,10 +183,20 @@ fn paged_directory_reads_and_replacement_after_sync() {
         assert_eq!(std::io::read_to_string(&mut file).unwrap(), text);
     }
     fs::write(dir.join(&names[0]), b"short").unwrap();
+    fs::write(dir.join(&names[511]), b"last").unwrap();
     fs::remove_file(dir.join(&names[1])).unwrap();
     fs::write(dir.join("new.md"), b"new").unwrap();
     project.publish("replace, remove and add notes");
     control(&project, &["sync", "--wait"], true);
+    #[cfg(target_os = "linux")]
+    {
+        let original: Vec<_> = std::iter::once(first)
+            .chain(rest.map(|item| item.unwrap().file_name()))
+            .map(|name| name.into_string().unwrap())
+            .collect();
+        assert_eq!(original, names);
+        assert_eq!(fs::metadata(notes.join(&names[511])).unwrap().len(), 4);
+    }
     let mut expected = names.clone();
     expected[1] = "new.md".into();
     expected.sort();

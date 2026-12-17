@@ -68,6 +68,8 @@ enum Handle {
     },
     Snapshot(Arc<[u8]>),
     Object(File, Option<PathBuf>),
+    #[cfg(target_os = "linux")]
+    Directory(Option<(Arc<[OsString]>, Instant)>),
     Stale,
 }
 
@@ -99,6 +101,8 @@ pub struct Filesystem {
     handles: HashMap<u64, Handle>,
     #[cfg(target_os = "linux")]
     reader: Option<(PathBuf, Handle)>,
+    #[cfg(target_os = "linux")]
+    listed: indexmap::IndexMap<PathBuf, Instant>,
     next: u64,
     pub batch: Batch,
     pub progress: crate::worker::Progress,
@@ -133,6 +137,8 @@ impl Filesystem {
             next: 1,
             #[cfg(target_os = "linux")]
             reader: None,
+            #[cfg(target_os = "linux")]
+            listed: Default::default(),
             batch: Batch::default(),
             progress: Default::default(),
             last_change: Instant::now(),
@@ -412,10 +418,60 @@ impl Filesystem {
 
     pub fn open(&mut self, path: &Path, flags: i32, create: Option<u32>) -> io::Result<u64> {
         let handle = self.open_handle(path, flags, create)?;
+        Ok(self.insert_handle(handle))
+    }
+
+    fn insert_handle(&mut self, handle: Handle) -> u64 {
         let id = self.next;
         self.next += 1;
         self.handles.insert(id, handle);
-        Ok(id)
+        id
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn opendir(&mut self) -> u64 {
+        self.insert_handle(Handle::Directory(None))
+    }
+
+    // With nonzero cookies we own pagination. Pin the names, never their
+    // attributes: a checkout may change a file between two directory pages.
+    #[cfg(target_os = "linux")]
+    pub fn directory_page(
+        &mut self,
+        id: u64,
+        path: &Path,
+        start: usize,
+        plus: bool,
+    ) -> io::Result<Option<Arc<[OsString]>>> {
+        if start == 0 {
+            let ttl = self.config.attribute_timeout();
+            // The timestamp only skips speculative stats. Eviction or a
+            // checkout still causes LOOKUP for each missing or expired name.
+            if !plus
+                || !matches!(self.view(path)?, View::Current(_))
+                || self.listed.get(path).is_some_and(|t| t.elapsed() < ttl)
+            {
+                return Ok(None);
+            }
+            let names = Arc::from(self.list(path)?);
+            let Some(Handle::Directory(slot)) = self.handles.get_mut(&id) else {
+                return Err(errno(libc::EBADF));
+            };
+            *slot = Some((names, Instant::now()));
+        }
+        let Some(Handle::Directory(Some((names, started)))) = self.handles.get(&id) else {
+            return Ok(None);
+        };
+        // A partial scan must not suppress metadata on the next full scan.
+        // Include "." and ".." in the offset. Never slide the deadline.
+        if plus && start == names.len() + 2 {
+            self.listed.shift_remove(path);
+            if self.listed.len() >= 256 {
+                self.listed.shift_remove_index(0);
+            }
+            self.listed.insert(path.to_owned(), *started);
+        }
+        Ok(Some(Arc::clone(names)))
     }
 
     fn open_handle(&mut self, path: &Path, flags: i32, create: Option<u32>) -> io::Result<Handle> {
@@ -526,6 +582,8 @@ impl Filesystem {
         match handle {
             Handle::Working { file, .. } | Handle::Object(file, _) => file.read_at(buf, offset),
             Handle::Stale => Err(errno(libc::ESTALE)),
+            #[cfg(target_os = "linux")]
+            Handle::Directory(_) => Err(errno(libc::EISDIR)),
             Handle::Snapshot(data) => {
                 let tail = data.get(offset as usize..).unwrap_or_default();
                 let len = buf.len().min(tail.len());
@@ -578,6 +636,8 @@ impl Filesystem {
             }
             Handle::Working { .. } => Err(errno(libc::EBADF)),
             Handle::Snapshot(_) | Handle::Object(..) => Err(errno(libc::EROFS)),
+            #[cfg(target_os = "linux")]
+            Handle::Directory(_) => Err(errno(libc::EISDIR)),
             Handle::Stale => Err(errno(libc::ESTALE)),
         }
     }

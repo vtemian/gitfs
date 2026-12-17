@@ -92,12 +92,18 @@ struct Operations {
     release: extern "C" fn(Name, Info) -> c_int,
     fsync: extern "C" fn(Name, c_int, Info) -> c_int,
     xattrs: [Unused; 4],
+    #[cfg(target_os = "macos")]
     opendir: Unused,
+    #[cfg(target_os = "linux")]
+    opendir: extern "C" fn(Name, Info) -> c_int,
     #[cfg(target_os = "linux")]
     readdir: extern "C" fn(Name, Buffer, Fill, off_t, Info, c_int) -> c_int,
     #[cfg(target_os = "macos")]
     readdir: extern "C" fn(Name, Buffer, Fill, off_t, Info) -> c_int,
+    #[cfg(target_os = "macos")]
     releasedir: Unused,
+    #[cfg(target_os = "linux")]
+    releasedir: extern "C" fn(Name, Info) -> c_int,
     fsyncdir: Unused,
     #[cfg(target_os = "linux")]
     init: extern "C" fn(Buffer, Buffer) -> Buffer,
@@ -262,17 +268,49 @@ extern "C" fn access(p: Name, mode: c_int) -> c_int {
     })
 }
 
+#[cfg(target_os = "linux")]
+extern "C" fn opendir(_: Name, fi: Info) -> c_int {
+    if !zero_open() {
+        return 0;
+    }
+    call(|fs| {
+        unsafe { (*fi).fh = fs.opendir() };
+        Ok(0)
+    })
+}
+
+#[cfg(target_os = "linux")]
+extern "C" fn releasedir(p: Name, fi: Info) -> c_int {
+    if zero_open() { release(p, fi) } else { 0 }
+}
+
 extern "C" fn readdir(
     p: Name,
     buf: Buffer,
     fill: Fill,
-    #[cfg(target_os = "linux")] _: off_t,
-    #[cfg(target_os = "macos")] off: off_t,
-    _: Info,
-    #[cfg(target_os = "linux")] _: c_int,
+    off: off_t,
+    _fi: Info,
+    #[cfg(target_os = "linux")] flags: c_int,
 ) -> c_int {
     call(|fs| {
-        let names = fs.list(&path(p))?;
+        let dir = path(p);
+        #[cfg(target_os = "linux")]
+        if zero_open() {
+            const FUSE_READDIR_PLUS: c_int = 1;
+            let plus = flags & FUSE_READDIR_PLUS != 0;
+            let start = usize::try_from(off).map_err(|_| errno(libc::EINVAL))?;
+            if let Some(names) = fs.directory_page(unsafe { (*_fi).fh }, &dir, start, plus)? {
+                return linux::fill_page(
+                    fs,
+                    &dir,
+                    &names,
+                    start,
+                    plus,
+                    |item, attr, cookie, flags| unsafe { fill(buf, item, attr, cookie, flags) },
+                );
+            }
+        }
+        let names = fs.list(&dir)?;
         let entries = [OsStr::new("."), OsStr::new("..")]
             .into_iter()
             .chain(names.iter().map(|n| n.as_os_str()));
@@ -535,9 +573,15 @@ const OPERATIONS: Operations = Operations {
     release,
     fsync,
     xattrs: [None; 4],
+    #[cfg(target_os = "macos")]
     opendir: None,
+    #[cfg(target_os = "linux")]
+    opendir,
     readdir,
+    #[cfg(target_os = "macos")]
     releasedir: None,
+    #[cfg(target_os = "linux")]
+    releasedir,
     fsyncdir: None,
     init,
     destroy: None,

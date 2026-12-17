@@ -235,3 +235,101 @@ fn notifier(
         Ok(failure.is_none())
     })
 }
+
+// Zero cookies make libfuse paginate its own list, discarding the node
+// IDs needed to populate Linux's dentry cache. Use explicit offsets for
+// metadata pages, even if Linux switches to ordinary READDIR mid-stream.
+pub(super) fn fill_page(
+    fs: &mut Filesystem,
+    dir: &Path,
+    names: &[std::ffi::OsString],
+    start: usize,
+    plus: bool,
+    mut fill: impl FnMut(Name, *const stat, off_t, c_int) -> c_int,
+) -> io::Result<c_int> {
+    const FUSE_FILL_DIR_PLUS: c_int = 2;
+    let entries = [OsStr::new("."), OsStr::new("..")]
+        .into_iter()
+        .chain(names.iter().map(|n| n.as_os_str()));
+    // libfuse 3.14 accounts a lookup before checking whether the next
+    // entry fits. Stay within one Linux page. FUSE_DIRENTPLUS_SIZE is
+    // fuse_entry_out (128) + dirent header (24) + name, aligned to 8.
+    let page_size = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096);
+    let mut remaining = page_size;
+    // Linux initially requests PLUS even for a names-only listing. When
+    // even the shortest records (160 bytes) cannot fit on one page, offer
+    // two children after the dots and let Linux choose the next request.
+    let probe = plus && start == 0 && names.len() > page_size / 160;
+    for (i, name) in entries.enumerate().skip(start) {
+        if probe && i == 4 {
+            break;
+        }
+        if plus {
+            let len = (128 + 24 + name.len()).next_multiple_of(8);
+            if len > remaining {
+                break;
+            }
+            remaining -= len;
+        }
+        let item = CString::new(name.as_bytes())?;
+        // A disappeared or unreadable child can still be listed by name.
+        // Let normal LOOKUP report its error instead of failing the listing.
+        let attr = if plus && i >= 2 {
+            fs.stat(&dir.join(name)).ok()
+        } else {
+            None
+        };
+        let (s, flags) = match &attr {
+            Some(s) => (ptr::from_ref(s), FUSE_FILL_DIR_PLUS),
+            None => (ptr::null(), 0),
+        };
+        if fill(item.as_ptr(), s, (i + 1) as off_t, flags) != 0 {
+            break;
+        }
+    }
+    Ok(0)
+}
+
+#[cfg(test)]
+#[test]
+fn directory_pages_preserve_names_and_refresh_attributes() {
+    let mut f = crate::tests::fixture("ro");
+    let dir = Path::new("/current");
+    let fs = &mut f.fs;
+    let id = fs.opendir();
+    assert!(fs.directory_page(id, dir, 0, false).unwrap().is_none());
+    assert!(
+        fs.directory_page(id, Path::new("/history"), 0, true)
+            .unwrap()
+            .is_none()
+    );
+    let names = fs.directory_page(id, dir, 0, true).unwrap().unwrap();
+    let other = fs.opendir();
+    assert!(fs.directory_page(other, dir, 0, true).unwrap().is_some());
+    fs.release(other).unwrap();
+    std::fs::write(fs.root.join("file"), b"new").unwrap();
+    std::fs::remove_file(fs.root.join("remove")).unwrap();
+    let page = fs.directory_page(id, dir, 2, true).unwrap().unwrap();
+    assert!(Arc::ptr_eq(&page, &names));
+    let mut seen = Vec::new();
+    fill_page(fs, dir, &page, 2, true, |name, attr, cookie, flags| {
+        let name = unsafe { CStr::from_ptr(name) }.to_bytes();
+        assert_eq!(cookie as usize, seen.len() + 3);
+        if name == b"remove" {
+            assert!(attr.is_null());
+            assert_eq!(flags, 0);
+        } else {
+            assert_eq!(flags, 2);
+            if name == b"file" {
+                assert_eq!(unsafe { (*attr).st_size }, 3);
+            }
+        }
+        seen.push(name.to_vec());
+        0
+    })
+    .unwrap();
+    assert_eq!(seen, names.iter().map(|n| n.as_bytes()).collect::<Vec<_>>());
+    fs.directory_page(id, dir, names.len() + 2, true).unwrap();
+    assert!(fs.directory_page(id, dir, 0, true).unwrap().is_none());
+    fs.release(id).unwrap();
+}
