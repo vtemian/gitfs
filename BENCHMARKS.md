@@ -14,6 +14,8 @@
 
 [Tracing file descriptors](benchmarks/memory/descriptors.md) found duplicate opens during Git LFS pointer checks. Reusing the probe cut the median first search from 112.76 to 101.92 ms. After a 30.5-second pause it fell from 36.03 to 27.13 ms across four pairs. Warm results were mixed.
 
+[Optional agent search](benchmarks/memory/index.md) returned ten filenames from 1,000 warm notes in 1.50 ms. Reading every file took 8.37 ms through GitFS and 7.51 ms on a plain checkout. The first indexed query took 14.51 ms.
+
 ## WordPress on Bastion
 
 On December 15, 2026, GitFS 2.0.1 read 12 historical versions of WordPress’s `wp-includes/version.php` **32.07× faster** than the Python release. A two-file edit to Twenty Twenty-Five through local push was **5.89× faster**. The Rust release took **1.81× as long** for 1,024 metadata lookups. These ratios apply to this checkout and access pattern. The documentation fixtures below showed much smaller gains on historical reads.

@@ -2,6 +2,8 @@
 
 **For a single writer that saves complete notes, start with the [periodic Git script](periodic.sh).** Both designs let an unprivileged agent use plain files while the host holds the Git checkout and handles synchronization. The script recovered automatically after a host process crash and made directory scans much faster. GitFS was useful for long-lived file handles, fast explicit handoffs and access to historical snapshots.
 
+For read-only agents that search many notes, the [optional directory index](index.md) returns matching filenames through a single extended attribute read. The original periodic Git script remains a useful baseline for ordinary scans.
+
 ## Working prototype
 
 The [file-only agent](agent.rs) reads a preference and a task, replaces the task via a temporary file and rename, then waits. The host kills that process as soon as the agent reports closing the file. A new process on another checkout must recover both the preference and the new task. The [demo transcript](results/demo.txt) includes the resulting Git commits.
