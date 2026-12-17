@@ -12,6 +12,8 @@
 
 [Reusing sorted directory names](benchmarks/memory/names.md) reduced the median 1,000-note search from 9.06 to 8.34 ms in the six-reader test. A plain checkout took 7.58 ms. The [operation profile](benchmarks/memory/results/names/profile.csv) found most of the remaining difference in opening and closing files.
 
+[Tracing file descriptors](benchmarks/memory/descriptors.md) found duplicate opens during Git LFS pointer checks. Reusing the probe cut the median first search from 112.76 to 101.92 ms. After a 30.5-second pause it fell from 36.03 to 27.13 ms across four pairs. Warm results were mixed.
+
 ## WordPress on Bastion
 
 On December 15, 2026, GitFS 2.0.1 read 12 historical versions of WordPress’s `wp-includes/version.php` **32.07× faster** than the Python release. A two-file edit to Twenty Twenty-Five through local push was **5.89× faster**. The Rust release took **1.81× as long** for 1,024 metadata lookups. These ratios apply to this checkout and access pattern. The documentation fixtures below showed much smaller gains on historical reads.
