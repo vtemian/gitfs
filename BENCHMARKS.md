@@ -10,6 +10,8 @@
 
 [Read-only metadata retention](benchmarks/memory/retention.md) cut the median search across 1,000 notes after a 1.2-second pause from 32.01 to 10.08 ms. With six readers taking turns, p95 fell from 33.04 to 10.98 ms. Fresh mount scans were slightly slower.
 
+[Reusing sorted directory names](benchmarks/memory/names.md) reduced the median 1,000-note search from 9.06 to 8.34 ms in the six-reader test. A plain checkout took 7.58 ms. The [operation profile](benchmarks/memory/results/names/profile.csv) found most of the remaining difference in opening and closing files.
+
 ## WordPress on Bastion
 
 On December 15, 2026, GitFS 2.0.1 read 12 historical versions of WordPress’s `wp-includes/version.php` **32.07× faster** than the Python release. A two-file edit to Twenty Twenty-Five through local push was **5.89× faster**. The Rust release took **1.81× as long** for 1,024 metadata lookups. These ratios apply to this checkout and access pattern. The documentation fixtures below showed much smaller gains on historical reads.
