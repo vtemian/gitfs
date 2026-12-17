@@ -9,7 +9,12 @@ use std::{
 
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
-    assert_eq!(args.len(), 2, "usage: stream GITFS INDEXED_DIRECTORY");
+    let many = args.get(2).is_some_and(|s| s == "many");
+    assert_eq!(
+        args.len(),
+        2 + usize::from(many),
+        "usage: stream GITFS INDEXED_DIRECTORY [many]"
+    );
     let command = || {
         let mut cmd = Command::new(&args[0]);
         cmd.args(["search", &args[1]]);
@@ -23,9 +28,13 @@ fn main() {
         .unwrap();
     let mut input = child.stdin.take().unwrap();
     let mut output = BufReader::new(child.stdout.take().unwrap());
-    let query = "escalate to payments";
-    let hits = (17..1000)
-        .step_by(100)
+    let query = if many {
+        "close after retry"
+    } else {
+        "escalate to payments"
+    };
+    let hits = (0..1000)
+        .filter(|i| (i % 100 != 17) == many)
         .map(|i| format!("\"case-{i:04}.md\""))
         .collect::<Vec<_>>()
         .join(",");
