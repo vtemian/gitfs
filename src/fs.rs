@@ -125,6 +125,8 @@ pub struct Filesystem {
     #[cfg(target_os = "linux")]
     probes: Option<Probes>,
     #[cfg(target_os = "linux")]
+    index: Option<crate::search::Index>,
+    #[cfg(target_os = "linux")]
     directories: DirectoryCache,
     #[cfg(target_os = "linux")]
     listed: indexmap::IndexMap<PathBuf, Instant>,
@@ -164,6 +166,8 @@ impl Filesystem {
             reader: None,
             #[cfg(target_os = "linux")]
             probes: None,
+            #[cfg(target_os = "linux")]
+            index: None,
             #[cfg(target_os = "linux")]
             directories: Default::default(),
             #[cfg(target_os = "linux")]
@@ -235,6 +239,13 @@ impl Filesystem {
     ) -> anyhow::Result<bool> {
         #[cfg(target_os = "linux")]
         {
+            // The mount lock serializes queries and checkout. Keep a warm
+            // index on unchanged polls. Even a failed checkout can edit files.
+            if self.index.is_some()
+                && self.repo.head().ok().and_then(|h| h.target()) != Some(upstream)
+            {
+                self.index = None;
+            }
             self.reader.take();
             if let Some(probes) = &mut self.probes {
                 probes.clear();
@@ -400,6 +411,34 @@ impl Filesystem {
             return probes.inspect(_path, full, stat);
         }
         Pointer::from_regular(full, size)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn search(&mut self, path: &Path, uid: u32, query: &str) -> io::Result<Vec<u8>> {
+        let Some(dir) = &self.config.search_index else {
+            return Err(errno(libc::ENOSYS));
+        };
+        if self.view(path)? != View::Current(dir) {
+            return Err(errno(libc::ENODATA));
+        }
+        // Every mounted file has this owner. Directory read permission
+        // alone must never expose other users' files through allow_other.
+        if uid != self.config.uid && uid != 0 {
+            return Err(errno(libc::EACCES));
+        }
+        if query.is_empty() {
+            return Err(errno(libc::EINVAL));
+        }
+        if self.index.is_none() {
+            let overlay = (self.config.current == "/" && dir.as_os_str().is_empty())
+                .then_some(self.config.history.as_str());
+            self.index = Some(crate::search::Index::build(
+                &self.local(dir)?,
+                self.config.lfs.enabled,
+                overlay,
+            )?);
+        }
+        self.index.as_ref().unwrap().query(query)
     }
 
     pub fn stat(&mut self, path: &Path) -> io::Result<libc::stat> {

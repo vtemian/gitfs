@@ -16,7 +16,7 @@ use nix::{
     version,
     disable_version_flag = true,
     about,
-    after_help = "Mounted branches:\n  gitfs status [MOUNT]\n  gitfs sync [--wait] [MOUNT]\n\nExample: gitfs /srv/data.git /mnt/data -o branch=main,foreground=true\nSee docs/arguments.md for mount options."
+    after_help = "Mounted branches:\n  gitfs status [MOUNT]\n  gitfs sync [--wait] [MOUNT]\n  gitfs search DIRECTORY QUERY (Linux)\n\nExample: gitfs /srv/data.git /mnt/data -o branch=main,foreground=true\nSee docs/arguments.md for mount options."
 )]
 pub struct Cli {
     #[arg(short='v', long, action=ArgAction::Version)]
@@ -46,6 +46,7 @@ pub struct Config {
     cache_dir: Option<PathBuf>,
     pub branch: String,
     pub current: String,
+    pub search_index: Option<PathBuf>,
     pub history: String,
     pub credentials: Credentials,
     pub uid: u32,
@@ -118,6 +119,7 @@ impl Cli {
             cache_dir: None,
             branch: "main".into(),
             current: "current".into(),
+            search_index: None,
             history: "history".into(),
             credentials: Credentials::default(),
             uid: uid.as_raw(),
@@ -175,6 +177,18 @@ impl Cli {
                     opts.cache_dir = Some(std::path::absolute(value)?);
                 }
                 "repo_path" => opts.repo = Some(std::path::absolute(value)?),
+                "search_index" => {
+                    ensure!(cfg!(target_os = "linux"), "search_index requires Linux");
+                    ensure!(
+                        value == "." || value.split('/').all(directory_name),
+                        "search_index must be a relative directory under current or ."
+                    );
+                    opts.search_index = Some(if value == "." {
+                        PathBuf::new()
+                    } else {
+                        value.into()
+                    });
+                }
                 "branch" => opts.branch = value.into(),
                 "current_path" => opts.current = value.into(),
                 "history_path" => opts.history = value.into(),
@@ -243,6 +257,16 @@ impl Cli {
             }
         }
         // Interpret ro/rw in their final order, independent of option placement.
+        if let Some(dir) = &opts.search_index {
+            ensure!(
+                opts.read_only(),
+                "search_index requires a read-only mount (ro)"
+            );
+            ensure!(
+                opts.current != "/" || !dir.starts_with(&opts.history),
+                "search_index cannot target history"
+            );
+        }
         let limit = opts.metadata_limit();
         ensure!(
             opts.metadata_timeout.is_none_or(|ttl| ttl <= limit),
@@ -367,6 +391,26 @@ mod tests {
     use super::*;
     fn config(options: &str) -> Result<Config> {
         Cli::try_parse_from(["gitfs", "-o", options, "git@example.test:org/repo", "/mnt"])?.config()
+    }
+
+    #[test]
+    fn search_index_is_explicit_and_scoped_to_the_read_only_tree() {
+        assert!(config("ro").unwrap().search_index.is_none());
+        for opts in [
+            "search_index=.",
+            "ro,search_index=notes,rw",
+            "ro,search_index=../private",
+            "ro,search_index=a/.git",
+            "ro,search_index=/etc",
+            "ro,search_index=",
+            "ro,current_path=/,search_index=history/day",
+        ] {
+            assert!(config(opts).is_err(), "{opts}");
+        }
+        assert_eq!(
+            config("rw,search_index=notes/day,ro").is_ok(),
+            cfg!(target_os = "linux")
+        );
     }
 
     #[test]

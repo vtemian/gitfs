@@ -916,3 +916,47 @@ fn automatic_cache_reuses_the_same_checkout_across_mounts() {
     assert_eq!(fs::read(path.join(".git/cache-test")).unwrap(), b"marker");
     m.finish();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
+fn search_tracks_peer_changes_through_a_read_only_mount() {
+    let project = seeded_project();
+    let dir = project.peer.join("notes");
+    fs::create_dir(&dir).unwrap();
+    for name in ["one", "two", "three"] {
+        fs::write(dir.join(name), "red apple").unwrap();
+    }
+    project.publish("seed index");
+    let mut m = Mounted::start_with_options(
+        &project,
+        &[
+            "-o",
+            "ro,search_index=notes,fetch_timeout=60,idle_fetch_timeout=60",
+        ],
+    );
+    let notes = m.mount.join("current/notes");
+    m.until(|| notes.is_dir());
+    let search = |path: &std::path::Path, q: &str, success: bool| {
+        let out = Command::new(BIN)
+            .arg("search")
+            .arg(path)
+            .arg(q)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), success, "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    search(&m.mount.join("current"), "red", false);
+    assert_eq!(search(&notes, "red", true), "[\"one\",\"three\",\"two\"]\n");
+    fs::rename(dir.join("two"), dir.join("moved")).unwrap();
+    fs::remove_file(dir.join("one")).unwrap();
+    fs::write(dir.join("three"), "red grape").unwrap();
+    fs::write(dir.join("four"), "apple").unwrap();
+    project.publish("edit, rename, delete and add");
+    control(&project, &["sync", "--wait"], true);
+    assert_eq!(search(&notes, "apple", true), "[\"four\",\"moved\"]\n");
+    assert_eq!(search(&notes, "grape", true), "[\"three\"]\n");
+    assert_eq!(search(&notes, "Apple", true), "[]\n");
+    m.finish();
+}

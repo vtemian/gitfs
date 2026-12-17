@@ -91,7 +91,13 @@ struct Operations {
     flush: extern "C" fn(Name, Info) -> c_int,
     release: extern "C" fn(Name, Info) -> c_int,
     fsync: extern "C" fn(Name, c_int, Info) -> c_int,
-    xattrs: [Unused; 4],
+    setxattr: Unused,
+    #[cfg(target_os = "linux")]
+    getxattr: extern "C" fn(Name, Name, *mut c_char, usize) -> c_int,
+    #[cfg(target_os = "macos")]
+    getxattr: Unused,
+    listxattr: Unused,
+    removexattr: Unused,
     #[cfg(target_os = "macos")]
     opendir: Unused,
     #[cfg(target_os = "linux")]
@@ -261,6 +267,29 @@ extern "C" fn getattr(p: Name, out: *mut stat, #[cfg(target_os = "linux")] fi: I
         }
         unsafe { out.write(fs.stat(&path(p))?) };
         Ok(0)
+    })
+}
+
+#[cfg(target_os = "linux")]
+extern "C" fn getxattr(p: Name, name: Name, out: *mut c_char, size: usize) -> c_int {
+    call(|fs| {
+        if fs.config.search_index.is_none() {
+            return Err(errno(libc::ENOSYS));
+        }
+        let query = unsafe { CStr::from_ptr(name) }
+            .to_bytes()
+            .strip_prefix(crate::search::PREFIX.as_bytes())
+            .ok_or_else(|| errno(libc::ENODATA))?;
+        let query = std::str::from_utf8(query).map_err(|_| errno(libc::EINVAL))?;
+        let result = fs.search(&path(p), unsafe { (*fuse_get_context()).uid }, query)?;
+        if size != 0 {
+            if size < result.len() {
+                return Err(errno(libc::ERANGE));
+            }
+            // libfuse owns a writable buffer of size bytes for this request.
+            unsafe { ptr::copy_nonoverlapping(result.as_ptr(), out.cast(), result.len()) };
+        }
+        Ok(result.len() as c_int)
     })
 }
 
@@ -578,7 +607,13 @@ const OPERATIONS: Operations = Operations {
     flush,
     release,
     fsync,
-    xattrs: [None; 4],
+    setxattr: None,
+    #[cfg(target_os = "linux")]
+    getxattr,
+    #[cfg(target_os = "macos")]
+    getxattr: None,
+    listxattr: None,
+    removexattr: None,
     #[cfg(target_os = "macos")]
     opendir: None,
     #[cfg(target_os = "linux")]
