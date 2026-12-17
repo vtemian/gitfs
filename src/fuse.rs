@@ -91,13 +91,25 @@ struct Operations {
     flush: extern "C" fn(Name, Info) -> c_int,
     release: extern "C" fn(Name, Info) -> c_int,
     fsync: extern "C" fn(Name, c_int, Info) -> c_int,
-    xattrs: [Unused; 4],
+    setxattr: Unused,
+    #[cfg(target_os = "linux")]
+    getxattr: extern "C" fn(Name, Name, *mut c_char, usize) -> c_int,
+    #[cfg(target_os = "macos")]
+    getxattr: Unused,
+    listxattr: Unused,
+    removexattr: Unused,
+    #[cfg(target_os = "macos")]
     opendir: Unused,
+    #[cfg(target_os = "linux")]
+    opendir: extern "C" fn(Name, Info) -> c_int,
     #[cfg(target_os = "linux")]
     readdir: extern "C" fn(Name, Buffer, Fill, off_t, Info, c_int) -> c_int,
     #[cfg(target_os = "macos")]
     readdir: extern "C" fn(Name, Buffer, Fill, off_t, Info) -> c_int,
+    #[cfg(target_os = "macos")]
     releasedir: Unused,
+    #[cfg(target_os = "linux")]
+    releasedir: extern "C" fn(Name, Info) -> c_int,
     fsyncdir: Unused,
     #[cfg(target_os = "linux")]
     init: extern "C" fn(Buffer, Buffer) -> Buffer,
@@ -168,14 +180,28 @@ unsafe fn fuse_get_context() -> *const FuseContext {
 }
 
 struct Mount {
+    #[cfg(target_os = "linux")]
+    entries: Option<Arc<linux::Entries>>,
     state: Shared,
     worker: OnceLock<Result<Worker>>,
 }
 
-extern "C" fn init(_: Buffer, #[cfg(target_os = "linux")] _: Buffer) -> Buffer {
+extern "C" fn init(_conn: Buffer, #[cfg(target_os = "linux")] cfg: Buffer) -> Buffer {
     // libfuse invokes init after daemonizing. Never start threads before fork.
     let mount = unsafe { (*fuse_get_context()).private_data.cast::<Mount>() };
     let m = unsafe { &*mount };
+    #[cfg(target_os = "linux")]
+    if let Some(entries) = &m.entries
+        && let Ok(mut fs) = m.state.lock()
+    {
+        let reuse =
+            cfg!(target_endian = "little") && fs.config.read_only() && fs.invalidate.is_some();
+        unsafe { entries.init(_conn, cfg, reuse.then(|| fs.config.attribute_timeout())) };
+        fs.keep_pages = reuse && entries.enabled() && !entries.zero_open();
+        if entries.zero_open() && fs.config.lfs.enabled {
+            fs.enable_probe_reuse();
+        }
+    }
     let _ = m.worker.set(Worker::start(m.state.clone()));
     mount.cast()
 }
@@ -188,7 +214,7 @@ fn call(mut f: impl FnMut(&mut Filesystem) -> io::Result<c_int>) -> c_int {
         if !matches!(m.worker.get(), Some(Ok(_))) {
             return -libc::EIO;
         }
-        // Open and nonzero truncate can request a missing payload before
+        // Open, read and nonzero truncate can request a missing payload before
         // making any changes. Release the mount lock for network I/O and
         // resolve the path again in case a checkout landed during download.
         for _ in 0..3 {
@@ -244,6 +270,32 @@ extern "C" fn getattr(p: Name, out: *mut stat, #[cfg(target_os = "linux")] fi: I
     })
 }
 
+#[cfg(target_os = "linux")]
+extern "C" fn getxattr(p: Name, name: Name, out: *mut c_char, size: usize) -> c_int {
+    call(|fs| {
+        if fs.config.search_index.is_none() {
+            return Err(errno(libc::ENOSYS));
+        }
+        let query = unsafe { CStr::from_ptr(name) }
+            .to_bytes()
+            .strip_prefix(crate::search::PREFIX.as_bytes())
+            .ok_or_else(|| errno(libc::ENODATA))?;
+        let query = std::str::from_utf8(query).map_err(|_| errno(libc::EINVAL))?;
+        // The callback owns the path for the duration of this synchronous lookup.
+        let bytes = unsafe { CStr::from_ptr(p) }.to_bytes();
+        let dir = Path::new(OsStr::from_bytes(bytes));
+        let result = fs.search(dir, unsafe { (*fuse_get_context()).uid }, query)?;
+        if size != 0 {
+            if size < result.len() {
+                return Err(errno(libc::ERANGE));
+            }
+            // libfuse owns a writable buffer of size bytes for this request.
+            unsafe { ptr::copy_nonoverlapping(result.as_ptr(), out.cast(), result.len()) };
+        }
+        Ok(result.len() as c_int)
+    })
+}
+
 extern "C" fn access(p: Name, mode: c_int) -> c_int {
     call(|fs| {
         fs.access(&path(p), mode)?;
@@ -251,17 +303,52 @@ extern "C" fn access(p: Name, mode: c_int) -> c_int {
     })
 }
 
+#[cfg(target_os = "linux")]
+extern "C" fn opendir(_: Name, fi: Info) -> c_int {
+    if !zero_open() {
+        return 0;
+    }
+    call(|fs| {
+        unsafe { (*fi).fh = fs.opendir() };
+        Ok(0)
+    })
+}
+
+#[cfg(target_os = "linux")]
+extern "C" fn releasedir(p: Name, fi: Info) -> c_int {
+    if zero_open() { release(p, fi) } else { 0 }
+}
+
 extern "C" fn readdir(
     p: Name,
     buf: Buffer,
     fill: Fill,
-    #[cfg(target_os = "linux")] _: off_t,
-    #[cfg(target_os = "macos")] off: off_t,
-    _: Info,
-    #[cfg(target_os = "linux")] _: c_int,
+    off: off_t,
+    _fi: Info,
+    #[cfg(target_os = "linux")] flags: c_int,
 ) -> c_int {
     call(|fs| {
-        let names = fs.list(&path(p))?;
+        let dir = path(p);
+        #[cfg(target_os = "linux")]
+        if zero_open() {
+            const FUSE_READDIR_PLUS: c_int = 1;
+            let plus = flags & FUSE_READDIR_PLUS != 0;
+            let start = usize::try_from(off).map_err(|_| errno(libc::EINVAL))?;
+            if let Some((names, refresh)) =
+                fs.directory_page(unsafe { (*_fi).fh }, &dir, start, plus)?
+            {
+                return linux::fill_page(
+                    fs,
+                    &dir,
+                    &names,
+                    start,
+                    plus,
+                    refresh,
+                    |item, attr, cookie, flags| unsafe { fill(buf, item, attr, cookie, flags) },
+                );
+            }
+        }
+        let names = fs.list(&dir)?;
         let entries = [OsStr::new("."), OsStr::new("..")]
             .into_iter()
             .chain(names.iter().map(|n| n.as_os_str()));
@@ -401,7 +488,20 @@ extern "C" fn mknod(p: Name, mode: mode_t, _: dev_t) -> c_int {
     })
 }
 
+#[cfg(target_os = "linux")]
+fn zero_open() -> bool {
+    // Called only inside a libfuse callback, while Mount is live.
+    let m = unsafe { &*(*fuse_get_context()).private_data.cast::<Mount>() };
+    m.entries.as_ref().is_some_and(|e| e.zero_open())
+}
+
 extern "C" fn open(p: Name, fi: Info) -> c_int {
+    // Linux treats ENOSYS as a mount-wide handshake. All subsequent
+    // reads have fh=0 and the kernel retains pages across opens.
+    #[cfg(target_os = "linux")]
+    if zero_open() {
+        return -libc::ENOSYS;
+    }
     call(|fs| {
         let fi = unsafe { &mut *fi };
         fi.fh = fs.open(&path(p), fi.flags, None)?;
@@ -412,6 +512,11 @@ extern "C" fn open(p: Name, fi: Info) -> c_int {
             == libc::O_RDONLY
         {
             fi.bits |= 1 << 7;
+            // fuse_file_info.keep_cache applies only to this open. The
+            // worker revokes reuse before invalidating changed paths.
+            if fs.keep_pages {
+                fi.bits |= 1 << 2;
+            }
         }
         Ok(0)
     })
@@ -424,13 +529,17 @@ extern "C" fn create(p: Name, mode: mode_t, fi: Info) -> c_int {
     })
 }
 
-extern "C" fn read(_: Name, buf: *mut c_char, len: usize, off: off_t, fi: Info) -> c_int {
+extern "C" fn read(_p: Name, buf: *mut c_char, len: usize, off: off_t, fi: Info) -> c_int {
     if len == 0 {
         return 0;
     }
     call(|fs| {
         // FUSE owns the request buffer and the associated file-info record.
         let dst = unsafe { slice::from_raw_parts_mut(buf.cast(), len) };
+        #[cfg(target_os = "linux")]
+        if zero_open() {
+            return Ok(fs.read_path(&path(_p), dst, offset(off)?)? as c_int);
+        }
         Ok(fs.read(unsafe { (*fi).fh }, dst, offset(off)?)? as c_int)
     })
 }
@@ -450,12 +559,22 @@ extern "C" fn release(_: Name, fi: Info) -> c_int {
     })
 }
 extern "C" fn flush(_: Name, fi: Info) -> c_int {
+    // With no OPEN reply we cannot set noflush. Linux remembers ENOSYS
+    // independently for FLUSH, which is a no-op on a read-only mount.
+    #[cfg(target_os = "linux")]
+    if zero_open() {
+        return -libc::ENOSYS;
+    }
     call(|fs| {
         fs.flush(unsafe { (*fi).fh }, false, false)?;
         Ok(0)
     })
 }
 extern "C" fn fsync(_: Name, datasync: c_int, fi: Info) -> c_int {
+    #[cfg(target_os = "linux")]
+    if zero_open() {
+        return 0;
+    }
     call(|fs| {
         fs.flush(unsafe { (*fi).fh }, true, datasync != 0)?;
         Ok(0)
@@ -491,10 +610,22 @@ const OPERATIONS: Operations = Operations {
     flush,
     release,
     fsync,
-    xattrs: [None; 4],
+    setxattr: None,
+    #[cfg(target_os = "linux")]
+    getxattr,
+    #[cfg(target_os = "macos")]
+    getxattr: None,
+    listxattr: None,
+    removexattr: None,
+    #[cfg(target_os = "macos")]
     opendir: None,
+    #[cfg(target_os = "linux")]
+    opendir,
     readdir,
+    #[cfg(target_os = "macos")]
     releasedir: None,
+    #[cfg(target_os = "linux")]
+    releasedir,
     fsyncdir: None,
     init,
     destroy: None,
@@ -520,9 +651,8 @@ pub fn mount(fs: Filesystem, cfg: &Config) -> Result<()> {
     let managed = api.is_some();
     #[cfg(target_os = "macos")]
     let managed = false;
-    let ttl = cfg.attribute_timeout().as_secs_f64();
-    // fuse_invalidate_path evicts inode attributes and pages, not dentries.
-    // Always revalidate names on Linux, including file-to-symlink changes.
+    let ttl = cfg.initial_attribute_timeout().as_secs_f64();
+    // Linux init enables positive entry caching only after negotiating expiry.
     let (attr, entry) = if managed {
         (ttl, 0.0)
     } else if cfg!(target_os = "linux") {
@@ -537,6 +667,9 @@ pub fn mount(fs: Filesystem, cfg: &Config) -> Result<()> {
             "-ofsname=gitfs,subtype=gitfs,default_permissions,attr_timeout={attr},entry_timeout={entry}"
         ))?,
     ];
+    if cfg.singlethread && !managed {
+        args.push(c"-s".to_owned());
+    }
     if cfg.foreground && !managed {
         args.push(c"-f".to_owned());
     }
@@ -560,6 +693,8 @@ pub fn mount(fs: Filesystem, cfg: &Config) -> Result<()> {
     let argc = argv.len() as c_int;
     argv.push(ptr::null_mut());
     let mut mount = Mount {
+        #[cfg(target_os = "linux")]
+        entries: None,
         state: Arc::new(Mutex::new(fs)),
         worker: OnceLock::new(),
     };
@@ -637,6 +772,8 @@ mod tests {
     fn callbacks_round_trip_without_kernel_mount() {
         let f = crate::tests::fixture("merge_timeout=60");
         let mut mount = Mount {
+            #[cfg(target_os = "linux")]
+            entries: None,
             state: Arc::new(Mutex::new(f.fs)),
             worker: OnceLock::new(),
         };
@@ -675,18 +812,21 @@ mod tests {
         assert_eq!((OPERATIONS.release)(name, &mut info), 0);
         assert_eq!((OPERATIONS.release)(name, &mut info), -libc::EBADF);
         #[cfg(all(target_os = "linux", target_endian = "little"))]
-        for (flags, noflush) in [
-            (libc::O_RDONLY, true),
-            (libc::O_WRONLY, false),
-            (libc::O_RDWR, false),
-            (libc::O_WRONLY | libc::O_APPEND, false),
+        for (flags, reuse, noflush) in [
+            (libc::O_RDONLY, false, true),
+            (libc::O_RDONLY, true, true),
+            (libc::O_WRONLY, true, false),
+            (libc::O_RDWR, true, false),
+            (libc::O_WRONLY | libc::O_APPEND, true, false),
         ] {
+            mount.state.lock().unwrap().keep_pages = reuse;
             let mut handle = FileInfo {
                 flags,
                 ..unsafe { std::mem::zeroed() }
             };
             assert_eq!((OPERATIONS.open)(name, &mut handle), 0);
             assert_eq!(handle.bits & (1 << 7) != 0, noflush);
+            assert_eq!(handle.bits & (1 << 2) != 0, noflush && reuse);
             assert_eq!((OPERATIONS.release)(name, &mut handle), 0);
         }
         assert_eq!(

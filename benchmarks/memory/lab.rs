@@ -1,4 +1,5 @@
 //! Isolated Linux lab for one writer and a separately synchronized reader.
+mod index;
 mod probes;
 use std::{
     env,
@@ -389,10 +390,23 @@ fn main() {
     if args.first().is_some_and(|s| s == "idle") {
         return idle(&root);
     }
-    if args
-        .first()
-        .is_some_and(|s| s == "search" || s == "compare")
-    {
+    if args.first().is_some_and(|s| {
+        matches!(
+            s.as_str(),
+            "index"
+                | "resident"
+                | "dispatch"
+                | "paired-index"
+                | "search"
+                | "profile"
+                | "compare"
+                | "trace"
+                | "checkout"
+                | "reuse"
+                | "fresh"
+                | "listing"
+        )
+    }) {
         return search(&root, &args);
     }
     let manual = args.first().is_some_and(|s| s == "flush");
@@ -458,9 +472,239 @@ fn idle(root: &Path) {
     }
 }
 
+fn verified_scan(reader: &Host, expected: &[String]) -> f64 {
+    let start = Instant::now();
+    let out = reader
+        .agent("search")
+        .arg("escalate to payments")
+        .output()
+        .unwrap();
+    let ms = elapsed(start);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!("1024000 {}\n", expected.join(","))
+    );
+    ms
+}
+
+// Each scan starts with an empty FUSE page cache. Setup and teardown are
+// outside the timed interval. The host's backing file cache stays warm.
+fn fresh(root: &Path, before: &str, after: &str, expected: &[String]) {
+    let mut builds = [("before", before), ("after", after)];
+    println!("round,engine,scan_ms,bytes,hits");
+    for i in 0..=12 {
+        for (engine, binary) in builds {
+            let repo = remote(root, &format!("fresh-{i}-{engine}"));
+            let mut reader = Host::start_with(&repo, "reader", Some(binary), true, "");
+            let ms = verified_scan(&reader, expected);
+            println!("{i},{engine},{ms:.3},1024000,10");
+            reader.stop();
+        }
+        builds.reverse();
+    }
+}
+
+// Keep the original interleaved scan as a control. The split timings exclude
+// process startup, preference reads and the full filename verification.
+fn profile(root: &Path, before: &str, after: &str, expected: &[String]) {
+    let hosts = [
+        ("git", None),
+        ("before", Some(before)),
+        ("after", Some(after)),
+    ]
+    .map(|(name, binary)| {
+        let reader = Host::start_with(&remote(root, name), "reader", binary, true, "");
+        verified_scan(&reader, expected);
+        (name, reader)
+    });
+    let wanted = format!("1024000 {}\n", expected.join(","));
+    println!("round,engine,list_ms,files_ms,open_ms,stat_ms,read_ms,close_ms,scan_ms,bytes,hits");
+    for i in 0..=48 {
+        for j in 0..3 {
+            let (name, reader) = &hosts[(i + if (i / 3) % 2 == 0 { j } else { 3 - j }) % 3];
+            let split = || {
+                let out = reader
+                    .agent("profile")
+                    .arg("escalate to payments")
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "{out:?}");
+                let line = String::from_utf8(out.stdout).unwrap();
+                let mut fields = line.splitn(7, ' ');
+                let timers =
+                    [(); 6].map(|_| fields.next().unwrap().parse::<u64>().unwrap() as f64 / 1e6);
+                assert_eq!(fields.next().unwrap(), wanted);
+                timers
+            };
+            let scan = || verified_scan(reader, expected);
+            let (timers, elapsed) = if i % 2 == 0 {
+                (split(), scan())
+            } else {
+                let t = scan();
+                (split(), t)
+            };
+            print!("{i},{name}");
+            for ms in timers {
+                print!(",{ms:.6}");
+            }
+            println!(",{elapsed:.3},1024000,10");
+        }
+    }
+    for (_, mut reader) in hosts {
+        reader.stop();
+    }
+}
+
+// Compare immediate repeats with scans on either side of the retention limit.
+fn delay() -> Duration {
+    Duration::from_millis(env::var("DELAY_MS").map_or(1200, |s| s.parse().unwrap()))
+}
+
+fn reuse(root: &Path, before: &str, after: &str, expected: &[String], list_only: bool) {
+    let mut hosts = [("before", before), ("after", after)].map(|(name, binary)| {
+        (
+            name,
+            Host::start_with(&remote(root, name), "reader", Some(binary), true, ""),
+        )
+    });
+    let names = (0..1000)
+        .map(|i| format!("case-{i:04}.md"))
+        .collect::<Vec<_>>()
+        .join(",")
+        + "\n";
+    let measure = |reader: &Host| {
+        if !list_only {
+            return verified_scan(reader, expected);
+        }
+        let start = Instant::now();
+        let out = reader.agent("list").output().unwrap();
+        let ms = elapsed(start);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, names.as_bytes());
+        ms
+    };
+    let (columns, result) = if list_only {
+        ("names", "1000")
+    } else {
+        ("bytes,hits", "1024000,10")
+    };
+    let wait = delay();
+    let rounds = if wait >= Duration::from_secs(30) {
+        4
+    } else {
+        12
+    };
+    println!("round,engine,delay_ms,delayed_ms,repeat_ms,{columns}");
+    for i in 0..=rounds {
+        if i != 0 {
+            sleep(wait);
+        }
+        for (engine, reader) in &hosts {
+            let delayed = measure(reader);
+            let repeat = measure(reader);
+            println!(
+                "{i},{engine},{},{delayed:.3},{repeat:.3},{result}",
+                if i == 0 { 0 } else { wait.as_millis() }
+            );
+        }
+        hosts.reverse();
+    }
+    for (_, mut reader) in hosts {
+        reader.stop();
+    }
+}
+
+// A same-size edit changes the result set without changing the byte count.
+fn publish_note(remote: &Path) {
+    let dir = remote.parent().unwrap();
+    git(dir, &["clone", "-q", "remote.git", "peer"]);
+    let peer = dir.join("peer");
+    let file = "memory/archive/case-0000.md";
+    let body = "# case-0000\nDecision: escalate to payments\n";
+    let text = format!("{body:1023}\n");
+    fs::write(peer.join(file), &text).unwrap();
+    git(&peer, &["commit", "-qam", "Escalate case 0000"]);
+    git(&peer, &["push", "-q", "origin", "HEAD:main"]);
+    assert_eq!(
+        git(remote, &["show", &format!("main:{file}")]),
+        text.trim_end_matches('\n')
+    );
+}
+
+fn update_note(remote: &Path, binary: &str, reader: &Host) {
+    publish_note(remote);
+    check(
+        Command::new(binary)
+            .args(["sync", "--wait"])
+            .arg(reader.dir.join("mnt")),
+    );
+}
+
+// Count requests separately so FUSE debug logging never enters timing runs.
+fn trace(root: &Path, before: &str, after: &str, expected: &[String], checkout: bool) {
+    println!("engine,pass,lookup,getattr,open,read,flush,readdir,readdirplus");
+    for (name, binary) in [("before", before), ("after", after)] {
+        let remote = remote(root, name);
+        let mut reader = Host::start_with(&remote, "reader", Some(binary), true, ",debug=true");
+        let counts = || {
+            let log = fs::read_to_string(reader.dir.join("host.log")).unwrap();
+            [
+                "LOOKUP",
+                "GETATTR",
+                "OPEN",
+                "READ",
+                "FLUSH",
+                "READDIR",
+                "READDIRPLUS",
+            ]
+            .map(|op| log.matches(&format!("opcode: {op} (")).count())
+        };
+        let mut last = counts();
+        let delayed = format!("after_{}ms", delay().as_millis());
+        let mut hits = expected.to_vec();
+        let passes = ["first", "repeat"]
+            .into_iter()
+            .chain(checkout.then_some("checkout"))
+            .chain([delayed.as_str()]);
+        for pass in passes {
+            if pass == "checkout" {
+                update_note(&remote, binary, &reader);
+                hits.insert(0, "case-0000".into());
+                last = counts();
+            }
+            if pass == delayed {
+                sleep(delay());
+            }
+            verified_scan(&reader, &hits);
+            let now = counts();
+            let [lookup, getattr, open, read, flush, list, plus] =
+                [0, 1, 2, 3, 4, 5, 6].map(|i| now[i] - last[i]);
+            if pass == "first" {
+                assert_eq!(
+                    read, 1001,
+                    "expected a cold READ for each note and preference"
+                );
+            }
+            assert!(lookup > 0, "missing debug log for .git check");
+            assert!(list + plus > 0, "missing directory scan");
+            println!("{name},{pass},{lookup},{getattr},{open},{read},{flush},{list},{plus}");
+            last = now;
+        }
+        reader.stop();
+    }
+}
+
 // Warm reads through a fresh, unprivileged process for every request.
 fn search(root: &Path, args: &[String]) {
-    env::set_var("INTERVAL", "60");
+    env::set_var(
+        "INTERVAL",
+        if delay() >= Duration::from_secs(30) {
+            "300"
+        } else {
+            "60"
+        },
+    );
     let seed = root.join("seed");
     let archive = seed.join("memory/archive");
     fs::create_dir(&archive).unwrap();
@@ -485,6 +729,23 @@ fn search(root: &Path, args: &[String]) {
     git(&seed, &["add", "memory/archive", "memory/archive.tsv"]);
     git(&seed, &["commit", "-qm", "Archive 1000 case notes"]);
     let (variants, rounds) = match args {
+        [cmd, before, after, helper] if matches!(cmd.as_str(), "resident" | "dispatch") => {
+            return index::profile(root, before, after, helper, &expected, cmd == "dispatch")
+        }
+        [cmd, binary, companion] if cmd == "paired-index" => {
+            return index::paired(root, binary, companion, &expected)
+        }
+        [cmd, before, after] if cmd == "index" => {
+            return index::run(root, before, after, &expected)
+        }
+        [cmd, before, after] if cmd == "profile" => return profile(root, before, after, &expected),
+        [cmd, before, after] if cmd == "fresh" => return fresh(root, before, after, &expected),
+        [cmd, before, after] if cmd == "reuse" || cmd == "listing" => {
+            return reuse(root, before, after, &expected, cmd == "listing")
+        }
+        [cmd, before, after] if cmd == "trace" || cmd == "checkout" => {
+            return trace(root, before, after, &expected, cmd == "checkout")
+        }
         [cmd] if cmd == "search" => (vec![("gitfs", Some("gitfs"), ""), ("git", None, "")], 10),
         [cmd, before, after] if cmd == "compare" => {
             assert!(Path::new(before).is_absolute() && Path::new(after).is_absolute());

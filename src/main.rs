@@ -8,6 +8,8 @@ mod history;
 mod lfs;
 mod logging;
 mod repository;
+#[cfg(target_os = "linux")]
+mod search;
 mod shallow;
 mod worker;
 

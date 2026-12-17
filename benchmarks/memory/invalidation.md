@@ -1,5 +1,7 @@
 # Linux checkout invalidation on Bastion
 
+These measurements cover the inode changes included in GitFS 2.3.0. The next [directory entry experiment](entries.md) measures caching names as well.
+
 The new Linux read-only default cut the median time to search 1,000 Markdown files by **53.6%** compared with the previous development build. It won all 24 paired scans. The ordinary checkout was still **15.8× faster**. The writer keeps a zero attribute timeout by default.
 
 ## Search results

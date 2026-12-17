@@ -1,0 +1,2 @@
+set -eu
+timeout 50 qemu-system-x86_64 -accel kvm -cpu host -smp 2 -m 768 -nodefaults -L "${TOOLS:-/usr}/share/qemu" -bios "${TOOLS:-/usr}/share/seabios/bios-256k.bin" -display none -nic none -serial stdio -no-reboot -kernel "$1" -initrd ramfs -append 'console=ttyS0 quiet panic=1'" ${2:-}"

@@ -184,7 +184,7 @@ gitfs "$work/remote.git" "$work/mount" \
 
 A file matching `filter=lfs` uses LFS even with a zero threshold. For example, write a binary asset through `current/`. Once the worker pushes, `git -C "$work/remote.git" show main:asset.bin` displays the pointer. Reading `"$work/mount/current/asset.bin"` returns the bytes. A size threshold alone does not add rules to `.gitattributes`, so other Git clients can display pointers for those paths.
 
-GitFS recognizes three-line SHA-256 v1 pointers, including the legacy Hawser URL. It reports the payload size in both views and fetches missing data on first open. It verifies the size and SHA-256 before serving cached data. A missing or corrupt object fails the read. Set `lfs_enabled=false` to work directly with the stored Git blobs. Empty files and Git control files stay in ordinary Git.
+GitFS recognizes three-line SHA-256 v1 pointers, including the legacy Hawser URL. It reports the payload size in both views and normally fetches missing data on first open. On Linux read-only mounts using [zero-message opens](arguments.md#kernel-cache-behavior), the first read triggers the download. GitFS verifies the size and SHA-256 before serving cached data. A missing or corrupt object fails the read. Set `lfs_enabled=false` to work directly with the stored Git blobs. Empty files and Git control files stay in ordinary Git.
 
 The worker writes objects to the checkout’s `.git/lfs/objects` directory and publishes them before pushing the Git branch. If transfer fails, it retries. If the mount stops before recovery, keep the checkout and its LFS directory together. After restoring access, run `git lfs push origin HEAD` in the checkout before pushing pending Git commits.
 

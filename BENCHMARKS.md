@@ -2,7 +2,23 @@
 
 [Shallow mounts and checkout reuse on Bastion](benchmarks/mounts.md) compares the development build with 2.2.0 over GitHub HTTPS and a local copy of the WordPress fork. The earlier benchmarks below cover GitFS 2.0.1 and Python.
 
-[Agent memory on Bastion](benchmarks/memory/README.md) compares GitFS 2.2.0 with a periodic Git script for handoffs, recovery, conflicts and retrieval. The [small-file investigation](benchmarks/memory/reads.md) traces the 42× scan gap. [Linux checkout invalidation](benchmarks/memory/invalidation.md) reduced median read-only scan time from 248 ms to 115 ms against the preceding build.
+[Agent memory on Bastion](benchmarks/memory/README.md) compares GitFS 2.2.0 with a periodic Git script for handoffs, recovery, conflicts and retrieval. The [small-file investigation](benchmarks/memory/reads.md) traces the 42× scan gap. Follow-up experiments measured [inode invalidation](benchmarks/memory/invalidation.md) and [directory entry expiry](benchmarks/memory/entries.md).
+
+[Zero-message opens](benchmarks/memory/open.md) reduced the median time to search 1,000 files from 39.22 to 9.85 ms against the [page reuse build](benchmarks/memory/pages.md) on the same host.
+
+[Batched directory metadata](benchmarks/memory/lookup.md) reduced LOOKUP requests from 1,003 to 3 after metadata expiry. The median for that scan fell from 44.89 to 30.47 ms. With a mix of warm and expired scans, the median rose from 9.47 to 9.67 ms and p95 fell from 55.89 to 35.67 ms.
+
+[Read-only metadata retention](benchmarks/memory/retention.md) cut the median search across 1,000 notes after a 1.2-second pause from 32.01 to 10.08 ms. With six readers taking turns, p95 fell from 33.04 to 10.98 ms. Fresh mount scans were slightly slower.
+
+[Reusing sorted directory names](benchmarks/memory/names.md) reduced the median 1,000-note search from 9.06 to 8.34 ms in the six-reader test. A plain checkout took 7.58 ms. The [operation profile](benchmarks/memory/results/names/profile.csv) found most of the remaining difference in opening and closing files.
+
+[Tracing file descriptors](benchmarks/memory/descriptors.md) found duplicate opens during Git LFS pointer checks. Reusing the probe cut the median first search from 112.76 to 101.92 ms. After a 30.5-second pause it fell from 36.03 to 27.13 ms across four pairs. Warm results were mixed.
+
+[Optional agent search](benchmarks/memory/index.md) returned ten filenames from 1,000 warm notes in 1.50 ms. Reading every file took 8.37 ms through GitFS and 7.51 ms on a plain checkout. The first indexed query took 14.51 ms.
+
+[Using the same index on both readers](benchmarks/memory/paired-index.md) reduced the warm gap to 1.246 ms on plain Git versus 1.278 ms on GitFS. Including an explicit sync after a peer edit, the Git script plus search took 39.13 ms and GitFS took 15.37 ms.
+
+[Long-lived agent searches](benchmarks/memory/resident.md) took 13.68 µs per request with the new reader, 16.24 µs with the previous reader and 11.57 µs on the same index behind a Unix socket.
 
 ## WordPress on Bastion
 

@@ -531,6 +531,33 @@ fn platform_filenames_and_binary_content() {
     assert_eq!(read(fs, &old.join(name)), b"\0\xff");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn checkout_evicts_names_without_replacing_in_flight_listings() {
+    let mut f = fixture("ro,current_path=/");
+    let fs = &mut f.fs;
+    let dir = Path::new("/");
+    let old = fs.opendir();
+    let (names, _) = fs.directory_page(old, dir, 0, true).unwrap().unwrap();
+    let target = upstream(&f.remote, &[("new", Some(b"new")), ("remove", None)]);
+    assert_eq!(fetch(&fs.repo, &fs.config).unwrap(), target);
+    let mut changed = crate::fs::CheckoutChanges::default();
+    fs.checkout(target, Some(&mut changed)).unwrap();
+    let fresh = fs.opendir();
+    let (updated, _) = fs.directory_page(fresh, dir, 0, true).unwrap().unwrap();
+    assert!(updated.iter().any(|n| n.as_c_str() == c"new"));
+    assert!(!updated.iter().any(|n| n.as_c_str() == c"remove"));
+    let (last, _) = fs
+        .directory_page(old, dir, names.len() + 2, true)
+        .unwrap()
+        .unwrap();
+    assert!(Arc::ptr_eq(&last, &names));
+    let (again, _) = fs.directory_page(old, dir, 0, true).unwrap().unwrap();
+    assert!(Arc::ptr_eq(&again, &updated));
+    fs.release(old).unwrap();
+    fs.release(fresh).unwrap();
+}
+
 #[test]
 fn remote_fast_forward_and_push() {
     let mut f = fixture("");
@@ -539,10 +566,14 @@ fn remote_fast_forward_and_push() {
     let target = upstream(&f.remote, &[("file", Some(b"peer")), ("remove", None)]);
     let id = fetch(&fs.repo, &cfg).unwrap();
     assert_eq!(id, target);
-    let mut changed = std::collections::HashSet::new();
+    let mut changed = crate::fs::CheckoutChanges::default();
     assert!(!fs.checkout(id, Some(&mut changed)).unwrap());
-    assert_eq!(changed, ["", "file", "remove"].map(PathBuf::from).into());
-    changed.clear();
+    assert_eq!(
+        changed.current,
+        ["", "file", "remove"].map(PathBuf::from).into()
+    );
+    assert_eq!(changed.days.len(), 1);
+    changed = Default::default();
     assert!(!fs.checkout(id, Some(&mut changed)).unwrap());
     assert!(changed.is_empty());
     assert_eq!(read(fs, Path::new("/current/file")), b"peer");
@@ -613,6 +644,35 @@ fn wait_for(mut condition: impl FnMut() -> bool) {
             "timed out waiting for worker"
         );
         thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn worker_suspends_page_reuse_until_successful_invalidation() {
+    for success in [true, false] {
+        let mut f = fixture("ro,fetch_timeout=0.04");
+        f.fs.keep_pages = true;
+        let id =
+            f.fs.open("/current/file".as_ref(), libc::O_RDONLY, None)
+                .unwrap();
+        let state = Arc::new(Mutex::new(f.fs));
+        let weak = Arc::downgrade(&state);
+        let (sent, notified) = std::sync::mpsc::channel();
+        state.lock().unwrap().invalidate = Some(Arc::new(move |paths| {
+            let shared = weak.upgrade().unwrap();
+            let fs = shared.lock().unwrap();
+            assert!(!fs.keep_pages);
+            assert!(paths.current.contains(Path::new("file")));
+            let error = fs.read(id, &mut [0], 0).unwrap_err();
+            assert_eq!(error.raw_os_error(), Some(libc::ESTALE));
+            sent.send(()).unwrap();
+            Ok(success)
+        }));
+        upstream(&f.remote, &[("file", Some(b"replaced"))]);
+        let worker = Worker::start(state.clone()).unwrap();
+        notified.recv_timeout(Duration::from_secs(5)).unwrap();
+        worker.finish().unwrap();
+        assert_eq!(state.lock().unwrap().keep_pages, success);
     }
 }
 
@@ -997,11 +1057,14 @@ fn divergent_path(local_directory: bool, path: &str) {
     git(&peer, &["push", "origin", "HEAD:main"]);
     f.fs.commit().unwrap();
     let upstream = fetch(&f.fs.repo, &f.fs.config).unwrap();
-    let mut changed = std::collections::HashSet::new();
+    let mut changed = crate::fs::CheckoutChanges::default();
     assert!(f.fs.checkout(upstream, Some(&mut changed)).unwrap());
     // The local path won the conflict. Only the independent upstream file
     // and its parent changed in the merged checkout.
-    assert_eq!(changed, ["", "independent"].map(PathBuf::from).into());
+    assert_eq!(
+        changed.current,
+        ["", "independent"].map(PathBuf::from).into()
+    );
     push(&f.fs.repo, &f.fs.config).unwrap();
     let remote = f.remote.path();
     assert_eq!(git(remote, &["show", "main:independent"]), "peer asset");

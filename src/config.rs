@@ -16,7 +16,7 @@ use nix::{
     version,
     disable_version_flag = true,
     about,
-    after_help = "Mounted branches:\n  gitfs status [MOUNT]\n  gitfs sync [--wait] [MOUNT]\n\nExample: gitfs /srv/data.git /mnt/data -o branch=main,foreground=true\nSee docs/arguments.md for mount options."
+    after_help = "Mounted branches:\n  gitfs status [MOUNT]\n  gitfs sync [--wait] [MOUNT]\n  gitfs search DIRECTORY <QUERY|--stdin> (Linux)\n\nExample: gitfs /srv/data.git /mnt/data -o branch=main,foreground=true\nSee docs/arguments.md for mount options."
 )]
 pub struct Cli {
     #[arg(short='v', long, action=ArgAction::Version)]
@@ -46,6 +46,8 @@ pub struct Config {
     cache_dir: Option<PathBuf>,
     pub branch: String,
     pub current: String,
+    pub singlethread: bool,
+    pub search_index: Option<PathBuf>,
     pub history: String,
     pub credentials: Credentials,
     pub uid: u32,
@@ -118,6 +120,8 @@ impl Cli {
             cache_dir: None,
             branch: "main".into(),
             current: "current".into(),
+            singlethread: false,
+            search_index: None,
             history: "history".into(),
             credentials: Credentials::default(),
             uid: uid.as_raw(),
@@ -153,6 +157,10 @@ impl Cli {
                     "defaults" | "_netdev" | "dev" | "suid" | "nodev" | "nosuid" => (),
                     "rw" | "ro" | "exec" | "noexec" | "atime" | "noatime" | "sync" | "async"
                     | "dirsync" => opts.mount_flags.push(item.to_owned()),
+                    "singlethread" => {
+                        ensure!(cfg!(target_os = "linux"), "singlethread requires Linux");
+                        opts.singlethread = true;
+                    }
                     "allow_other" => opts.allow_other = true,
                     "allow_root" => opts.allow_root = true,
                     _ => bail!("expected a supported mount flag or key=value"),
@@ -175,6 +183,18 @@ impl Cli {
                     opts.cache_dir = Some(std::path::absolute(value)?);
                 }
                 "repo_path" => opts.repo = Some(std::path::absolute(value)?),
+                "search_index" => {
+                    ensure!(cfg!(target_os = "linux"), "search_index requires Linux");
+                    ensure!(
+                        value == "." || value.split('/').all(directory_name),
+                        "search_index must be a relative directory under current or ."
+                    );
+                    opts.search_index = Some(if value == "." {
+                        PathBuf::new()
+                    } else {
+                        value.into()
+                    });
+                }
                 "branch" => opts.branch = value.into(),
                 "current_path" => opts.current = value.into(),
                 "history_path" => opts.history = value.into(),
@@ -209,10 +229,6 @@ impl Cli {
                 }
                 "metadata_timeout" => {
                     let ttl = Duration::try_from_secs_f64(value.parse()?)?;
-                    ensure!(
-                        ttl <= Duration::from_secs(1),
-                        "metadata_timeout must be 0 to 1 second"
-                    );
                     opts.metadata_timeout = Some(ttl);
                 }
                 "cache_size" => opts.cache_size = value.parse()?,
@@ -246,6 +262,23 @@ impl Cli {
                 _ => bail!("unknown mount option {key}"),
             }
         }
+        // Interpret ro/rw in their final order, independent of option placement.
+        if let Some(dir) = &opts.search_index {
+            ensure!(
+                opts.read_only(),
+                "search_index requires a read-only mount (ro)"
+            );
+            ensure!(
+                opts.current != "/" || !dir.starts_with(&opts.history),
+                "search_index cannot target history"
+            );
+        }
+        let limit = opts.metadata_limit();
+        ensure!(
+            opts.metadata_timeout.is_none_or(|ttl| ttl <= limit),
+            "metadata_timeout must be between 0 and {} seconds",
+            limit.as_secs()
+        );
         if opts.debug {
             opts.level = log::LevelFilter::Debug;
         }
@@ -287,16 +320,32 @@ impl Cli {
 }
 
 impl Config {
+    pub fn read_only(&self) -> bool {
+        self.mount_flags
+            .iter()
+            .rev()
+            .map(String::as_str)
+            .find(|f| matches!(*f, "ro" | "rw"))
+            == Some("ro")
+    }
+
+    fn metadata_limit(&self) -> Duration {
+        Duration::from_secs(if cfg!(target_os = "linux") && self.read_only() {
+            30
+        } else {
+            1
+        })
+    }
+
+    // Only raise the one-second ceiling after negotiating checkout invalidation.
+    pub fn initial_attribute_timeout(&self) -> Duration {
+        self.attribute_timeout().min(Duration::from_secs(1))
+    }
+
     pub fn attribute_timeout(&self) -> Duration {
         self.metadata_timeout.unwrap_or_else(|| {
-            let mode = self
-                .mount_flags
-                .iter()
-                .rev()
-                .map(String::as_str)
-                .find(|f| matches!(*f, "ro" | "rw"));
-            if cfg!(target_os = "linux") && mode == Some("ro") {
-                Duration::from_secs(1)
+            if cfg!(target_os = "linux") && self.read_only() {
+                self.metadata_limit()
             } else {
                 Duration::ZERO
             }
@@ -351,6 +400,35 @@ mod tests {
     }
 
     #[test]
+    fn singlethread_is_opt_in_on_linux() {
+        assert!(!config("ro").unwrap().singlethread);
+        assert_eq!(
+            config("ro,singlethread").is_ok_and(|c| c.singlethread),
+            cfg!(target_os = "linux")
+        );
+    }
+
+    #[test]
+    fn search_index_is_explicit_and_scoped_to_the_read_only_tree() {
+        assert!(config("ro").unwrap().search_index.is_none());
+        for opts in [
+            "search_index=.",
+            "ro,search_index=notes,rw",
+            "ro,search_index=../private",
+            "ro,search_index=a/.git",
+            "ro,search_index=/etc",
+            "ro,search_index=",
+            "ro,current_path=/,search_index=history/day",
+        ] {
+            assert!(config(opts).is_err(), "{opts}");
+        }
+        assert_eq!(
+            config("rw,search_index=notes/day,ro").is_ok(),
+            cfg!(target_os = "linux")
+        );
+    }
+
+    #[test]
     fn legacy_options_and_credentials() {
         let c = config("max_size=0.5,debug=True,password=a=b,allow_other=true,commiter_name=Test,merge_timeout=0.1").unwrap();
         assert_eq!(c.max_size, 524288);
@@ -376,12 +454,19 @@ mod tests {
 
     #[test]
     fn attribute_cache_defaults_and_overrides() {
+        if cfg!(target_os = "linux") {
+            let ro = config("metadata_timeout=7,ro").unwrap();
+            assert_eq!(ro.attribute_timeout(), Duration::from_secs(7));
+            assert_eq!(ro.initial_attribute_timeout(), Duration::from_secs(1));
+        } else {
+            assert!(config("metadata_timeout=7,ro").is_err());
+        }
         for options in ["branch=main", "ro,rw", "ro,metadata_timeout=0"] {
             assert_eq!(config(options).unwrap().attribute_timeout(), Duration::ZERO);
         }
         assert_eq!(
             config("rw,ro,noexec").unwrap().attribute_timeout(),
-            Duration::from_secs(u64::from(cfg!(target_os = "linux")))
+            Duration::from_secs(30 * u64::from(cfg!(target_os = "linux")))
         );
         assert_eq!(
             config("metadata_timeout=0.25").unwrap().attribute_timeout(),
@@ -418,6 +503,8 @@ mod tests {
             "fetch_timeout=0",
             "merge_timeout=NaN",
             "metadata_timeout=1.1",
+            "ro,metadata_timeout=30.1",
+            "ro,metadata_timeout=5,rw",
             "metadata_timeout=-1",
             "metadata_timeout=NaN",
             "max_size=-2",

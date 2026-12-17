@@ -31,6 +31,16 @@ struct Commands {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Print matching filenames as JSON from a read-only indexed directory.
+    #[cfg(target_os = "linux")]
+    Search {
+        directory: PathBuf,
+        #[arg(required_unless_present = "stdin")]
+        query: Option<String>,
+        /// Read one query per line, writing one JSON array per answer.
+        #[arg(long, conflicts_with = "query")]
+        stdin: bool,
+    },
     /// Show local changes and the last known upstream state.
     Status {
         #[arg(default_value = ".")]
@@ -48,6 +58,8 @@ enum Command {
 
 pub fn dispatch() -> Option<Result<()>> {
     match std::env::args_os().nth(1)?.to_str()? {
+        #[cfg(target_os = "linux")]
+        "search" => Some(client(Commands::parse().command)),
         "status" | "sync" => Some(client(Commands::parse().command)),
         _ => None,
     }
@@ -79,6 +91,10 @@ fn socket(dir: &Path, mount: &Path) -> PathBuf {
 
 fn client(command: Command) -> Result<()> {
     let (mount, op) = match command {
+        #[cfg(target_os = "linux")]
+        Command::Search {
+            directory, query, ..
+        } => return crate::search::client(&directory, query.as_deref()),
         Command::Status { mount } => (mount, b'?'),
         Command::Sync { mount, wait: false } => (mount, b'S'),
         Command::Sync { mount, wait: true } => (mount, b'W'),

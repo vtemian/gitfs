@@ -1,0 +1,28 @@
+#!/bin/bash
+# Build and boot two disposable, diskless kernels. No install or host reboot.
+set -euo pipefail
+if [[ $# != 3 ]]; then
+    echo "Usage: $0 LINUX_6_8_TAR_XZ GITFS_BINARY TRACE_FIXTURE" >&2
+    exit 2
+fi
+here=$(realpath "$(dirname "$0")")
+export here
+archive=$(realpath "$1")
+binary=$(realpath "$2")
+fixture=$(realpath "$3")
+[[ -x $binary && -x $fixture/agent && -x $fixture/lab && -r /dev/kvm && -w /dev/kvm ]]
+work=$(mktemp -d)
+echo "Guest logs and results in $work"
+cd "$work"
+echo "c969dea4e8bb6be991bbf7c010ba0e0a5643a3a8d8fb0a2aaa053406f1e965f3  $archive" | sha256sum -c -
+tar xf "$archive"
+bash "$here/tiny"
+for kernel in stock trial; do
+    if [[ $kernel == trial ]]; then
+        patch -d linux-6.8 -p1 < "$here/no-open.patch"
+    fi
+    nice -n 10 make -C linux-6.8 -j6 ARCH=x86_64 bzImage
+    cp linux-6.8/arch/x86/boot/bzImage "$kernel"
+done
+bash "$here/pack" "$binary" "$fixture"
+bash "$here/series"

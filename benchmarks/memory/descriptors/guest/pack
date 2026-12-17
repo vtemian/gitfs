@@ -1,0 +1,16 @@
+set -eu
+mkdir -p root/{proc,dev,sys,run,tmp,bin,lib64,etc,usr/bin,usr/sbin,lab}
+cp /usr/bin/busybox root/bin/
+ln -fs busybox root/bin/sh
+cp -L "$1" root/bin/gitfs
+cp "$2"/{agent,lab,periodic.sh} root/lab/
+for f in /usr/sbin/chroot /usr/bin/{mount,umount,git,kill,fusermount3} /usr/lib/x86_64-linux-gnu/libfuse3.so.3; do cp -L --parents "$f" root/; done
+cp -L /lib64/ld-linux-x86-64.so.2 root/lib64/
+for f in $(ldd root/usr/bin/* root/usr/sbin/* root/bin/gitfs root/lab/lab root/usr/lib/x86_64-linux-gnu/libfuse3.so.3 |awk '$2=="=>"{print $3}'|sort -u); do cp -L --parents "$f" root/; done
+ln -fs git root/usr/bin/git-upload-pack
+ln -fs git root/usr/bin/git-receive-pack
+printf 'root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/sh\n' >root/etc/passwd
+printf 'root:x:0:\nnogroup:x:65534:\n' >root/etc/group
+echo user_allow_other >root/etc/fuse.conf
+cp "$here/init" root/init; chmod 755 root/init
+(cd root; find . -print0 | cpio --null -o -H newc --quiet) >ramfs

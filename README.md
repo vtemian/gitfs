@@ -22,6 +22,8 @@ With [GitFS 2.2.0](docs/usage.md#checking-and-requesting-sync), run `sudo gitfs 
 
 [Git LFS](docs/usage.md#git-lfs) is enabled by default since GitFS 2.1.0. Use `max_size=512` for writes up to 512 MiB. The default is 10 MiB.
 
+The Linux development build supports [optional agent search](docs/arguments.md#agent-search). With [the same index on 1,000 notes](benchmarks/memory/paired-index.md), a warm search took 1.28 ms through GitFS and 1.25 ms on a plain checkout with a separate index service.
+
 [Install GitFS](docs/usage.md#installation) · [Mount options](docs/arguments.md) · [SSH walkthrough](docs/usage.md#wordpress-on-github) · [Recovery](docs/usage.md#shutdown-and-recovery)
 
 [![Watch the 90-second GitFS 2.0.1 demo on WordPress](recordings/gitfs-2.0.1.png)](recordings/GitFS-2.0.1.mp4?raw=true)

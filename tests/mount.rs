@@ -55,10 +55,25 @@ impl Mounted {
         #[cfg(target_os = "linux")]
         let mut command = Command::new("fusermount3");
         #[cfg(target_os = "linux")]
-        command.arg("-u");
+        command.arg("-u").env("LC_ALL", "C");
         #[cfg(target_os = "macos")]
         let mut command = Command::new("umount");
         let output = command.arg(&self.mount).output()?;
+        // Parallel tests sometimes see a transient EBUSY just after closing
+        // the last reader. Still require a normal unmount.
+        #[cfg(target_os = "linux")]
+        let output = {
+            let start = Instant::now();
+            let mut output = output;
+            while !output.status.success()
+                && String::from_utf8_lossy(&output.stderr).contains("Device or resource busy")
+                && start.elapsed() < Duration::from_millis(500)
+            {
+                thread::sleep(Duration::from_millis(20));
+                output = command.output()?;
+            }
+            output
+        };
         if !output.status.success() {
             return Err(std::io::Error::other(format!(
                 "{command:?} failed ({}): {}",
@@ -132,7 +147,7 @@ fn paged_directory_reads_and_replacement_after_sync() {
     let dir = project.peer.join("notes");
     fs::create_dir(&dir).unwrap();
     let names = (0..512)
-        .map(|i| format!("note-{i:04}.md"))
+        .map(|i| format!("note-{i:04}-{}.md", "a".repeat(i % 200)))
         .collect::<Vec<_>>();
     for name in &names {
         fs::write(dir.join(name), name.repeat(64)).unwrap();
@@ -144,6 +159,13 @@ fn paged_directory_reads_and_replacement_after_sync() {
     );
     let notes = m.mount.join("current/notes");
     m.until(|| notes.is_dir());
+    // Keep an enumeration open across checkout. Long, variable names span
+    // both FUSE pages and the application's getdents buffer.
+    #[cfg(target_os = "linux")]
+    let (first, rest) = {
+        let mut entries = notes.read_dir().unwrap();
+        (entries.next().unwrap().unwrap().file_name(), entries)
+    };
     let list = || {
         let mut items = notes
             .read_dir()
@@ -161,10 +183,20 @@ fn paged_directory_reads_and_replacement_after_sync() {
         assert_eq!(std::io::read_to_string(&mut file).unwrap(), text);
     }
     fs::write(dir.join(&names[0]), b"short").unwrap();
+    fs::write(dir.join(&names[511]), b"last").unwrap();
     fs::remove_file(dir.join(&names[1])).unwrap();
     fs::write(dir.join("new.md"), b"new").unwrap();
     project.publish("replace, remove and add notes");
     control(&project, &["sync", "--wait"], true);
+    #[cfg(target_os = "linux")]
+    {
+        let original: Vec<_> = std::iter::once(first)
+            .chain(rest.map(|item| item.unwrap().file_name()))
+            .map(|name| name.into_string().unwrap())
+            .collect();
+        assert_eq!(original, names);
+        assert_eq!(fs::metadata(notes.join(&names[511])).unwrap().len(), 4);
+    }
     let mut expected = names.clone();
     expected[1] = "new.md".into();
     expected.sort();
@@ -189,6 +221,172 @@ fn cached_metadata_tracks_remote_changes_after_expiry() {
     fs::remove_file(project.peer.join("seed")).unwrap();
     project.publish("delete seed");
     m.until(|| fs::metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound));
+    m.finish();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
+fn checkout_expires_raw_names_and_both_sides_of_directory_rename() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let project = seeded_project();
+    let raw = OsStr::from_bytes(b"case-\xff");
+    let old = project.peer.join("old");
+    fs::create_dir(&old).unwrap();
+    fs::write(old.join(raw), "note").unwrap();
+    project.publish("seed raw name");
+    let mut m = Mounted::start_with_options(
+        &project,
+        &["-o", "ro,fetch_timeout=60,idle_fetch_timeout=60"],
+    );
+    let view = m.mount.join("current");
+    m.until(|| view.join("old").is_dir());
+    let new = project.peer.join("new");
+    fs::rename(&old, &new).unwrap();
+    project.publish("move directory");
+    assert_eq!(fs::read(view.join("old").join(raw)).unwrap(), b"note");
+    assert!(!view.join("new").try_exists().unwrap());
+    control(&project, &["sync", "--wait"], true);
+    assert!(!view.join("old").try_exists().unwrap());
+    assert_eq!(fs::read(view.join("new").join(raw)).unwrap(), b"note");
+
+    fs::remove_file(new.join(raw)).unwrap();
+    fs::create_dir(new.join(raw)).unwrap();
+    fs::write(new.join(raw).join("child"), "nested").unwrap();
+    project.publish("change raw file into directory");
+    assert!(view.join("new").join(raw).is_file());
+    control(&project, &["sync", "--wait"], true);
+    assert_eq!(
+        fs::read(view.join("new").join(raw).join("child")).unwrap(),
+        b"nested"
+    );
+    m.finish();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
+fn checkout_expires_history_day_even_for_an_unchanged_tree() {
+    use std::os::unix::fs::MetadataExt;
+    let project = seeded_project();
+    let publish = |seconds| {
+        let repo = git2::Repository::open(&project.peer).unwrap();
+        let parent = repo.head().unwrap().peel_to_commit().unwrap();
+        let sig = git2::Signature::new("Peer", "peer@example.test", &git2::Time::new(seconds, 0))
+            .unwrap();
+        repo.commit(
+            Some("HEAD"),
+            &sig,
+            &sig,
+            "Empty commit",
+            &parent.tree().unwrap(),
+            &[&parent],
+        )
+        .unwrap();
+        git(&project.peer, &["push", "origin", "HEAD:main"]);
+    };
+    let t = 2_000_000_000;
+    publish(t);
+    let mut m = Mounted::start_with_options(
+        &project,
+        &[
+            "-o",
+            "ro,history_path=versions,fetch_timeout=60,idle_fetch_timeout=60",
+        ],
+    );
+    let history = m.mount.join("versions");
+    m.until(|| history.is_dir());
+    let day = fs::read_dir(history)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| fs::metadata(p).unwrap().mtime() == t)
+        .unwrap();
+    let held = fs::File::open(&day).unwrap();
+    publish(t + 60);
+    assert_eq!(held.metadata().unwrap().mtime(), t);
+    control(&project, &["sync", "--wait"], true);
+    assert_eq!(held.metadata().unwrap().mtime(), t + 60);
+    assert_eq!(fs::metadata(&day).unwrap().mtime(), t + 60);
+    assert_eq!(fs::read_dir(day).unwrap().count(), 2);
+    drop(held);
+    m.finish();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
+fn checkout_cannot_refill_pages_from_a_replaced_file() {
+    check_replaced_pages("pages");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires FUSE and git-lfs"]
+fn checkout_cannot_refill_pages_from_a_replaced_lfs_object() {
+    check_replaced_pages("pages.bin");
+}
+
+#[cfg(target_os = "linux")]
+fn check_replaced_pages(name: &str) {
+    use std::os::unix::fs::FileExt;
+    let project = seeded_project();
+    if name.ends_with(".bin") {
+        git(&project.peer, &["lfs", "install", "--local"]);
+        fs::write(
+            project.peer.join(".gitattributes"),
+            "*.bin filter=lfs -text\n",
+        )
+        .unwrap();
+    }
+    // Span multiple kernel reads, including a partial final page.
+    let old: Vec<_> = (0..2 * 1024 * 1024 + 13).map(|i| (i % 251) as u8).collect();
+    let new = vec![b'b'; old.len()];
+    let peer = project.peer.join(name);
+    fs::write(&peer, &old).unwrap();
+    let initial = project.publish("multi-page file");
+    let mut m = Mounted::start_with_options(
+        &project,
+        &["-o", "ro,fetch_timeout=60,idle_fetch_timeout=60"],
+    );
+    let path = m.mount.join("current").join(name);
+    m.until(|| path.is_file());
+    let stable = fs::File::open(m.mount.join("current/seed")).unwrap();
+    let held = fs::File::open(&path).unwrap();
+    held.sync_all().unwrap();
+    let snapshot = fs::read_dir(m.mount.join("history"))
+        .unwrap()
+        .flat_map(|day| fs::read_dir(day.unwrap().path()).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .ends_with(&initial[..10])
+        })
+        .unwrap()
+        .join(name);
+    let mut part = [0; 8192];
+    held.read_exact_at(&mut part, 65531).unwrap();
+    assert_eq!(part, old[65531..65531 + part.len()]);
+    assert!(fs::read(&snapshot).unwrap() == old);
+    fs::write(peer, &new).unwrap();
+    project.publish("same size replacement");
+    for _ in 0..2 {
+        assert!(fs::read(&path).unwrap() == old);
+    }
+    control(&project, &["sync", "--wait"], true);
+    // Try to repopulate the shared cache through the pre-checkout handle.
+    // On kernels without reuse this descriptor may still read the old file.
+    let mut buf = vec![0; old.len()];
+    if let Err(e) = held.read_at(&mut buf, 0) {
+        assert_eq!(e.raw_os_error(), Some(libc::ESTALE));
+    }
+    for _ in 0..2 {
+        assert!(fs::read(&path).unwrap() == new);
+    }
+    assert!(fs::read(&snapshot).unwrap() == old);
+    assert_eq!(std::io::read_to_string(stable).unwrap(), "before");
+    drop(held);
     m.finish();
 }
 
@@ -716,5 +914,200 @@ fn automatic_cache_reuses_the_same_checkout_across_mounts() {
     m.until(|| seed.is_file());
     assert_eq!(fs::read(seed).unwrap(), b"new");
     assert_eq!(fs::read(path.join(".git/cache-test")).unwrap(), b"marker");
+    m.finish();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
+fn search_tracks_peer_changes_through_a_read_only_mount() {
+    let project = seeded_project();
+    let dir = project.peer.join("notes");
+    fs::create_dir(&dir).unwrap();
+    for name in ["one", "two", "three"] {
+        fs::write(dir.join(name), "red apple").unwrap();
+    }
+    project.publish("seed index");
+    let mut m = Mounted::start_with_options(
+        &project,
+        &[
+            "-o",
+            "ro,search_index=notes,fetch_timeout=60,idle_fetch_timeout=60",
+        ],
+    );
+    let notes = m.mount.join("current/notes");
+    m.until(|| notes.is_dir());
+    let search = |path: &std::path::Path, q: &str, success: bool| {
+        let out = Command::new(BIN)
+            .arg("search")
+            .arg(path)
+            .arg(q)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), success, "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    search(&m.mount.join("current"), "red", false);
+    assert_eq!(search(&notes, "red", true), "[\"one\",\"three\",\"two\"]\n");
+    fs::rename(dir.join("two"), dir.join("moved")).unwrap();
+    fs::remove_file(dir.join("one")).unwrap();
+    fs::write(dir.join("three"), "red grape").unwrap();
+    fs::write(dir.join("four"), "apple").unwrap();
+    project.publish("edit, rename, delete and add");
+    control(&project, &["sync", "--wait"], true);
+    assert_eq!(search(&notes, "apple", true), "[\"four\",\"moved\"]\n");
+    assert_eq!(search(&notes, "grape", true), "[\"three\"]\n");
+    assert_eq!(search(&notes, "Apple", true), "[]\n");
+    m.finish();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
+fn resident_search_handles_large_answers_and_checkout() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        process::Stdio,
+    };
+    let project = seeded_project();
+    let dir = project.peer.join("notes");
+    fs::create_dir(&dir).unwrap();
+    let names: Vec<_> = (0..400).map(|id| format!("case-{id:04}.md")).collect();
+    for name in &names {
+        fs::write(dir.join(name), "common").unwrap();
+    }
+    project.publish("seed large answers");
+    let mut m = Mounted::start_with_options(
+        &project,
+        &[
+            "-o",
+            "ro,singlethread,search_index=notes,fetch_timeout=60,idle_fetch_timeout=60",
+        ],
+    );
+    let notes = m.mount.join("current/notes");
+    m.until(|| notes.is_dir());
+    let mut client = Command::new(BIN)
+        .args(["search", "--stdin"])
+        .arg(&notes)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = client.stdin.take().unwrap();
+    let mut answers = BufReader::new(client.stdout.take().unwrap());
+    let mut check = |query: &str, expected: &[String]| {
+        writeln!(input, "{query}").unwrap();
+        let mut line = String::new();
+        assert_ne!(answers.read_line(&mut line).unwrap(), 0);
+        assert_eq!(
+            serde_json::from_str::<Vec<String>>(&line).unwrap(),
+            expected
+        );
+    };
+    check("common", &names);
+    check("common", &names);
+    for _ in 0..10 {
+        check("unique", &[]);
+    }
+    check("common", &names);
+    check(&"a".repeat(237), &[]);
+    check("unique", &[]);
+    fs::write(dir.join(&names[0]), "unique").unwrap();
+    project.publish("same-size edit");
+    control(&project, &["sync", "--wait"], true);
+    check("unique\r", &names[..1]);
+    check("common", &names[1..]);
+    fs::rename(dir.join(&names[0]), dir.join("moved")).unwrap();
+    project.publish("rename");
+    control(&project, &["sync", "--wait"], true);
+    check("unique", &["moved".to_owned()]);
+    drop(input);
+    assert!(client.wait().unwrap().success());
+    m.finish();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
+fn concurrent_searches_see_complete_checkouts() {
+    use std::{ffi::CString, os::fd::AsRawFd, sync::mpsc};
+    let project = seeded_project();
+    let dir = project.peer.join("notes");
+    fs::create_dir(&dir).unwrap();
+    let names = ["left", "right\"\n"];
+    let publish = |active: usize| {
+        for (i, name) in names.iter().enumerate() {
+            fs::write(dir.join(name), if i == active { "yes" } else { "off" }).unwrap();
+        }
+        project.publish("switch matching file")
+    };
+    publish(0);
+    let mut m = Mounted::start_with_options(
+        &project,
+        &[
+            "-o",
+            "ro,search_index=notes,fetch_timeout=60,idle_fetch_timeout=60",
+        ],
+    );
+    let notes = m.mount.join("current/notes");
+    m.until(|| notes.is_dir());
+    let attr = CString::new("user.gitfs.search.yes").unwrap();
+    let answers = names.map(|n| serde_json::to_vec(&[n]).unwrap());
+    // Each reader holds one directory open across all of the checkouts.
+    // While sync is in flight either complete generation is valid.
+    let read = |file: &fs::File| {
+        let mut buf = [0u8; 128];
+        let n = unsafe {
+            libc::fgetxattr(
+                file.as_raw_fd(),
+                attr.as_ptr(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+            )
+        };
+        assert!(n >= 0, "{}", std::io::Error::last_os_error());
+        answers
+            .iter()
+            .position(|v| v == &buf[..n as usize])
+            .expect("mixed checkout")
+    };
+    thread::scope(|scope| {
+        let mut agents = Vec::new();
+        for _ in 0..4 {
+            let file = fs::File::open(&notes).unwrap();
+            let (send, commands) = mpsc::channel::<usize>();
+            let (ack, done) = mpsc::channel();
+            let read = &read;
+            scope.spawn(move || {
+                loop {
+                    match commands.try_recv() {
+                        Ok(expected) => {
+                            assert_eq!(read(&file), expected);
+                            ack.send(()).unwrap();
+                        }
+                        Err(mpsc::TryRecvError::Disconnected) => break,
+                        Err(mpsc::TryRecvError::Empty) => {
+                            read(&file);
+                            thread::sleep(Duration::from_micros(250));
+                        }
+                    }
+                }
+            });
+            agents.push((send, done));
+        }
+        for i in 0..=8 {
+            if i > 0 {
+                let id = publish(i % 2);
+                control(&project, &["sync", "--wait"], true);
+                assert_eq!(git(&project.checkout, &["rev-parse", "HEAD"]), id);
+            }
+            for (send, _) in &agents {
+                send.send(i % 2).unwrap();
+            }
+            for (_, done) in &agents {
+                done.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+        }
+    });
     m.finish();
 }

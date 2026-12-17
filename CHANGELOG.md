@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Speed up repeated Linux index searches and large JSON replies. Keep up to four recent answers in memory and discard them on relevant checkout changes.
+- Add the optional Linux `singlethread` mount flag for a dedicated reader. The default worker pool remains available for concurrent filesystem operations.
+
+- Keep an indexed directory open with `gitfs search --stdin DIRECTORY` on Linux. Each input line returns a fresh JSON result.
+- Add optional `search_index=DIR` and `gitfs search DIRECTORY QUERY` on read-only Linux mounts. Agents can query a bind-mounted directory without a Git client or control socket.
+- Avoid reopening ordinary small files after checking for Git LFS pointers on Linux read-only mounts with zero-message opens. Recheck file identity before reusing data and clear results on checkout.
+- Reuse sorted directory names across repeated scans on read-only Linux mounts with zero-message opens. Checkout evicts affected listings while open enumerations keep their original names.
+- Keep names and attributes for up to 30 seconds by default on Linux read-only mounts with zero-message opens. Checkout also refreshes `history/` date metadata for commits that leave the working tree unchanged.
+- Release the checkout lock on clean unmount even when a child process has inherited a duplicate descriptor.
+- Return file attributes with directory listings on supported read-only Linux mounts. A scan can refresh expired metadata without a separate lookup for every file.
+- Skip per-file FUSE open and close requests on read-only Linux mounts with zero-message open support. Git LFS downloads and backing file errors can now occur on the first read.
+- Reuse kernel file pages across opens on supported read-only Linux mounts. A checkout invalidates changed files, including Git LFS objects. Reopen a changed file if an existing reader receives `ESTALE`.
+- Cache existing directory entries on supported Linux mounts and expire changed names during checkout. Keep checking names on every lookup when the kernel or libfuse lacks entry expiry support.
+
 ## 2.3.0 - 2026-12-17
 
 - Invalidate Linux kernel caches for changed checkout paths and their parents before sync completes. Cache attributes for one second by default on Linux read-only mounts and revalidate names on every lookup.

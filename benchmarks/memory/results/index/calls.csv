@@ -1,0 +1,3 @@
+task,note_openat,note_read,note_close,archive_getxattr
+indexed,0,0,0,1
+search,1000,2000,1000,0

@@ -237,6 +237,13 @@ fn schedule(
                         respond(&mut waiting, "OK synchronized");
                     }
                     Ok(false) => pending = Some(tip),
+                    Err(err) if err.is::<crate::fs::InvalidationFailure>() => {
+                        respond(
+                            &mut waiting,
+                            &format!("ERR {}", crate::fs::InvalidationFailure),
+                        );
+                        return Err(err);
+                    }
                     Err(err) => {
                         backoff.failed(
                             err,
@@ -300,16 +307,23 @@ fn apply(state: &Shared, network: &Repository, upstream: Oid) -> Result<bool> {
         return Ok(false);
     }
     let invalidate = fs.invalidate.clone();
-    let mut paths = std::collections::HashSet::new();
+    let mut paths = crate::fs::CheckoutChanges::default();
     let result = fs.checkout(upstream, invalidate.as_ref().map(|_| &mut paths));
     if let Some(notify) = invalidate
         && !paths.is_empty()
     {
+        // Opens during notification must drop old pages. On failure keep
+        // dropping them on every open for the remainder of this mount.
+        let reuse = std::mem::take(&mut fs.keep_pages);
+        if reuse {
+            fs.retire_readers(&paths.current);
+        }
         // The kernel may need to finish a callback before it can invalidate
         // an inode. Never hold the callback lock across a notification.
         drop(fs);
-        notify(paths);
+        let invalidated = notify(paths)?;
         fs = lock(state)?;
+        fs.keep_pages = reuse && invalidated;
     }
     if result? {
         let cfg = fs.config.clone();

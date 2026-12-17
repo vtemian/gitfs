@@ -58,6 +58,16 @@ enum View<'a> {
     History(&'a Path),
 }
 
+#[cfg(target_os = "linux")]
+mod directory;
+#[cfg(target_os = "linux")]
+use directory::{DirectoryCache, DirectoryScan, Names};
+
+#[cfg(target_os = "linux")]
+mod probe;
+#[cfg(target_os = "linux")]
+use probe::Probes;
+
 enum Handle {
     Working {
         file: File,
@@ -67,13 +77,40 @@ enum Handle {
         dirty: Option<String>,
     },
     Snapshot(Arc<[u8]>),
-    Object(File),
+    Object(File, Option<PathBuf>),
+    #[cfg(target_os = "linux")]
+    Directory(Option<DirectoryScan>),
+    Stale,
 }
 
-pub type Invalidate = Arc<dyn Fn(std::collections::HashSet<PathBuf>) + Send + Sync>;
+#[derive(Debug)]
+pub struct InvalidationFailure;
+
+impl std::fmt::Display for InvalidationFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("inode invalidation failed, remount the read-only filesystem")
+    }
+}
+impl std::error::Error for InvalidationFailure {}
+
+#[derive(Default)]
+pub struct CheckoutChanges {
+    pub current: std::collections::HashSet<PathBuf>,
+    pub days: std::collections::HashSet<String>,
+}
+
+impl CheckoutChanges {
+    pub fn is_empty(&self) -> bool {
+        self.current.is_empty() && self.days.is_empty()
+    }
+}
+
+pub type Invalidate =
+    Arc<dyn Fn(CheckoutChanges) -> Result<bool, InvalidationFailure> + Send + Sync>;
 
 pub struct Filesystem {
     pub invalidate: Option<Invalidate>,
+    pub keep_pages: bool,
     pub config: Arc<Config>,
     pub repo: Repository,
     pub root: PathBuf,
@@ -83,6 +120,18 @@ pub struct Filesystem {
     hard_ignore: Vec<glob::Pattern>,
     submodules: Vec<PathBuf>,
     handles: HashMap<u64, Handle>,
+    #[cfg(target_os = "linux")]
+    reader: Option<(PathBuf, Handle)>,
+    #[cfg(target_os = "linux")]
+    probes: Option<Probes>,
+    #[cfg(target_os = "linux")]
+    index: Option<crate::search::Index>,
+    #[cfg(target_os = "linux")]
+    index_path: Option<PathBuf>,
+    #[cfg(target_os = "linux")]
+    directories: DirectoryCache,
+    #[cfg(target_os = "linux")]
+    listed: indexmap::IndexMap<PathBuf, Instant>,
     next: u64,
     pub batch: Batch,
     pub progress: crate::worker::Progress,
@@ -104,8 +153,19 @@ impl Filesystem {
         }
         let mut state = Self {
             invalidate: None,
+            keep_pages: false,
             root,
             repo,
+            // Config validates each component and excludes the history
+            // overlay. FUSE supplies normalized absolute callback paths.
+            #[cfg(target_os = "linux")]
+            index_path: config.search_index.as_ref().map(|dir| {
+                let mut path = Path::new("/").join(&config.current);
+                if !dir.as_os_str().is_empty() {
+                    path.push(dir);
+                }
+                path
+            }),
             config,
             history,
             lfs: crate::lfs::Cache::default(),
@@ -114,6 +174,16 @@ impl Filesystem {
             mounted: chrono::Local::now().timestamp(),
             handles: HashMap::new(),
             next: 1,
+            #[cfg(target_os = "linux")]
+            reader: None,
+            #[cfg(target_os = "linux")]
+            probes: None,
+            #[cfg(target_os = "linux")]
+            index: None,
+            #[cfg(target_os = "linux")]
+            directories: Default::default(),
+            #[cfg(target_os = "linux")]
+            listed: Default::default(),
             batch: Batch::default(),
             progress: Default::default(),
             last_change: Instant::now(),
@@ -166,7 +236,7 @@ impl Filesystem {
 
     pub fn commit(&mut self) -> anyhow::Result<()> {
         self.batch.commit(&self.repo, &self.config)?;
-        self.history.refresh(&self.repo)
+        self.history.refresh(&self.repo, None)
     }
 
     #[cfg(test)]
@@ -177,10 +247,43 @@ impl Filesystem {
     pub fn checkout(
         &mut self,
         upstream: git2::Oid,
-        changed: Option<&mut std::collections::HashSet<PathBuf>>,
+        mut changed: Option<&mut CheckoutChanges>,
     ) -> anyhow::Result<bool> {
-        let push = repository::integrate(&self.repo, &self.config, upstream, changed)?;
-        self.history.refresh(&self.repo)?;
+        #[cfg(target_os = "linux")]
+        {
+            self.reader.take();
+            if let Some(probes) = &mut self.probes {
+                probes.clear();
+            }
+        }
+        let result = repository::integrate(
+            &self.repo,
+            &self.config,
+            upstream,
+            changed.as_deref_mut().map(|paths| &mut paths.current),
+        );
+        // Queries run under this same lock. Discard the index on a failed
+        // checkout or when we have no reliable list of affected paths.
+        #[cfg(target_os = "linux")]
+        if let (Some(index), Some(dir)) = (&mut self.index, &self.config.search_index)
+            && (result.is_err()
+                || changed
+                    .as_deref()
+                    .is_none_or(|paths| !index.invalidate(dir, &paths.current)))
+        {
+            self.index = None;
+        }
+        // A failed checkout may have modified the worktree too. Only evict
+        // reusable names. Active scans still own their original enumeration.
+        #[cfg(target_os = "linux")]
+        if let Some(paths) = changed.as_deref() {
+            self.directories.invalidate(&paths.current);
+        } else {
+            self.directories = DirectoryCache::default();
+        }
+        let push = result?;
+        self.history
+            .refresh(&self.repo, changed.map(|paths| &mut paths.days))?;
         self.update_submodules()?;
         Ok(push)
     }
@@ -268,23 +371,102 @@ impl Filesystem {
         self.last_change = Instant::now();
     }
 
+    // An old working descriptor can refill the shared kernel page cache
+    // after invalidation. Retire only affected readers, never snapshots.
+    pub fn retire_readers(&mut self, changed: &std::collections::HashSet<PathBuf>) {
+        for handle in self.handles.values_mut() {
+            let path = match handle {
+                Handle::Working {
+                    path,
+                    writable: false,
+                    ..
+                }
+                | Handle::Object(_, Some(path)) => path,
+                _ => continue,
+            };
+            if changed.contains(path) {
+                *handle = Handle::Stale;
+            }
+        }
+    }
+
     // A read handle for an ordinary working file already passed the LFS
     // pointer check in open(). Stat that descriptor, even after a rename.
     // Snapshots and LFS payloads still need their virtual path attributes.
     #[cfg(target_os = "linux")]
     pub fn open_file_stat(&self, id: u64) -> io::Result<Option<libc::stat>> {
-        let Some(Handle::Working {
-            file,
-            writable: false,
-            ..
-        }) = self.handles.get(&id)
-        else {
-            return Ok(None);
+        let file = match self.handles.get(&id) {
+            Some(Handle::Working {
+                file,
+                writable: false,
+                ..
+            }) => file,
+            Some(Handle::Stale) => return Err(errno(libc::ESTALE)),
+            _ => return Ok(None),
         };
         let mut s = nix::sys::stat::fstat(file)?;
         s.st_uid = self.config.uid;
         s.st_gid = self.config.gid;
         Ok(Some(s))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn enable_probe_reuse(&mut self) {
+        self.probes = Some(Probes::default());
+    }
+
+    fn working_pointer(
+        &mut self,
+        _path: &Path,
+        full: &Path,
+        stat: &libc::stat,
+    ) -> io::Result<Option<Pointer>> {
+        let size = stat.st_size as u64;
+        #[cfg(target_os = "linux")]
+        if let Some(probes) = &mut self.probes {
+            return probes.inspect(_path, full, stat);
+        }
+        Pointer::from_regular(full, size)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn search(&mut self, path: &Path, uid: u32, query: &str) -> io::Result<&[u8]> {
+        let Some(dir) = &self.config.search_index else {
+            return Err(errno(libc::ENOSYS));
+        };
+        if self.index_path.as_ref().map(|p| p.as_os_str()) != Some(path.as_os_str()) {
+            return Err(errno(libc::ENODATA));
+        }
+        // Every mounted file has this owner. Directory read permission
+        // alone must never expose other users' files through allow_other.
+        if uid != self.config.uid && uid != 0 {
+            return Err(errno(libc::EACCES));
+        }
+        if query.is_empty() {
+            return Err(errno(libc::EINVAL));
+        }
+        if self
+            .index
+            .as_ref()
+            .is_some_and(crate::search::Index::pending)
+        {
+            let full = self.local(dir)?;
+            if let Some(index) = &mut self.index
+                && !index.refresh(&full, self.config.lfs.enabled)
+            {
+                self.index = None;
+            }
+        }
+        if self.index.is_none() {
+            let overlay = (self.config.current == "/" && dir.as_os_str().is_empty())
+                .then_some(self.config.history.as_str());
+            self.index = Some(crate::search::Index::build(
+                &self.local(dir)?,
+                self.config.lfs.enabled,
+                overlay,
+            )?);
+        }
+        self.index.as_mut().unwrap().query(query)
     }
 
     pub fn stat(&mut self, path: &Path) -> io::Result<libc::stat> {
@@ -300,7 +482,7 @@ impl Filesystem {
                 if self.config.lfs.enabled
                     && s.st_mode & libc::S_IFMT == libc::S_IFREG
                     && Pointer::candidate(s.st_size as u64)
-                    && let Some(ptr) = Pointer::from_regular(&full, s.st_size as u64)?
+                    && let Some(ptr) = self.working_pointer(path, &full, &s)?
                 {
                     s.st_size = ptr.size as i64;
                     s.st_blocks = ptr.size.div_ceil(512) as i64;
@@ -370,6 +552,73 @@ impl Filesystem {
     }
 
     pub fn open(&mut self, path: &Path, flags: i32, create: Option<u32>) -> io::Result<u64> {
+        let handle = self.open_handle(path, flags, create)?;
+        Ok(self.insert_handle(handle))
+    }
+
+    fn insert_handle(&mut self, handle: Handle) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        self.handles.insert(id, handle);
+        id
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn opendir(&mut self) -> u64 {
+        self.insert_handle(Handle::Directory(None))
+    }
+
+    // With nonzero cookies we own pagination. Pin the names, never their
+    // attributes: a checkout may change a file between two directory pages.
+    #[cfg(target_os = "linux")]
+    pub fn directory_page(
+        &mut self,
+        id: u64,
+        path: &Path,
+        start: usize,
+        plus: bool,
+    ) -> io::Result<Option<(Names, bool)>> {
+        if start == 0 {
+            let View::Current(relative) = self.view(path)? else {
+                return Ok(None);
+            };
+            let ttl = self.config.attribute_timeout();
+            let now = Instant::now();
+            let refresh = plus && self.listed.get(path).is_none_or(|t| t.elapsed() >= ttl);
+            let names = match self.directories.get(relative, ttl) {
+                Some(names) => names,
+                None => {
+                    let names = self.list(path)?;
+                    self.directories.insert(relative, names, now)
+                }
+            };
+            let Some(Handle::Directory(slot)) = self.handles.get_mut(&id) else {
+                return Err(errno(libc::EBADF));
+            };
+            *slot = Some(DirectoryScan {
+                names,
+                refresh: refresh.then_some(now),
+            });
+        }
+        let Some(Handle::Directory(Some(scan))) = self.handles.get(&id) else {
+            return Ok(None);
+        };
+        // A partial scan must not suppress metadata on the next full scan.
+        // Include "." and ".." in the offset. Never slide the deadline.
+        if plus
+            && start == scan.names.len() + 2
+            && let Some(started) = scan.refresh
+        {
+            self.listed.shift_remove(path);
+            if self.listed.len() >= 256 {
+                self.listed.shift_remove_index(0);
+            }
+            self.listed.insert(path.to_owned(), started);
+        }
+        Ok(Some((scan.names.clone(), scan.refresh.is_some())))
+    }
+
+    fn open_handle(&mut self, path: &Path, flags: i32, create: Option<u32>) -> io::Result<Handle> {
         let access = flags & libc::O_ACCMODE;
         let writable = access != libc::O_RDONLY
             || create.is_some()
@@ -382,6 +631,7 @@ impl Filesystem {
                 Handle::Object(
                     self.lfs
                         .open(&ptr, &self.repo, self.config.lfs.auto_fetch)?,
+                    None,
                 )
             } else {
                 Handle::Snapshot(data)
@@ -436,6 +686,7 @@ impl Filesystem {
                 Handle::Object(
                     self.lfs
                         .open(&ptr, &self.repo, self.config.lfs.auto_fetch)?,
+                    Some(relative.into()),
                 )
             } else {
                 Handle::Working {
@@ -447,15 +698,51 @@ impl Filesystem {
                 }
             }
         };
-        let id = self.next;
-        self.next += 1;
-        self.handles.insert(id, handle);
-        Ok(id)
+        Ok(handle)
+    }
+
+    // Zero-message opens have no corresponding RELEASE. Keep at most one
+    // multi-request reader to avoid expanding a whole snapshot per chunk.
+    // Checkout discards it under the same lock before changing the tree.
+    #[cfg(target_os = "linux")]
+    pub fn read_path(&mut self, path: &Path, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+        let probe = self.probes.as_mut().and_then(|p| p.take(path));
+        // A newer probe supersedes even a saved multi-request reader.
+        // On expiry or inode mismatch, always fall back to a fresh open.
+        let reader = self.reader.take().filter(|_| probe.is_none());
+        if let Some(probe) = probe
+            && let View::Current(relative) = self.view(path)?
+            && let Some(n) = probe.read(
+                &self.local(relative)?,
+                self.config.attribute_timeout(),
+                buf,
+                offset,
+            )?
+        {
+            return Ok(n);
+        }
+        let handle = match reader {
+            Some((p, handle)) if p == path => handle,
+            _ => self.open_handle(path, libc::O_RDONLY, None)?,
+        };
+        let size = Self::read_handle(&handle, buf, offset)?;
+        if size == buf.len() {
+            self.reader = Some((path.to_owned(), handle));
+        }
+        Ok(size)
     }
 
     pub fn read(&self, id: u64, buf: &mut [u8], offset: u64) -> io::Result<usize> {
-        match self.handles.get(&id).ok_or_else(|| errno(libc::EBADF))? {
-            Handle::Working { file, .. } | Handle::Object(file) => file.read_at(buf, offset),
+        let handle = self.handles.get(&id).ok_or_else(|| errno(libc::EBADF))?;
+        Self::read_handle(handle, buf, offset)
+    }
+
+    fn read_handle(handle: &Handle, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+        match handle {
+            Handle::Working { file, .. } | Handle::Object(file, _) => file.read_at(buf, offset),
+            Handle::Stale => Err(errno(libc::ESTALE)),
+            #[cfg(target_os = "linux")]
+            Handle::Directory(_) => Err(errno(libc::EISDIR)),
             Handle::Snapshot(data) => {
                 let tail = data.get(offset as usize..).unwrap_or_default();
                 let len = buf.len().min(tail.len());
@@ -507,7 +794,10 @@ impl Filesystem {
                 Ok(n)
             }
             Handle::Working { .. } => Err(errno(libc::EBADF)),
-            Handle::Snapshot(_) | Handle::Object(_) => Err(errno(libc::EROFS)),
+            Handle::Snapshot(_) | Handle::Object(..) => Err(errno(libc::EROFS)),
+            #[cfg(target_os = "linux")]
+            Handle::Directory(_) => Err(errno(libc::EISDIR)),
+            Handle::Stale => Err(errno(libc::ESTALE)),
         }
     }
 
