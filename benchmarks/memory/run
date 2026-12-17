@@ -3,9 +3,9 @@
 set -euo pipefail
 case "${1:-}" in
     demo|handoff|flush|search|probes|idle|smoke) ;;
-    compare|index|profile|trace|checkout|reuse|fresh|listing) [[ $# == 3 && $2 == /* && $3 == /* && -x $2 && -x $3 ]] ||
+    compare|index|paired-index|profile|trace|checkout|reuse|fresh|listing) [[ $# == 3 && $2 == /* && $3 == /* && -x $2 && -x $3 ]] ||
         { echo "Usage: $0 $1 /absolute/before /absolute/after" >&2; exit 2; } ;;
-    *) echo "Usage: $0 {demo|handoff|flush|search|compare|index|profile|trace|checkout|reuse|fresh|listing|probes|idle|smoke}" >&2; exit 2 ;;
+    *) echo "Usage: $0 {demo|handoff|flush|search|compare|index|paired-index|profile|trace|checkout|reuse|fresh|listing|probes|idle|smoke}" >&2; exit 2 ;;
 esac
 [[ $(id -u) == 0 ]] || { echo "Private mounts and chroot require root." >&2; exit 1; }
 cd "$(dirname "$0")"
@@ -20,4 +20,5 @@ export GIT_AUTHOR_NAME='Memory host' GIT_AUTHOR_EMAIL=memory@example.test
 export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE SENTRY_DSN SSH_AUTH_SOCK
 export INTERVAL=1
+if [[ $1 == paired-index && ${INDEX_REVERSE:-0} == 1 ]]; then export INDEX_REVERSE=1; else unset INDEX_REVERSE; fi
 exec unshare --mount --propagation private --net ./lab "$@"

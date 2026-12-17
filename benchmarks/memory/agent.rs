@@ -27,8 +27,11 @@ fn main() {
                 thread::sleep(Duration::from_secs(30));
             }
         }
-        "indexed" => {
-            use std::ffi::{c_char, c_void, CString};
+        "indexed" | "socket" => {
+            use std::{
+                ffi::{c_char, c_void, CString},
+                os::unix::net::UnixStream,
+            };
             extern "C" {
                 fn getxattr(
                     path: *const c_char,
@@ -37,19 +40,46 @@ fn main() {
                     size: usize,
                 ) -> isize;
             }
+            let count: usize = args.get(2).map(|s| s.parse().unwrap()).unwrap_or(1);
             let path = CString::new("/memory/archive").unwrap();
             let attr = CString::new(format!("user.gitfs.search.{}", args[1])).unwrap();
+            let mut request = vec![u8::try_from(args[1].len()).unwrap()];
+            request.extend_from_slice(args[1].as_bytes());
+            let mut socket =
+                (args[0] == "socket").then(|| UnixStream::connect("/index.sock").unwrap());
             let mut buf = vec![0u8; 65536];
-            let n = unsafe {
-                getxattr(
-                    path.as_ptr(),
-                    attr.as_ptr(),
-                    buf.as_mut_ptr().cast(),
-                    buf.len(),
-                )
+            let mut fetch = || {
+                if let Some(stream) = socket.as_mut() {
+                    stream.write_all(&request).unwrap();
+                    let mut size = [0; 4];
+                    stream.read_exact(&mut size).unwrap();
+                    let n = u32::from_le_bytes(size) as usize;
+                    stream.read_exact(&mut buf[..n]).unwrap();
+                    buf[..n].to_vec()
+                } else {
+                    let n = unsafe {
+                        getxattr(
+                            path.as_ptr(),
+                            attr.as_ptr(),
+                            buf.as_mut_ptr().cast(),
+                            buf.len(),
+                        )
+                    };
+                    assert!(n >= 0, "{}", io::Error::last_os_error());
+                    buf[..n as usize].to_vec()
+                }
             };
-            assert!(n >= 0, "{}", io::Error::last_os_error());
-            io::stdout().write_all(&buf[..n as usize]).unwrap();
+            let first = fetch();
+            if count > 1 {
+                // Both transports are ready. Time only repeated requests,
+                // using identical response checks on every iteration.
+                let start = Instant::now();
+                for _ in 0..count {
+                    assert_eq!(fetch(), first);
+                }
+                println!("{}", start.elapsed().as_nanos());
+            }
+            io::stdout().write_all(&first).unwrap();
         }
         "ledger" => {
             let text = fs::read_to_string("/memory/archive.tsv").unwrap();

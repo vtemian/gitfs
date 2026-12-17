@@ -2,6 +2,9 @@
 //! No git metadata, CLI, auxiliary service or network in the sandbox.
 use super::*;
 
+mod paired;
+pub(super) use paired::run as paired;
+
 const QUERY: &str = "escalate to payments";
 const OPT: &str = ",search_index=memory/archive";
 
@@ -22,7 +25,7 @@ fn query(reader: &Host, task: &str, q: &str, expected: &[String]) -> f64 {
     let out = reader.agent(task).arg(q).output().unwrap();
     let ms = elapsed(start);
     assert!(out.status.success(), "{out:?}");
-    let target = if task == "indexed" {
+    let target = if matches!(task, "indexed" | "socket") {
         json(expected)
     } else {
         format!("1024000 {}\n", expected.join(","))
@@ -32,7 +35,11 @@ fn query(reader: &Host, task: &str, q: &str, expected: &[String]) -> f64 {
 }
 
 fn rss(host: &Host) -> u64 {
-    let status = fs::read_to_string(format!("/proc/{}/status", host.child.id())).unwrap();
+    rss_process(&host.child)
+}
+
+fn rss_process(child: &Child) -> u64 {
+    let status = fs::read_to_string(format!("/proc/{}/status", child.id())).unwrap();
     status
         .lines()
         .find(|line| line.starts_with("VmRSS:"))

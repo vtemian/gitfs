@@ -394,6 +394,7 @@ fn main() {
         matches!(
             s.as_str(),
             "index"
+                | "paired-index"
                 | "search"
                 | "profile"
                 | "compare"
@@ -613,7 +614,7 @@ fn reuse(root: &Path, before: &str, after: &str, expected: &[String], list_only:
 }
 
 // A same-size edit changes the result set without changing the byte count.
-fn update_note(remote: &Path, binary: &str, reader: &Host) {
+fn publish_note(remote: &Path) {
     let dir = remote.parent().unwrap();
     git(dir, &["clone", "-q", "remote.git", "peer"]);
     let peer = dir.join("peer");
@@ -627,6 +628,10 @@ fn update_note(remote: &Path, binary: &str, reader: &Host) {
         git(remote, &["show", &format!("main:{file}")]),
         text.trim_end_matches('\n')
     );
+}
+
+fn update_note(remote: &Path, binary: &str, reader: &Host) {
+    publish_note(remote);
     check(
         Command::new(binary)
             .args(["sync", "--wait"])
@@ -722,6 +727,9 @@ fn search(root: &Path, args: &[String]) {
     git(&seed, &["add", "memory/archive", "memory/archive.tsv"]);
     git(&seed, &["commit", "-qm", "Archive 1000 case notes"]);
     let (variants, rounds) = match args {
+        [cmd, binary, companion] if cmd == "paired-index" => {
+            return index::paired(root, binary, companion, &expected)
+        }
         [cmd, before, after] if cmd == "index" => {
             return index::run(root, before, after, &expected)
         }
