@@ -1,0 +1,7 @@
+scope,elapsed_ns,count
+instrumented,809702863,50000
+sw-before,929250458,50000
+sw-single,732692627,50000
+read_to_reply,122910027,50001
+getxattr,95234671,50001
+index_query,56041391,50001

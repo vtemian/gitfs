@@ -4,7 +4,7 @@
 
 For read-only agents that search many notes, the [optional directory index](index.md) returns matching filenames through a single extended attribute read. The [same index on a plain checkout](paired-index.md) made warm queries slightly faster through a separate Unix socket service. GitFS synchronized peer edits faster than the periodic script in explicit sync tests.
 
-[Long-lived searches](resident.md) use the same directory handle for successive queries. The Linux development CLI supports `gitfs search --stdin DIRECTORY` for line-by-line requests.
+[Long-lived searches](resident.md) use the same directory handle for successive queries. The Linux development CLI supports `gitfs search --stdin DIRECTORY` for line-by-line requests. See the [single-thread and worker pool comparison](dispatch.md) for timings with one and four readers.
 
 ## Working prototype
 
