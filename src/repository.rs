@@ -57,9 +57,9 @@ impl Credentials {
     }
 }
 
-// A concurrently spawned child can briefly inherit a copy of the directory
-// descriptor. Explicitly unlock at the end of clone, including error paths,
-// so the next attempt need not wait for the child's exec or exit.
+// A concurrently spawned child can briefly inherit a copy of either lock
+// descriptor. Explicitly unlock when the reservation or checkout ends so
+// a clean remount need not wait for the child's exec or exit.
 struct Reservation(std::fs::File);
 
 impl Drop for Reservation {
@@ -73,7 +73,7 @@ impl Drop for Reservation {
 pub struct Checkout {
     pub path: PathBuf,
     temporary: bool,
-    _lock: Option<std::fs::File>,
+    _lock: Option<Reservation>,
 }
 
 impl Checkout {
@@ -94,6 +94,7 @@ impl Checkout {
         let lock = std::fs::File::open(path.join(".git/gitfs.lock"))
             .context("repo_path must be empty or a clean gitfs checkout")?;
         lock.try_lock().context("repo_path already in use")?;
+        let lock = Reservation(lock);
         let repo = Repository::open(&path)?;
         ensure!(
             repo.workdir().context("bare checkout")?.canonicalize()? == path
@@ -193,7 +194,7 @@ impl Checkout {
         if !checkout.temporary {
             let lock = std::fs::File::create_new(repo.path().join("gitfs.lock"))?;
             lock.try_lock()?;
-            checkout._lock = Some(lock);
+            checkout._lock = Some(Reservation(lock));
         }
         Ok((checkout, repo))
     }
@@ -503,6 +504,23 @@ mod tests {
         assert!(next.try_lock().is_err());
         drop(reservation);
         next.try_lock().unwrap();
+    }
+
+    #[test]
+    fn clean_checkout_can_be_reopened_while_a_child_holds_a_duplicate() {
+        let f = crate::tests::fixture("");
+        let mut cfg = (*f.fs.config).clone();
+        cfg.repo = Some(f.fs.root.with_file_name("remount"));
+        // Exercise both initial clone and reuse of the existing checkout.
+        for _ in 0..2 {
+            let (checkout, repo) = Checkout::clone(&cfg).unwrap();
+            let _inherited = checkout._lock.as_ref().unwrap().0.try_clone().unwrap();
+            assert!(Checkout::clone(&cfg).is_err());
+            drop(repo);
+            checkout.clean().unwrap();
+            let (reopened, _) = Checkout::clone(&cfg).unwrap();
+            reopened.clean().unwrap();
+        }
     }
 
     #[test]
