@@ -15,7 +15,7 @@ The runner bind-mounts only the memory subdirectory inside each chroot. The read
 
 ## Results
 
-The original package measurements below are preserved. See the [first read optimizations](reads.md), [inode invalidation](invalidation.md), [directory entry expiry](entries.md), [kernel page reuse](pages.md), [zero-message opens](open.md) and [batched directory metadata](lookup.md) for newer builds.
+The original package measurements below are preserved. See the [first read optimizations](reads.md), [inode invalidation](invalidation.md), [directory entry expiry](entries.md), [kernel page reuse](pages.md), [zero-message opens](open.md), [batched directory metadata](lookup.md) and [read-only metadata retention](retention.md) for newer builds.
 
 Bastion, December 16, 2026. Times are **median / p95 in milliseconds**, lower is better. Each row has ten measurements per implementation, with one warmup excluded. The nearest-rank p95 is the slowest sample at this size.
 

@@ -8,6 +8,8 @@
 
 [Batched directory metadata](benchmarks/memory/lookup.md) reduced LOOKUP requests from 1,003 to 3 after metadata expiry. The median for that scan fell from 44.89 to 30.47 ms. With a mix of warm and expired scans, the median rose from 9.47 to 9.67 ms and p95 fell from 55.89 to 35.67 ms.
 
+[Read-only metadata retention](benchmarks/memory/retention.md) cut the median search across 1,000 notes after a 1.2-second pause from 32.01 to 10.08 ms. With six readers taking turns, p95 fell from 33.04 to 10.98 ms. Fresh mount scans were slightly slower.
+
 ## WordPress on Bastion
 
 On December 15, 2026, GitFS 2.0.1 read 12 historical versions of WordPress’s `wp-includes/version.php` **32.07× faster** than the Python release. A two-file edit to Twenty Twenty-Five through local push was **5.89× faster**. The Rust release took **1.81× as long** for 1,024 metadata lookups. These ratios apply to this checkout and access pattern. The documentation fixtures below showed much smaller gains on historical reads.
