@@ -27,6 +27,30 @@ fn main() {
                 thread::sleep(Duration::from_secs(30));
             }
         }
+        "indexed" => {
+            use std::ffi::{c_char, c_void, CString};
+            extern "C" {
+                fn getxattr(
+                    path: *const c_char,
+                    name: *const c_char,
+                    value: *mut c_void,
+                    size: usize,
+                ) -> isize;
+            }
+            let path = CString::new("/memory/archive").unwrap();
+            let attr = CString::new(format!("user.gitfs.search.{}", args[1])).unwrap();
+            let mut buf = vec![0u8; 65536];
+            let n = unsafe {
+                getxattr(
+                    path.as_ptr(),
+                    attr.as_ptr(),
+                    buf.as_mut_ptr().cast(),
+                    buf.len(),
+                )
+            };
+            assert!(n >= 0, "{}", io::Error::last_os_error());
+            io::stdout().write_all(&buf[..n as usize]).unwrap();
+        }
         "ledger" => {
             let text = fs::read_to_string("/memory/archive.tsv").unwrap();
             let hits: Vec<_> = text

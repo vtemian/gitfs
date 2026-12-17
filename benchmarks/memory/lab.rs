@@ -1,4 +1,5 @@
 //! Isolated Linux lab for one writer and a separately synchronized reader.
+mod index;
 mod probes;
 use std::{
     env,
@@ -392,7 +393,15 @@ fn main() {
     if args.first().is_some_and(|s| {
         matches!(
             s.as_str(),
-            "search" | "profile" | "compare" | "trace" | "checkout" | "reuse" | "fresh" | "listing"
+            "index"
+                | "search"
+                | "profile"
+                | "compare"
+                | "trace"
+                | "checkout"
+                | "reuse"
+                | "fresh"
+                | "listing"
         )
     }) {
         return search(&root, &args);
@@ -713,6 +722,9 @@ fn search(root: &Path, args: &[String]) {
     git(&seed, &["add", "memory/archive", "memory/archive.tsv"]);
     git(&seed, &["commit", "-qm", "Archive 1000 case notes"]);
     let (variants, rounds) = match args {
+        [cmd, before, after] if cmd == "index" => {
+            return index::run(root, before, after, &expected)
+        }
         [cmd, before, after] if cmd == "profile" => return profile(root, before, after, &expected),
         [cmd, before, after] if cmd == "fresh" => return fresh(root, before, after, &expected),
         [cmd, before, after] if cmd == "reuse" || cmd == "listing" => {
