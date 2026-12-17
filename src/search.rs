@@ -50,8 +50,18 @@ fn failure(dir: &Path, err: io::Error) -> anyhow::Error {
 
 fn output(out: &mut impl Write, bytes: &[u8]) -> Result<()> {
     // Treat other filesystems' xattr contents as untrusted.
-    let names: Vec<String> = serde_json::from_slice(bytes).context("invalid search response")?;
-    writeln!(out, "{}", serde_json::to_string(&names)?)?;
+    // A compact array of unescaped names can be validated by borrowing
+    // the strings and then forwarded verbatim. Normalize other responses
+    // so even pretty-printed JSON cannot inject extra output lines.
+    if bytes.iter().any(|b| *b == b'\\' || b.is_ascii_whitespace()) {
+        let names: Vec<String> =
+            serde_json::from_slice(bytes).context("invalid search response")?;
+        writeln!(out, "{}", serde_json::to_string(&names)?)?;
+    } else {
+        serde_json::from_slice::<Vec<&str>>(bytes).context("invalid search response")?;
+        out.write_all(bytes)?;
+        out.write_all(b"\n")?;
+    }
     out.flush()?;
     Ok(())
 }
@@ -337,6 +347,26 @@ impl Index {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn client_validates_before_forwarding_a_single_line() {
+        let mut out = Vec::new();
+        for bad in [
+            &b"[null]"[..],
+            b"[1]",
+            b"{}",
+            br#"["\z"]"#,
+            b"[\"\xff\"]",
+            b"[]\n[]",
+            b"[\"a\"]trailing",
+        ] {
+            assert!(output(&mut out, bad).is_err());
+            assert!(out.is_empty());
+        }
+        output(&mut out, br#"["case-0017.md"]"#).unwrap();
+        output(&mut out, b"[\n \"a\\nb\", \"two words\"\n]").unwrap();
+        assert_eq!(out, b"[\"case-0017.md\"]\n[\"a\\nb\",\"two words\"]\n");
+    }
 
     #[test]
     fn answer_cache_bounds_and_refresh_include_misses() {
