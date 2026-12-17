@@ -3,7 +3,7 @@
 use super::*;
 
 mod paired;
-pub(super) use paired::run as paired;
+pub(super) use paired::{profile, run as paired};
 
 const QUERY: &str = "escalate to payments";
 const OPT: &str = ",search_index=memory/archive";

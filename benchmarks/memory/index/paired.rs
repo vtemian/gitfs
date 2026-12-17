@@ -191,7 +191,12 @@ pub(crate) fn run(root: &Path, binary: &str, helper: &str, expected: &[String]) 
     for round in 0..=24 {
         for (engine, task) in order {
             let host = if engine == "gitfs" { &mounted } else { &plain };
-            let ms = resident(host, task, QUERY, expected);
+            let ms = resident(
+                host,
+                if host.fuse { "adaptive" } else { task },
+                QUERY,
+                expected,
+            );
             println!(
                 "resident,{round},{engine},payments,{ms:.6},{},,",
                 expected.len()
@@ -204,4 +209,75 @@ pub(crate) fn run(root: &Path, binary: &str, helper: &str, expected: &[String]) 
     drop(service);
     mounted.stop();
     plain.stop();
+}
+
+// Within a run, the fixed-size path and fd controls share the candidate
+// mount. The old binary gets its own independent mount of the same commit.
+pub(crate) fn profile(root: &Path, before: &str, after: &str, helper: &str, expected: &[String]) {
+    let repo = remote(root, "resident");
+    let mut plain = Host::start(&repo, "plain", false, true);
+    let service = Companion::start(&plain, helper);
+    let mut old = Host::start_with(&repo, "previous", Some(before), true, OPT);
+    let mut new = Host::start_with(&repo, "candidate", Some(after), true, OPT);
+    println!("case,round,reader,requests,elapsed_ns");
+    let ids: Vec<_> = (0..100).map(|i| format!("case-{i:04}")).collect();
+    let many: Vec<_> = (0..1000)
+        .filter(|i| i % 100 != 17)
+        .map(|i| format!("case-{i:04}"))
+        .collect();
+    for (case, queries, wanted) in [
+        ("payments", vec![QUERY.to_string()], json(expected)),
+        (
+            "distinct",
+            ids.clone(),
+            ids.iter()
+                .map(|id| json(std::slice::from_ref(id)))
+                .collect(),
+        ),
+        ("many", vec!["close after retry".into()], json(&many)),
+        (
+            "alternating",
+            vec![QUERY.into(), "close after retry".into()],
+            json(expected) + &json(&many),
+        ),
+    ] {
+        let mut readers = vec![
+            ("git", &plain, "socket"),
+            ("previous", &old, "indexed"),
+            ("path64k", &new, "indexed"),
+            ("fd64k", &new, "fd64k"),
+            ("adaptive", &new, "adaptive"),
+        ];
+        if case == "payments" || case == "distinct" {
+            readers.push(("path4k", &new, "path4k"));
+        }
+        if env::var_os("INDEX_REVERSE").is_some() {
+            readers.reverse();
+        }
+        let n = readers.len();
+        let rounds = if readers.len() == 6 { 36 } else { 10 };
+        for round in 0..=rounds {
+            for j in 0..n {
+                let step = if (round / n) % 2 == 0 { j } else { n - j };
+                let (name, host, task) = readers[(round + step) % n];
+                let out = host
+                    .agent(task)
+                    .arg(&queries[0])
+                    .arg("100")
+                    .args(&queries[1..])
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "{out:?}");
+                let line = String::from_utf8(out.stdout).unwrap();
+                let (ns, result) = line.split_once('\n').unwrap();
+                assert_eq!(result, wanted);
+                println!("{case},{round},{name},100,{}", ns.parse::<u64>().unwrap());
+            }
+        }
+    }
+    drop(service);
+    for reader in [&mut plain, &mut old, &mut new] {
+        verify(reader, &repo);
+        reader.stop();
+    }
 }
