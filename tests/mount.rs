@@ -1025,3 +1025,89 @@ fn resident_search_handles_large_answers_and_checkout() {
     assert!(client.wait().unwrap().success());
     m.finish();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
+fn concurrent_searches_see_complete_checkouts() {
+    use std::{ffi::CString, os::fd::AsRawFd, sync::mpsc};
+    let project = seeded_project();
+    let dir = project.peer.join("notes");
+    fs::create_dir(&dir).unwrap();
+    let names = ["left", "right\"\n"];
+    let publish = |active: usize| {
+        for (i, name) in names.iter().enumerate() {
+            fs::write(dir.join(name), if i == active { "yes" } else { "off" }).unwrap();
+        }
+        project.publish("switch matching file")
+    };
+    publish(0);
+    let mut m = Mounted::start_with_options(
+        &project,
+        &[
+            "-o",
+            "ro,search_index=notes,fetch_timeout=60,idle_fetch_timeout=60",
+        ],
+    );
+    let notes = m.mount.join("current/notes");
+    m.until(|| notes.is_dir());
+    let attr = CString::new("user.gitfs.search.yes").unwrap();
+    let answers = names.map(|n| serde_json::to_vec(&[n]).unwrap());
+    // Each reader holds one directory open across all of the checkouts.
+    // While sync is in flight either complete generation is valid.
+    let read = |file: &fs::File| {
+        let mut buf = [0u8; 128];
+        let n = unsafe {
+            libc::fgetxattr(
+                file.as_raw_fd(),
+                attr.as_ptr(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+            )
+        };
+        assert!(n >= 0, "{}", std::io::Error::last_os_error());
+        answers
+            .iter()
+            .position(|v| v == &buf[..n as usize])
+            .expect("mixed checkout")
+    };
+    thread::scope(|scope| {
+        let mut agents = Vec::new();
+        for _ in 0..4 {
+            let file = fs::File::open(&notes).unwrap();
+            let (send, commands) = mpsc::channel::<usize>();
+            let (ack, done) = mpsc::channel();
+            let read = &read;
+            scope.spawn(move || {
+                loop {
+                    match commands.try_recv() {
+                        Ok(expected) => {
+                            assert_eq!(read(&file), expected);
+                            ack.send(()).unwrap();
+                        }
+                        Err(mpsc::TryRecvError::Disconnected) => break,
+                        Err(mpsc::TryRecvError::Empty) => {
+                            read(&file);
+                            thread::sleep(Duration::from_micros(250));
+                        }
+                    }
+                }
+            });
+            agents.push((send, done));
+        }
+        for i in 0..=8 {
+            if i > 0 {
+                let id = publish(i % 2);
+                control(&project, &["sync", "--wait"], true);
+                assert_eq!(git(&project.checkout, &["rev-parse", "HEAD"]), id);
+            }
+            for (send, _) in &agents {
+                send.send(i % 2).unwrap();
+            }
+            for (_, done) in &agents {
+                done.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+        }
+    });
+    m.finish();
+}

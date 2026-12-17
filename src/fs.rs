@@ -430,7 +430,7 @@ impl Filesystem {
     }
 
     #[cfg(target_os = "linux")]
-    pub fn search(&mut self, path: &Path, uid: u32, query: &str) -> io::Result<Vec<u8>> {
+    pub fn search(&mut self, path: &Path, uid: u32, query: &str) -> io::Result<&[u8]> {
         let Some(dir) = &self.config.search_index else {
             return Err(errno(libc::ENOSYS));
         };
@@ -466,7 +466,7 @@ impl Filesystem {
                 overlay,
             )?);
         }
-        self.index.as_ref().unwrap().query(query)
+        self.index.as_mut().unwrap().query(query)
     }
 
     pub fn stat(&mut self, path: &Path) -> io::Result<libc::stat> {

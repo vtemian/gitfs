@@ -4,7 +4,7 @@
 use crate::{fs::errno, lfs::Pointer};
 use anyhow::{Context, Result, ensure};
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashSet, VecDeque},
     ffi::CString,
     fs::OpenOptions,
     io::{self, BufRead, Read, Write},
@@ -21,6 +21,8 @@ use reader::Reader;
 pub const PREFIX: &str = "user.gitfs.search.";
 const MAX_QUERY: usize = 255 - PREFIX.len();
 const MAX_RESULT: usize = 65536;
+// At most 256 KiB of answer bytes plus four short query keys per index.
+const MAX_ANSWERS: usize = 4;
 const MAX_ENTRIES: usize = 4096;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const BUCKETS: usize = 4096;
@@ -110,6 +112,7 @@ pub struct Index {
     masks: Vec<Box<[u64]>>,
     dirty: BTreeSet<usize>,
     remaining: usize,
+    answers: VecDeque<(String, Vec<u8>)>,
 }
 
 struct Document {
@@ -223,6 +226,9 @@ impl Index {
         if !changes.contains(dir) {
             return true;
         }
+        // Invalidate both hits and misses before refreshing any file. The
+        // caller drops the whole index for membership changes or failures.
+        self.answers.clear();
         let mut found = false;
         for path in changes.iter().filter(|p| p.parent() == Some(dir)) {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
@@ -274,7 +280,22 @@ impl Index {
         true
     }
 
-    pub fn query(&self, query: &str) -> io::Result<Vec<u8>> {
+    pub fn query(&mut self, query: &str) -> io::Result<&[u8]> {
+        if self.pending() {
+            return Err(errno(libc::EAGAIN));
+        }
+        if let Some(i) = self.answers.iter().position(|(key, _)| key == query) {
+            return Ok(&self.answers[i].1);
+        }
+        let bytes = self.matches(query)?;
+        if self.answers.len() == MAX_ANSWERS {
+            self.answers.pop_front();
+        }
+        self.answers.push_back((query.to_owned(), bytes));
+        Ok(&self.answers.back().unwrap().1)
+    }
+
+    fn matches(&self, query: &str) -> io::Result<Vec<u8>> {
         let mut json = Vec::with_capacity(256);
         json.push(b'[');
         for (group, masks) in self.files.chunks(64).zip(&self.masks) {
@@ -310,6 +331,31 @@ impl Index {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn answer_cache_bounds_and_refresh_include_misses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("note");
+        fs::write(&path, "red").unwrap();
+        let mut index = Index::build(tmp.path(), false, None).unwrap();
+        for n in 0..15 {
+            assert_eq!(index.query(&n.to_string()).unwrap(), b"[]");
+        }
+        assert_eq!(index.query("blue").unwrap(), b"[]");
+        assert_eq!(index.query("red").unwrap(), br#"["note"]"#);
+        assert_eq!(index.answers.len(), MAX_ANSWERS);
+        fs::write(&path, "blue").unwrap();
+        let changes = HashSet::from([PathBuf::new(), PathBuf::from("note")]);
+        assert!(index.invalidate(Path::new(""), &changes));
+        assert!(index.answers.is_empty());
+        assert_eq!(
+            index.query("red").unwrap_err().raw_os_error(),
+            Some(libc::EAGAIN)
+        );
+        assert!(index.refresh(tmp.path(), false));
+        assert_eq!(index.query("red").unwrap(), b"[]");
+        assert_eq!(index.query("blue").unwrap(), br#"["note"]"#);
+    }
 
     #[test]
     fn escaped_filenames_keep_raw_order_across_refresh() {
@@ -361,8 +407,8 @@ mod tests {
         }
         fs::write(tmp.path().join("y".repeat(252)), "all exact").unwrap();
         fs::write(tmp.path().join("z"), "all").unwrap();
-        let index = Index::build(tmp.path(), false, None).unwrap();
-        let bytes = index.query("exact").unwrap();
+        let mut index = Index::build(tmp.path(), false, None).unwrap();
+        let bytes = index.query("exact").unwrap().to_vec();
         assert_eq!(bytes.len(), MAX_RESULT);
         assert_eq!(
             serde_json::from_slice::<Vec<String>>(&bytes).unwrap().len(),
@@ -385,7 +431,7 @@ mod tests {
             fs::write(tmp.path().join(&name), &body).unwrap();
             files.push((name, body));
         }
-        let index = Index::build(tmp.path(), true, None).unwrap();
+        let mut index = Index::build(tmp.path(), true, None).unwrap();
         for query in [
             "a", "bc", "abcd", "β", "áβ", "ABCD", "64", "missing", "0 abc", "129",
         ] {
@@ -489,7 +535,7 @@ mod tests {
         for id in 0..330 {
             fs::write(dir.join(format!("{id:03}{}", "x".repeat(200))), b"match").unwrap();
         }
-        let index = Index::build(dir, true, None).unwrap();
+        let mut index = Index::build(dir, true, None).unwrap();
         assert_eq!(
             index.query("match").unwrap_err().raw_os_error(),
             Some(libc::E2BIG)

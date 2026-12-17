@@ -54,7 +54,12 @@ fn serve(mut stream: UnixStream, index: &Mutex<Option<Index>>) -> anyhow::Result
             if slot.is_none() {
                 *slot = Some(Index::build(&dir, true, None)?);
             }
-            slot.as_ref().unwrap().query(std::str::from_utf8(query)?)?
+            // Copy the borrowed answer before unlocking, just like FUSE's
+            // callback. Never hold the index lock while writing to a client.
+            slot.as_mut()
+                .unwrap()
+                .query(std::str::from_utf8(query)?)?
+                .to_vec()
         };
         stream.write_all(&(reply.len() as u32).to_le_bytes())?;
         stream.write_all(&reply)?;
