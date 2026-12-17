@@ -19,6 +19,7 @@ On Linux, [mount -t fuse.gitfs](usage.md#linux-mount) accepts GitFS options toge
 | `cache` | false | Development build. Reuse a private checkout per remote, branch and depth. Mutually exclusive with `repo_path` |
 | `cache_dir` | Unset | Development build. Enables caching in a dedicated directory owned by the mounting user with mode 0700. Conflicts with `cache=false` and `repo_path` |
 | `repo_path` | Temporary | Dedicated checkout. Initially empty or absent. Explicit paths persist and can be reused after a clean shutdown |
+| `search_index` | Off | Development build. [Index one directory for agent search](#agent-search) on read-only Linux mounts |
 | `current_path` | `current` | Writable directory name. Use `/` to put the working tree at the mount root |
 | `history_path` | `history` | Read-only directory name. This name is reserved at the root, including in root mode |
 | `max_size` | 10 | Maximum resulting write end or truncate length in MiB. Zero disables the limit |
@@ -52,6 +53,39 @@ GitFS drops its last read handle before changing the checkout. If Linux still se
 If entry expiry is unavailable, Linux keeps checking names on every lookup. If inode notifications are unavailable too, Linux disables metadata caching. A failed name expiry is logged and the worker waits for the effective timeout (up to 30 seconds) before completing sync. Writable mounts still default to zero. Changes made directly to the backing checkout bypass GitFS and its notifications.
 
 GitFS 2.2.0 and macOS default to zero and cache both names and attributes when given a positive timeout. Changes may remain stale until that timeout expires on those versions.
+
+## Agent search
+
+The Linux development build can index **one directory on a read-only mount**. Set `search_index` to a path relative to the working tree, or `.` for the working tree root. The default is off. A writer can use a separate writable mount of the same branch.
+
+For a repository with text notes in `memory/archive`, mount the branch and query it as follows.
+
+```sh
+mkdir notes
+sudo mount -t fuse.gitfs -o ro,branch=main,search_index=memory/archive \
+  /srv/memory.git notes
+sudo gitfs search notes/current/memory/archive "escalate to payments"
+```
+
+Search returns a JSON array of matching filenames in sorted order. No matches returns `[]`. Match text literally and case-sensitively anywhere in a file. Use `--` before the query if it begins with a dash. Read the selected files through the mount. A concurrent checkout may change a file between the search and the read.
+
+An agent only needs the indexed directory. For example, mount with `allow_other,user=agent` on a host with that account, then expose just `notes/current/memory/archive` at `/memory/archive` with a read-only bind mount. Search is restricted to root and the UID that owns the mounted files. `allow_other` also permits other host users to access ordinary files subject to their permissions. Keep the parent mount private if necessary.
+
+Without a GitFS executable in the agent, read the same JSON through a Linux extended attribute.
+
+```python
+import json
+import os
+
+query = "escalate to payments"
+names = json.loads(os.getxattr("/memory/archive", "user.gitfs.search." + query))
+```
+
+* Only direct, owner-readable regular files with UTF-8 names and UTF-8 contents are indexed. Subdirectories, symlinks, NUL-containing files, GitFS metadata, and LFS pointers with LFS enabled are excluded. Search never downloads LFS objects.
+* Queries take 1–237 UTF-8 bytes without NUL. The JSON result is limited to 64 KiB. Narrow the query if it overflows. Queries are visible in attribute names and may appear in tracing or debug logs.
+* The directory can contain up to 4,096 entries, including skipped entries. The index build can read up to 8 MiB of file contents, including binary files. Exceeding either limit fails the query. Results are never silently truncated.
+* The first query builds a private in-memory index under the filesystem lock. A large build can delay other requests. The text, names and lookup tables live until invalidation or unmount. No index file enters the checkout or Git history.
+* The next query refreshes edited notes after a checkout. Membership changes, failed checkouts and unavailable change tracking can trigger a full rebuild. An ordinary poll without changes retains the index when change tracking is available. Use `gitfs sync --wait` on the host for an immediate refresh from upstream. Direct edits to the private backing tree bypass checkout notifications.
 
 ## Git LFS
 

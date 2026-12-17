@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Add optional `search_index=DIR` and `gitfs search DIRECTORY QUERY` on read-only Linux mounts. Agents can query a bind-mounted directory without a Git client or control socket.
 - Avoid reopening ordinary small files after checking for Git LFS pointers on Linux read-only mounts with zero-message opens. Recheck file identity before reusing data and clear results on checkout.
 - Reuse sorted directory names across repeated scans on read-only Linux mounts with zero-message opens. Checkout evicts affected listings while open enumerations keep their original names.
 - Keep names and attributes for up to 30 seconds by default on Linux read-only mounts with zero-message opens. Checkout also refreshes `history/` date metadata for commits that leave the working tree unchanged.
