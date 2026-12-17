@@ -2,7 +2,9 @@
 
 [Shallow mounts and checkout reuse on Bastion](benchmarks/mounts.md) compares the development build with 2.2.0 over GitHub HTTPS and a local copy of the WordPress fork. The earlier benchmarks below cover GitFS 2.0.1 and Python.
 
-[Agent memory on Bastion](benchmarks/memory/README.md) compares GitFS 2.2.0 with a periodic Git script for handoffs, recovery, conflicts and retrieval. The [small-file investigation](benchmarks/memory/reads.md) traces the 42× scan gap. The next two experiments measured [inode invalidation](benchmarks/memory/invalidation.md) and [directory entry expiry](benchmarks/memory/entries.md). The latter cut median read-only scan time by 24% against the 2.3.0 source build in the same run.
+[Agent memory on Bastion](benchmarks/memory/README.md) compares GitFS 2.2.0 with a periodic Git script for handoffs, recovery, conflicts and retrieval. The [small-file investigation](benchmarks/memory/reads.md) traces the 42× scan gap. Follow-up experiments measured [inode invalidation](benchmarks/memory/invalidation.md) and [directory entry expiry](benchmarks/memory/entries.md).
+
+[Kernel page reuse](benchmarks/memory/pages.md) reduced median read-only scan time for 1,000 files from 146.77 to 122.80 ms against the preceding build. An immediate repeat took 64.75 ms versus 108.91 ms in a separate test. Plain Git remained faster at 10.23 ms in the main comparison.
 
 ## WordPress on Bastion
 
