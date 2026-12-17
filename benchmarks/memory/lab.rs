@@ -391,7 +391,7 @@ fn main() {
     }
     if args
         .first()
-        .is_some_and(|s| s == "search" || s == "compare")
+        .is_some_and(|s| matches!(s.as_str(), "search" | "compare" | "trace"))
     {
         return search(&root, &args);
     }
@@ -458,6 +458,45 @@ fn idle(root: &Path) {
     }
 }
 
+// Count requests separately so FUSE debug logging never enters timing runs.
+fn trace(root: &Path, before: &str, after: &str, expected: &[String]) {
+    println!("engine,pass,lookup,getattr,open,read");
+    for (name, binary) in [("before", before), ("after", after)] {
+        let remote = remote(root, name);
+        let mut reader = Host::start_with(&remote, "reader", Some(binary), true, ",debug=true");
+        let counts = || {
+            let log = fs::read_to_string(reader.dir.join("host.log")).unwrap();
+            ["LOOKUP", "GETATTR", "OPEN", "READ"]
+                .map(|op| log.matches(&format!("opcode: {op} (")).count())
+        };
+        let mut last = counts();
+        for pass in ["first", "repeat", "expired"] {
+            if pass == "expired" {
+                sleep(Duration::from_millis(1200));
+            }
+            let out = reader
+                .agent("search")
+                .arg("escalate to payments")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(
+                String::from_utf8(out.stdout).unwrap(),
+                format!("1024000 {}\n", expected.join(","))
+            );
+            let now = counts();
+            let [lookup, getattr, open, read] = [0, 1, 2, 3].map(|i| now[i] - last[i]);
+            assert_eq!(
+                open, 1001,
+                "expected debug logs for every note and the preference file"
+            );
+            println!("{name},{pass},{lookup},{getattr},{open},{read}");
+            last = now;
+        }
+        reader.stop();
+    }
+}
+
 // Warm reads through a fresh, unprivileged process for every request.
 fn search(root: &Path, args: &[String]) {
     env::set_var("INTERVAL", "60");
@@ -485,6 +524,7 @@ fn search(root: &Path, args: &[String]) {
     git(&seed, &["add", "memory/archive", "memory/archive.tsv"]);
     git(&seed, &["commit", "-qm", "Archive 1000 case notes"]);
     let (variants, rounds) = match args {
+        [cmd, before, after] if cmd == "trace" => return trace(root, before, after, &expected),
         [cmd] if cmd == "search" => (vec![("gitfs", Some("gitfs"), ""), ("git", None, "")], 10),
         [cmd, before, after] if cmd == "compare" => {
             assert!(Path::new(before).is_absolute() && Path::new(after).is_absolute());

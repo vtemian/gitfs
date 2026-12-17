@@ -3,9 +3,9 @@
 set -euo pipefail
 case "${1:-}" in
     demo|handoff|flush|search|probes|idle|smoke) ;;
-    compare) [[ $# == 3 && $2 == /* && $3 == /* && -x $2 && -x $3 ]] ||
-        { echo "Usage: $0 compare /absolute/before /absolute/after" >&2; exit 2; } ;;
-    *) echo "Usage: $0 {demo|handoff|flush|search|compare|probes|idle|smoke}" >&2; exit 2 ;;
+    compare|trace) [[ $# == 3 && $2 == /* && $3 == /* && -x $2 && -x $3 ]] ||
+        { echo "Usage: $0 $1 /absolute/before /absolute/after" >&2; exit 2; } ;;
+    *) echo "Usage: $0 {demo|handoff|flush|search|compare|trace|probes|idle|smoke}" >&2; exit 2 ;;
 esac
 [[ $(id -u) == 0 ]] || { echo "Private mounts and chroot require root." >&2; exit 1; }
 cd "$(dirname "$0")"
