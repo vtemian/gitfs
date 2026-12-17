@@ -42,6 +42,40 @@ fn main() {
                 thread::sleep(Duration::from_secs(30));
             }
         }
+        "parallel" => {
+            // One open directory per reader. Exclude priming and thread
+            // startup, include the final join in elapsed wall time.
+            let attr = std::ffi::CString::new(format!("user.gitfs.search.{}", args[1])).unwrap();
+            let count: usize = args[2].parse().unwrap();
+            let expected = args[3].as_bytes();
+            let start = std::sync::Barrier::new(5);
+            let readers: Vec<_> = (0..4)
+                .map(|_| {
+                    let mut r = reader::Reader::new(fs::File::open("/memory/archive").unwrap());
+                    assert_eq!(r.read(&attr).unwrap(), expected);
+                    r
+                })
+                .collect();
+            let elapsed = thread::scope(|scope| {
+                let mut threads = Vec::new();
+                let (attr, start) = (&attr, &start);
+                for mut r in readers {
+                    threads.push(scope.spawn(move || {
+                        start.wait();
+                        for _ in 0..count {
+                            assert_eq!(r.read(attr).unwrap(), expected);
+                        }
+                    }));
+                }
+                let now = Instant::now();
+                start.wait();
+                for t in threads {
+                    t.join().unwrap();
+                }
+                now.elapsed()
+            });
+            println!("{}", elapsed.as_nanos());
+        }
         "indexed" | "socket" | "adaptive" | "path4k" | "fd64k" => {
             use std::{
                 ffi::{c_char, c_void, CString},

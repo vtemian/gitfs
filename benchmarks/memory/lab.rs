@@ -395,6 +395,7 @@ fn main() {
             s.as_str(),
             "index"
                 | "resident"
+                | "dispatch"
                 | "paired-index"
                 | "search"
                 | "profile"
@@ -728,8 +729,8 @@ fn search(root: &Path, args: &[String]) {
     git(&seed, &["add", "memory/archive", "memory/archive.tsv"]);
     git(&seed, &["commit", "-qm", "Archive 1000 case notes"]);
     let (variants, rounds) = match args {
-        [cmd, before, after, helper] if cmd == "resident" => {
-            return index::profile(root, before, after, helper, &expected)
+        [cmd, before, after, helper] if matches!(cmd.as_str(), "resident" | "dispatch") => {
+            return index::profile(root, before, after, helper, &expected, cmd == "dispatch")
         }
         [cmd, binary, companion] if cmd == "paired-index" => {
             return index::paired(root, binary, companion, &expected)

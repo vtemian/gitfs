@@ -75,7 +75,16 @@ fn verify(host: &Host, remote: &Path) {
     git(remote, &["fsck", "--full"]);
 }
 
+fn single_options() -> String {
+    format!("{OPT},singlethread")
+}
+
 pub(crate) fn run(root: &Path, binary: &str, helper: &str, expected: &[String]) {
+    let options = if env::var("INDEX_SINGLE").as_deref() == Ok("1") {
+        single_options()
+    } else {
+        OPT.to_string()
+    };
     let mut order = [("gitfs", "indexed"), ("git", "socket")];
     if env::var_os("INDEX_REVERSE").is_some() {
         order.reverse();
@@ -86,7 +95,7 @@ pub(crate) fn run(root: &Path, binary: &str, helper: &str, expected: &[String]) 
         let start = Instant::now();
         let mut plain = Host::start(&repo, "plain", false, true);
         let mut service = Companion::start(&plain, helper);
-        let mut mounted = Host::start_with(&repo, "fuse", Some(binary), true, OPT);
+        let mut mounted = Host::start_with(&repo, "fuse", Some(binary), true, &options);
         let reader = |name: &str| if name == "gitfs" { &mounted } else { &plain };
         for (engine, task) in order {
             let host = reader(engine);
@@ -152,7 +161,7 @@ pub(crate) fn run(root: &Path, binary: &str, helper: &str, expected: &[String]) 
     let repo = remote(root, "warm");
     let mut plain = Host::start(&repo, "plain", false, true);
     let service = Companion::start(&plain, helper);
-    let mut mounted = Host::start_with(&repo, "fuse", Some(binary), true, OPT);
+    let mut mounted = Host::start_with(&repo, "fuse", Some(binary), true, &options);
     let archive = root.join("seed/memory/archive");
     let mut files = Vec::new();
     for i in 0..1000 {
@@ -213,12 +222,21 @@ pub(crate) fn run(root: &Path, binary: &str, helper: &str, expected: &[String]) 
 
 // Within a run, the fixed-size path and fd controls share the candidate
 // mount. The old binary gets its own independent mount of the same commit.
-pub(crate) fn profile(root: &Path, before: &str, after: &str, helper: &str, expected: &[String]) {
+pub(crate) fn profile(
+    root: &Path,
+    before: &str,
+    after: &str,
+    helper: &str,
+    expected: &[String],
+    dispatch: bool,
+) {
     let repo = remote(root, "resident");
     let mut plain = Host::start(&repo, "plain", false, true);
     let service = Companion::start(&plain, helper);
     let mut old = Host::start_with(&repo, "previous", Some(before), true, OPT);
     let mut new = Host::start_with(&repo, "candidate", Some(after), true, OPT);
+    let mut serial =
+        dispatch.then(|| Host::start_with(&repo, "single", Some(after), true, &single_options()));
     println!("case,round,reader,requests,elapsed_ns");
     let ids: Vec<_> = (0..100).map(|i| format!("case-{i:04}")).collect();
     let many: Vec<_> = (0..1000)
@@ -248,14 +266,22 @@ pub(crate) fn profile(root: &Path, before: &str, after: &str, helper: &str, expe
             ("fd64k", &new, "fd64k"),
             ("adaptive", &new, "adaptive"),
         ];
-        if case == "payments" || case == "distinct" {
+        let small = matches!(case, "payments" | "distinct");
+        if let Some(single) = &serial {
+            readers = vec![
+                ("git", &plain, "socket"),
+                ("previous", &old, "adaptive"),
+                ("default", &new, "adaptive"),
+                ("single", single, "adaptive"),
+            ];
+        } else if small {
             readers.push(("path4k", &new, "path4k"));
         }
         if env::var_os("INDEX_REVERSE").is_some() {
             readers.reverse();
         }
         let n = readers.len();
-        let rounds = if readers.len() == 6 { 36 } else { 10 };
+        let rounds = if small { 36 } else { 10 };
         for round in 0..=rounds {
             for j in 0..n {
                 let step = if (round / n) % 2 == 0 { j } else { n - j };
@@ -276,6 +302,31 @@ pub(crate) fn profile(root: &Path, before: &str, after: &str, helper: &str, expe
         }
     }
     drop(service);
+    if let Some(single) = &mut serial {
+        let mut readers = [("previous", &old), ("default", &new), ("single", &*single)];
+        if env::var_os("INDEX_REVERSE").is_some() {
+            readers.reverse();
+        }
+        for round in 0..=18 {
+            for (name, host) in readers {
+                let out = host
+                    .agent("parallel")
+                    .args([QUERY, "500", &json(expected)])
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "{out:?}");
+                let ns: u64 = String::from_utf8(out.stdout)
+                    .unwrap()
+                    .trim()
+                    .parse()
+                    .unwrap();
+                println!("parallel,{round},{name},2000,{ns}");
+            }
+            readers.rotate_left(1);
+        }
+        verify(single, &repo);
+        single.stop();
+    }
     for reader in [&mut plain, &mut old, &mut new] {
         verify(reader, &repo);
         reader.stop();
