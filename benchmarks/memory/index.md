@@ -2,7 +2,7 @@
 
 On Bastion, an unprivileged agent searched 1,000 separate notes in **1.50 ms** with the optional index. Scanning the same directory took **8.37 ms** through GitFS and **7.51 ms** on a plain Git checkout. The index won all 48 pairs against each scan. A [second run](results/index/index-repeat.csv) reproduced the gain.
 
-This compares an indexed query with reading every file. An agent that already maintains its own index on a plain checkout could avoid those reads too. We did not benchmark that design. Ordinary file access does not automatically use the index.
+This compares an indexed query with reading every file. A [follow-up with the same index on both readers](paired-index.md) measured 1.246 ms on a plain checkout and 1.278 ms through GitFS. Ordinary file access does not automatically use the index.
 
 ## What the agent does
 
