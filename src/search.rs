@@ -106,10 +106,43 @@ pub fn client(dir: &Path, query: Option<&str>) -> Result<()> {
 // Hash collisions only add candidates. Always verify the exact substring.
 #[derive(Default)]
 pub struct Index {
-    files: Vec<(String, String)>,
+    files: Vec<Document>,
     masks: Vec<Box<[u64]>>,
     dirty: BTreeSet<usize>,
     remaining: usize,
+}
+
+struct Document {
+    name: String,
+    text: String,
+    // Membership changes rebuild the index. Only names requiring JSON
+    // escaping need a separately encoded copy across content refreshes.
+    escaped: Option<Box<str>>,
+}
+
+impl Document {
+    fn new(name: String, text: String) -> io::Result<Self> {
+        let escaped = if name.bytes().any(|b| matches!(b, 0..=31 | b'"' | b'\\')) {
+            Some(serde_json::to_string(&name)?.into_boxed_str())
+        } else {
+            None
+        };
+        Ok(Self {
+            name,
+            text,
+            escaped,
+        })
+    }
+
+    fn append(&self, out: &mut Vec<u8>) {
+        if let Some(encoded) = &self.escaped {
+            out.extend_from_slice(encoded.as_bytes());
+        } else {
+            out.push(b'"');
+            out.extend_from_slice(self.name.as_bytes());
+            out.push(b'"');
+        }
+    }
 }
 
 fn grams(text: &str) -> impl Iterator<Item = usize> + '_ {
@@ -166,15 +199,15 @@ impl Index {
                 continue;
             }
             if let Some(text) = read_text(&entry.path(), lfs, &mut remaining)? {
-                index.files.push((name, text));
+                index.files.push(Document::new(name, text)?);
             }
         }
         index.remaining = remaining;
-        index.files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        index.files.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         for group in index.files.chunks(64) {
             let mut masks = vec![0; BUCKETS];
-            for (id, (_, text)) in group.iter().enumerate() {
-                for gram in grams(text) {
+            for (id, doc) in group.iter().enumerate() {
+                for gram in grams(&doc.text) {
                     masks[gram] |= 1 << id;
                 }
             }
@@ -195,7 +228,10 @@ impl Index {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 return false;
             };
-            let Ok(id) = self.files.binary_search_by(|(n, _)| n.as_str().cmp(name)) else {
+            let Ok(id) = self
+                .files
+                .binary_search_by(|doc| doc.name.as_str().cmp(name))
+            else {
                 return false;
             };
             self.dirty.insert(id);
@@ -218,7 +254,9 @@ impl Index {
             return false;
         }
         for id in std::mem::take(&mut self.dirty) {
-            let (name, old) = &mut self.files[id];
+            let Document {
+                name, text: old, ..
+            } = &mut self.files[id];
             self.remaining += old.len();
             let Ok(Some(new)) = read_text(&dir.join(name), lfs, &mut self.remaining) else {
                 return false;
@@ -237,7 +275,8 @@ impl Index {
     }
 
     pub fn query(&self, query: &str) -> io::Result<Vec<u8>> {
-        let mut hits = vec![];
+        let mut json = Vec::with_capacity(256);
+        json.push(b'[');
         for (group, masks) in self.files.chunks(64).zip(&self.masks) {
             // Short queries have no trigrams, so check every file.
             let mut candidates = u64::MAX >> (64 - group.len());
@@ -248,17 +287,21 @@ impl Index {
                 }
             }
             while candidates != 0 {
-                let (name, text) = &group[candidates.trailing_zeros() as usize];
+                let doc = &group[candidates.trailing_zeros() as usize];
                 candidates &= candidates - 1;
-                if text.contains(query) {
-                    hits.push(name);
+                if doc.text.contains(query) {
+                    if json.len() > 1 {
+                        json.push(b',');
+                    }
+                    doc.append(&mut json);
+                    // Reserve one byte for the closing bracket.
+                    if json.len() >= MAX_RESULT {
+                        return Err(errno(libc::E2BIG));
+                    }
                 }
             }
         }
-        let json = serde_json::to_vec(&hits)?;
-        if json.len() > MAX_RESULT {
-            return Err(errno(libc::E2BIG));
-        }
+        json.push(b']');
         Ok(json)
     }
 }
@@ -267,6 +310,70 @@ impl Index {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn escaped_filenames_keep_raw_order_across_refresh() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let names = [
+            "\u{1}ctrl",
+            "\t",
+            "\n",
+            "\"first",
+            "A",
+            "\\",
+            "a",
+            "Ω",
+            "🙂",
+        ];
+        for name in names {
+            fs::write(dir.join(name), "shared").unwrap();
+        }
+        let mut index = Index::build(dir, false, None).unwrap();
+        assert_eq!(
+            index.query("shared").unwrap(),
+            serde_json::to_vec(&names).unwrap()
+        );
+        for name in names {
+            fs::write(dir.join(name), "edited").unwrap();
+            let paths = HashSet::from([PathBuf::new(), PathBuf::from(name)]);
+            assert!(index.invalidate(Path::new(""), &paths));
+        }
+        assert!(index.refresh(dir, false));
+        assert_eq!(index.query("shared").unwrap(), b"[]");
+        assert_eq!(
+            index.query("edited").unwrap(),
+            serde_json::to_vec(&names).unwrap()
+        );
+    }
+
+    #[test]
+    fn exact_json_limit_includes_quotes_commas_and_brackets() {
+        let tmp = tempfile::tempdir().unwrap();
+        // 255 entries cost 256 bytes each including the comma. The last
+        // costs 255 bytes. The two brackets replace the missing first comma.
+        for n in 0..255 {
+            fs::write(
+                tmp.path().join(format!("{n:03}{}", "x".repeat(250))),
+                "all exact",
+            )
+            .unwrap();
+        }
+        fs::write(tmp.path().join("y".repeat(252)), "all exact").unwrap();
+        fs::write(tmp.path().join("z"), "all").unwrap();
+        let index = Index::build(tmp.path(), false, None).unwrap();
+        let bytes = index.query("exact").unwrap();
+        assert_eq!(bytes.len(), MAX_RESULT);
+        assert_eq!(
+            serde_json::from_slice::<Vec<String>>(&bytes).unwrap().len(),
+            256
+        );
+        assert_eq!(
+            index.query("all").unwrap_err().raw_os_error(),
+            Some(libc::E2BIG)
+        );
+        assert_eq!(index.query("exact").unwrap(), bytes);
+    }
 
     #[test]
     fn exact_matches_across_blocks_and_short_queries() {
