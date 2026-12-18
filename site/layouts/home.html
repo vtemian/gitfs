@@ -1,7 +1,10 @@
 {{ define "head" }}
 <link rel="stylesheet" href="/demo.css?v={{ readFile "static/demo.css" | crypto.SHA256 }}">
 <script type="importmap">
-  {"imports": {"/mount.mjs": "/mount.mjs?v={{ readFile "static/mount.mjs" | crypto.SHA256 }}"}}
+  {"imports": {
+    "/mount.mjs": "/mount.mjs?v={{ readFile "static/mount.mjs" | crypto.SHA256 }}",
+    "/contours.mjs": "/contours.mjs?v={{ readFile "static/contours.mjs" | crypto.SHA256 }}"
+  }}
 </script>
 <script type="module" src="/demo.mjs?v={{ readFile "static/demo.mjs" | crypto.SHA256 }}"></script>
 {{ end }}
@@ -31,6 +34,7 @@
       <small>Available for Linux and macOS</small>
     </div>
     <div class="desktop">
+      {{ partial "contours.html" . }}
       {{ $mount := "sudo mount -t fuse.gitfs" }}
       {{ $source := "/srv/hike.git" }}
       <pre class="example"><code>$ mkdir trail

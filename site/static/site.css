@@ -40,8 +40,8 @@ header a:last-child { margin: 0 0 0 auto }
 .actions a:first-child:hover { background: #d7eeda }
 .intro small, .guides { color: var(--muted); font-size: .925rem }
 .desktop {
+  position: relative; isolation: isolate;
   background:
-    url(/contours.svg) center / 100% 100% no-repeat,
     radial-gradient(ellipse at 94% 4%, #315c4d, transparent 53%),
     radial-gradient(ellipse at 4% 94%, #344d32, transparent 49%),
     #101e1a;
@@ -49,6 +49,12 @@ header a:last-child { margin: 0 0 0 auto }
   border-radius: 1rem; min-width: 0; padding: 8% 4% 4%; aspect-ratio: 1.52;
   display: grid; align-items: center; grid-template-columns: minmax(0, 1fr);
 }
+.contours {
+  position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%;
+  overflow: hidden; border-radius: inherit; pointer-events: none;
+  stroke: #9be2b1; stroke-width: 1; stroke-opacity: .22;
+}
+.contours > * { vector-effect: non-scaling-stroke }
 .example { margin: 0; background: #161818; border-radius: .65rem; padding: 2rem; overflow: auto }
 .example code { color: #dfdfde }
 .example b { color: var(--green) }

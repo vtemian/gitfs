@@ -1,6 +1,7 @@
 import { autosave, children, entry, notebook, parentOf, readPath, remap, within } from './notebook.mjs';
 import { lineDiff } from './diff.mjs';
 import { autoMount, previewMount } from './mount.mjs';
+import { animateContours } from './contours.mjs';
 
 const demo = document.querySelector('#demo');
 const find = selector => demo.querySelector(selector);
@@ -553,3 +554,4 @@ document.querySelector('.example').hidden = true;
 mount.hidden = false;
 // Reset leaves the commands available to read and replay at the visitor's pace.
 const cancelAutoMount = autoMount(window, mountDemo);
+animateContours(document.querySelector('.contours'));
