@@ -1,14 +1,22 @@
-# Run inside the second shell by wordpress-240.sh.
-set -eu
-cat /notes/upload.md
+# Commands for the fresh shell after the first checkout is gone.
+cd /notes
+tree
+cat todo
 cd /history
-f=wp-admin/includes/file.php
-hook=pre_move_uploaded_file
-for y in 2010 2015 2017 2018 2022 2026; do
-  set -- "$y"-01-*/*
-  echo "$y  $(grep -c "$hook" "$1/$f")"
-done
-grep -l "$hook" 2017-*/*/$f | head -1
-grep -c "$hook" 2017-08-16/*/$f
-echo '2017-08-16  d5e3ea444d' >> /notes/upload.md
+cd "$(ls | tail -1)"
+old=$PWD/$(ls | tail -1)/notes
+cd /wp/current/wp-content/themes
+ls -d */ > /notes/themes/2026
+cd /notes
+diff themes/2015 themes/2026 | grep '^>'
+echo 'WordPress theme counts' > draft
+wc -l themes/* | sed '$d' >> draft
+cat draft
+mv draft report.txt
+rm todo
+tree
+cd "$old"
+diff -r . /notes | grep -v '\.keep$'
+cat todo
+cat /notes/report.txt
 exit

@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
-# Run as root on Linux with gitfs 2.4.0, Git, FUSE 3, tree and util-linux.
-# The tool shell runs as nobody with no external network, credentials
-# or Git checkout. Run interactively or redirect stdin from /dev/null for replay.
-# For a noninteractive replay use the two command files in script/.
-# GITFS_DEMO_SOURCE can name a verified full local WordPress clone.
+# Host setup and verification. Only ordinary file tools are copied into the two shells.
+# On Ubuntu with GitFS 2.4.0, Git, tree, diffutils, FUSE 3 and util-linux:
+# sudo bash script/wordpress-240.sh </dev/null
 set -euo pipefail
-export GIT_PAGER=cat LC_ALL=C.UTF-8 TZ=UTC GIT_TERMINAL_PROMPT=0
+export LC_ALL=C.UTF-8 TZ=UTC GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat
 unset SENTRY_DSN SSH_AUTH_SOCK GIT_DIR GIT_WORK_TREE XDG_CACHE_HOME
-[[ $EUID -eq 0 ]] || { echo "Run with sudo on Linux." >&2; exit 1; }
+[[ $EUID -eq 0 ]] || { echo "Run the host script with sudo on Linux." >&2; exit 1; }
 if [[ ${1:-} != --private ]]; then
     exec unshare -m --propagation private bash "$0" --private
 fi
@@ -16,23 +14,16 @@ root=$(mktemp -d)
 cd "$root"
 cleanup() {
     cd "$root"
-    for dir in jail/history jail/notes notebook; do
+    for dir in jail/notes jail/history jail/wp notebook wp; do
         if mountpoint -q "$dir"; then umount "$dir" || return 1; fi
     done
-    if mountpoint -q jail/src; then umount jail/src || return 1; fi
-    if mountpoint -q wp; then umount wp || return 1; fi
-    if mountpoint -q /root/.cache/gitfs; then umount /root/.cache/gitfs || return 1; fi
     cd /
     rm -rf -- "$root"
 }
-mkdir -p -m 700 /root/.cache/gitfs
-mkdir -m 700 empty
-mount --bind "$root/empty" /root/.cache/gitfs
 trap cleanup EXIT
-export HOME=/root
-# Stage only the tool binaries and their dynamic libraries in the private root.
-mkdir -p jail/{bin,src,notes,history}
-for name in bash cat gitfs id ls grep sed cut head wc; do
+mkdir -p jail/{bin,notes,history,wp,usr/lib/locale} wp notebook
+cp -R /usr/lib/locale/C.utf8 jail/usr/lib/locale/
+for name in dash bash tree cat ls grep sed diff mkdir wc mv rm tail; do
     binary=$(type -P "$name")
     cp -L "$binary" "jail/bin/$name"
     ldd "$binary" | awk '/=> \// {print $3} $1 ~ /^\// {print $1}'
@@ -40,124 +31,100 @@ done | sort -u | while read -r lib; do
     install -D -m 755 "$lib" "jail$lib"
 done
 test "$(id -u nobody)" = 65534
-chmod 755 jail jail/bin jail/src jail/history jail/notes
-TIMEFORMAT='%3R seconds'
-run() {
-    local cmd=$1 i
-    printf '\033[38;5;209m$\033[0m '
-    for ((i=0;i<${#cmd};i++)); do
-        printf '%s' "${cmd:i:1}"
-        sleep .028
-    done
-    printf '\n'
-    eval "$cmd"
-    sleep .8
-}
-run 'gitfs --version'
-test "$(gitfs --version)" = 'gitfs 2.4.0'
-run 'mkdir wp'
-run 'repo=https://github.com/vtemian/WordPress.git'
-run 'opts=ro,depth=1,cache=true,allow_other,user=nobody'
-run 'opts=$opts,search_index=wp-admin/includes'
-run 'mount_wp() {
-  mount -t fuse.gitfs -o "$opts",branch=gitfs-demo-search \
-    "$repo" wp
-}'
-run 'time mount_wp'
-verify() {
-    test "$(findmnt -rn -o FSTYPE --mountpoint "$root/wp")" = fuse.gitfs
-    test -f wp/current/wp-admin/includes/file.php
-    local status
-    status=$(gitfs status wp)
-    grep -q '^History: shallow$' <<<"$status"
-    grep -q '^Checkout: persistent' <<<"$status"
-    grep -q '^Last error: none$' <<<"$status"
-    cache=$(find empty -mindepth 1 -maxdepth 1 -type d)
-    test "$(git -C "$cache" rev-list --count HEAD)" = 1
-    test "$(find wp/history -mindepth 2 -maxdepth 2 -type d | wc -l)" = 1
-    test "$(git -C "$cache" rev-parse HEAD)" = "$(git ls-remote "$repo" refs/heads/gitfs-demo-search | cut -f1)"
-    cmp wp/current/wp-admin/includes/file.php "$cache/wp-admin/includes/file.php"
-}
-verify
-first=$(stat -c '%d:%i' "$cache/.git")
-tip=$(git -C "$cache" rev-parse HEAD)
-run 'gitfs status wp | awk '\''/^Checkout|^History/ {print $1, $2}'\'''
-run 'tree -n -d -L 2 wp/history'
-run 'umount wp'
-test ! -e wp/current
-run 'time mount_wp'
-verify
-test "$first" = "$(stat -c '%d:%i' "$cache/.git")"
-test "$tip" = "$(git -C "$cache" rev-parse HEAD)"
-run 'gitfs status wp | grep "^Local"'
-run 'mount --bind wp/current/wp-admin/includes jail/src'
-# Verify the view against the independent checkout before launching the agent.
-for q in wp_handle_upload wp_ajax_upload_attachment media_handle_upload wp_read_image_metadata; do
-    expected=$(cd "$cache/wp-admin/includes" && grep -Fl "function $q(" -- *.php)
-    test "$(gitfs search jail/src "function $q(")" = "[\"$expected\"]"
-    cmp "jail/src/$expected" "$cache/wp-admin/includes/$expected"
-done
-
-# Make an independent bare copy. All writes stay in this temporary repository.
-source=${GITFS_DEMO_SOURCE:-"$repo"}
-git clone -q --bare --no-hardlinks --single-branch -b gitfs-demo-search "$source" WordPress.git
-test "$(git -C WordPress.git rev-parse HEAD)" = "$tip"
-test "$(git -C WordPress.git rev-parse --is-shallow-repository)" = false
+chmod 755 jail jail/bin jail/notes jail/history jail/wp
+repo=https://github.com/vtemian/WordPress.git
+branch=gitfs-demo-search
+tip=ad42111f180802c05ffee672a1ed335b01e2da23
+# The public mount is read-only. Make the independent full copy for notes and history.
+git clone -q --bare --no-hardlinks --single-branch -b "$branch" \
+    "${GITFS_DEMO_SOURCE:-$repo}" WordPress.git
 git -C WordPress.git remote remove origin
 git -C WordPress.git branch -m agent-notes
-mkdir notebook
-journal() {
-    mount -t fuse.gitfs -o branch=agent-notes,user=nobody,allow_other,merge_timeout=2 \
-        "$PWD/WordPress.git" notebook
-    test -f notebook/current/wp-admin/includes/file.php
-}
-journal
-mkdir notebook/current/notes
-mount --bind notebook/current/notes jail/notes
-# Only the shell and tools run in the namespace. The model stays outside.
-agent_shell() (
-    local interactive=()
-    if [[ -t 0 ]]; then interactive=(-i); fi
-    if [[ ! -t 0 ]]; then
-        exec 0< "$scripts/$session"
+git -C WordPress.git rev-parse --verify "$tip^{commit}" >/dev/null
+git -C WordPress.git update-ref refs/heads/agent-notes "$tip"
+test "$(git -C WordPress.git rev-parse --is-shallow-repository)" = false
+opts=ro,depth=1,allow_other,user=nobody,branch=$branch
+for pass in 1 2; do
+    mount -t fuse.gitfs -o "$opts",cache_dir="$root/cache" "$repo" wp
+    test "$(findmnt -rn -o FSTYPE --mountpoint "$root/wp")" = fuse.gitfs
+    test -f wp/current/wp-settings.php
+    cache=$(find cache -mindepth 1 -maxdepth 1 -type d)
+    test "$(git -C "$cache" rev-parse HEAD)" = "$tip"
+    test "$(git -C "$cache" rev-list --count HEAD)" = 1
+    if [[ $pass = 1 ]]; then
+        inode=$(stat -c '%d:%i' "$cache/.git")
+        umount wp
+    else
+        test "$inode" = "$(stat -c '%d:%i' "$cache/.git")"
     fi
-    unshare --net env -i PATH=/usr/sbin:/usr/bin:/bin LC_ALL=C TERM=dumb \
+done
+mount --bind wp jail/wp
+open_notes() {
+    mount -t fuse.gitfs -o branch=agent-notes,allow_other,user=nobody,merge_timeout=2 \
+        "$root/WordPress.git" notebook
+    test -f notebook/current/wp-settings.php
+    if [[ ! -d notebook/current/notes ]]; then mkdir notebook/current/notes; fi
+    mount --bind notebook/current/notes jail/notes
+    mount --bind notebook/history jail/history
+}
+close_notes() {
+    umount jail/history
+    umount jail/notes
+    umount notebook
+    test ! -e notebook/current
+}
+agent_shell() (
+    local shell=(/bin/bash --noprofile --norc -i)
+    if [[ ! -t 0 ]]; then
+        exec 0< "$scripts/$1"
+        shell=(/bin/dash -e)
+    fi
+    unshare --net env -i PATH=/bin LC_ALL=C.UTF-8 TZ=UTC TERM=dumb \
         HOME=/ PS1='agent$ ' PS2='> ' HISTFILE=/nonexistent \
-        chroot --userspec=65534:65534 --groups=65534 jail \
-        /bin/bash --noprofile --norc "${interactive[@]}"
+        /usr/sbin/chroot --userspec=65534:65534 --groups=65534 jail "${shell[@]}"
 )
-
-session=agent-queries.sh
-run 'agent_shell'
-test -s notebook/current/notes/upload.md
-run 'gitfs sync --wait notebook'
-run 'git -C WordPress.git log -1 --oneline -- notes/upload.md'
-git -C WordPress.git show HEAD:notes/upload.md | cmp - notebook/current/notes/upload.md
-first_note=$(git -C WordPress.git rev-parse HEAD)
-test "$first_note" != "$tip"
-umount jail/notes
-umount jail/src
-run 'umount wp'
-run 'umount notebook'
-
-# A new checkout and tool shell have only the committed note and historical snapshots.
-run 'journal'
-mount --bind notebook/current/notes jail/notes
-run 'mount --bind notebook/history jail/history'
-test -f jail/notes/upload.md
-git -C WordPress.git show HEAD:notes/upload.md | cmp - jail/notes/upload.md
-session=history-queries.sh
-run 'agent_shell'
-run 'gitfs sync --wait notebook'
-run 'git -C WordPress.git log -2 --oneline -- notes/upload.md'
-run 'git -C WordPress.git show HEAD:notes/upload.md'
-git -C WordPress.git show HEAD:notes/upload.md | cmp - jail/notes/upload.md
-test "$(git -C WordPress.git rev-parse HEAD^)" = "$first_note"
-git -C WordPress.git diff --name-only "$tip" HEAD
-test "$(git -C WordPress.git diff --name-only "$tip" HEAD | grep -v '^notes/\.keep$')" = notes/upload.md
-test "$(git -C WordPress.git log -1 --abbrev=10 --format=%h -Spre_move_uploaded_file -- wp-admin/includes/file.php)" = d5e3ea444d
-grep -q 'd5e3ea444d' jail/notes/upload.md
-umount jail/history
-umount jail/notes
-run 'umount notebook'
-test ! -e notebook/current
+# Poll the disposable remote. No manual flush or commit is needed.
+await_push() {
+    local path=$1
+    for attempt in {1..120}; do
+        if git -C WordPress.git show "HEAD:notes/$path" 2>/dev/null | cmp -s - "jail/notes/$path"; then
+            return
+        fi
+        sleep .5
+    done
+    echo "Timed out waiting for $path" >&2
+    return 1
+}
+verify_list() {
+    local commit=$1 year=$2
+    git -C WordPress.git ls-tree -d --name-only "$commit:wp-content/themes" |
+        sed 's|$|/|' | sort > "$year.expected"
+    cmp "$year.expected" "jail/notes/themes/$year"
+    git -C WordPress.git show "HEAD:notes/themes/$year" | cmp - "$year.expected"
+}
+open_notes
+agent_shell agent-queries.sh
+await_push todo
+verify_list befa36c379 2010
+verify_list f3ef425b11 2015
+handoff=$(git -C WordPress.git rev-parse HEAD)
+cp jail/notes/todo expected-todo
+close_notes
+open_notes
+cmp jail/notes/todo expected-todo
+test -f jail/notes/themes/2015
+agent_shell history-queries.sh
+await_push report.txt
+verify_list "$tip" 2026
+test ! -e jail/notes/todo
+test ! -e jail/notes/draft
+(cd jail/notes && { echo 'WordPress theme counts'; wc -l themes/* | sed '$d'; }) | cmp - jail/notes/report.txt
+close_notes
+git -C WordPress.git show "$handoff:notes/todo" | cmp - expected-todo
+git -C WordPress.git cat-file -e HEAD:notes/report.txt
+for file in todo draft; do
+    if git -C WordPress.git cat-file -e "HEAD:notes/$file" 2>/dev/null; then exit 1; fi
+done
+test -z "$(git -C WordPress.git diff --name-only "$tip" HEAD | grep -v '^notes/' || true)"
+umount jail/wp
+umount wp

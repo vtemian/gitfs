@@ -125,20 +125,20 @@ Use `./sync` or `./status` as the remote argument when mounting a local reposito
 
 ## WordPress for a coding agent
 
-When did WordPress add the `pre_move_uploaded_file` hook? The [Bastion recording](../recordings/wordpress-240.cast) shows two Codex shell sessions working on the same question.
+How did the theme directories in [this WordPress fork](https://github.com/vtemian/WordPress/tree/gitfs-demo-search) change over 16 years? The [Bastion recording](../recordings/wordpress-240.cast) follows two shell sessions. Neither shell has Git, GitFS commands, credentials or external network access.
 
-1. The [first session](../script/agent-queries.sh) searches the indexed `wp-admin/includes` directory on a shallow, read-only [WordPress fork](https://github.com/vtemian/WordPress/tree/gitfs-demo-search). It saves the hook name, line number and question in `/notes/upload.md`. GitFS commits the note and pushes it to a disposable local copy of the fork.
-2. The host unmounts both filesystems. The [second session](../script/history-queries.sh) reads the note from a fresh checkout, checks January snapshots from 2010 through 2026 and finds [the commit that introduced the hook](https://github.com/vtemian/WordPress/commit/d5e3ea444d055005943f0bc2077a9162322f9953) on August 16, 2017. It appends the answer to the same note.
+1. The [first session](../script/agent-queries.sh) browses 2010 and 2015 snapshots with `tree`, saves two lists under `/notes/themes` and compares them with `diff`. It writes a task to `/notes/todo` and exits.
+2. After an unmount and a fresh checkout, the [second session](../script/history-queries.sh) reads the task, adds the 2026 list and writes a report. It renames the draft with `mv` and deletes `todo` with `rm`. A recursive diff shows what changed, and `cat` reads the deleted task from the previous snapshot.
 
-Both sessions ran on the same day. Codex selected commands over SSH. Each shell ran without Git credentials or external network access. The [host script](../script/wordpress-240.sh) uses `depth=1,cache=true` for current source and a separate full-history mount for notes and past revisions. Only the local copy receives writes. The video shows the host setup last. Its two mount times are from one run.
+The [host](../script/wordpress-240.sh) mounts the GitHub branch read-only at `/wp` with `depth=1` and a persistent cache. A separate full copy of the fork supplies read-only snapshots at `/history` and a writable directory at `/notes`. GitFS pushes notes to a disposable local remote. The public fork stays unchanged.
 
-To replay the commands without a model, run this from the GitFS repository root on Ubuntu 24.04 with GitFS 2.4.0, Git, FUSE 3, tree and util-linux.
+Codex ran both shells over SSH on the same day. To replay their commands without a model, use Ubuntu 24.04 with GitFS 2.4.0, Git, FUSE 3, tree, diffutils and util-linux. From the repository root, run
 
 ```sh
 sudo bash script/wordpress-240.sh </dev/null
 ```
 
-The script needs mount and network namespace privileges. It verifies both pushes and removes the temporary repositories on exit.
+The host needs mount and network namespace privileges. It verifies the lists against the original commits and checks the report and deletion on the local remote before removing the temporary repositories.
 
 ## WordPress on GitHub
 
