@@ -1,0 +1,96 @@
+:root {
+  color-scheme: dark;
+  --text: #f5f5f3;
+  --muted: #a3a4a1;
+  --green: #94df9c;
+  --line: #2a2b29;
+  --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  background: #0c0d0c;
+  color: var(--text);
+  font: 100%/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box }
+body { margin: auto; width: min(74rem, 92%); min-height: 100svh; display: flex; flex-direction: column }
+main { flex: 1 }
+a { text-decoration: none; color: inherit }
+a:hover, [aria-current] { color: var(--green) }
+:focus-visible { outline: 2px solid var(--green); outline-offset: 3px }
+svg { width: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round }
+code, pre { font-family: var(--mono); color: var(--green) }
+header, footer, header a, .actions, .actions a, .brand { display: flex; align-items: center; gap: 1.4rem }
+header, footer { padding-block: 1.35rem; font-size: .9rem; color: var(--muted) }
+header { border-bottom: 1px solid var(--line) }
+footer { border-top: 1px solid var(--line) }
+header a:first-child { gap: .6rem; font-size: 1.25rem; font-weight: 600; color: var(--text) }
+footer span { margin-right: auto }
+header a:last-child { margin: 0 0 0 auto }
+
+.home { display: grid; align-content: center; gap: 2.5rem; padding-block: 3rem }
+.hero { display: grid; grid-template-columns: 1fr 2fr; align-items: center; gap: 3.2rem }
+.brand { gap: .8rem }
+.brand h1 { margin: 0; font-size: 4.5rem; font-weight: 550; line-height: 1; letter-spacing: -.06em }
+.brand a { align-self: flex-start; background: #212220; padding: .18rem .6rem; border-radius: 2rem; font-size: .8125rem; color: #c6c7c3 }
+.brand a:hover { background: #333 }
+.intro p { color: #c1c2bf; text-wrap: pretty; margin: 1.1rem 0 }
+.intro .tagline { color: var(--text); font-size: 1.32rem; font-weight: 500; letter-spacing: -.025em; margin-top: 1.75rem }
+.actions { margin: 1.75rem 0 1rem; gap: .8rem }
+.actions a { padding: .7rem 1.3rem; gap: .55rem; border-radius: 3rem; border: 1px solid #393a38; font-size: .94rem; font-weight: 500 }
+.actions a:first-child { color: #111; background: var(--text); border-color: transparent }
+.actions a:first-child:hover { background: #d7eeda }
+.intro small, .guides { color: var(--muted); font-size: .925rem }
+.desktop {
+  background: #223b30 url(/alpine.webp) center / cover;
+  border-radius: 1rem; min-width: 0; padding: 11% 8% 8%; aspect-ratio: 1.52;
+  display: grid; align-items: center; grid-template-columns: minmax(0, 1fr);
+}
+.example { margin: 0; background: #161818; border-radius: .65rem; padding: 2rem; overflow: auto }
+.example code { color: #dfdfde }
+.example b { color: var(--green) }
+.guides { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2rem; padding-top: 1.7rem; border-top: 1px solid var(--line) }
+.guides svg { color: var(--green); margin-right: .55rem; vertical-align: -.28rem }
+.guides b { color: var(--text); font-size: 1rem; font-weight: 550 }
+.guides b::after { content: ""; display: block; height: .3rem }
+.guides a:hover { color: #ccc }
+.guides a:hover b { color: var(--green) }
+
+.docs { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: 5%; margin-block: 3rem }
+.overview { margin: 3rem auto; width: min(100%, 48rem) }
+aside { position: sticky; top: 2rem; align-self: start; max-height: 90svh; overflow: auto; font-size: .93rem }
+aside a { display: block; padding-block: .3rem }
+aside ul { padding: 0; list-style: none }
+aside ul ul { padding-left: 1rem }
+#TableOfContents { border-top: 1px solid var(--line); margin-top: 1rem; color: var(--muted) }
+article { color: #cbcbc9; max-width: 50rem; overflow-wrap: anywhere }
+article :is(h1,h2,h3) { color: var(--text); letter-spacing: -.035em; line-height: 1.25; scroll-margin-top: 1.5rem }
+article h1 { margin: 0 0 1.5rem; font-size: 2.4rem }
+article h2 { margin-top: 2.5rem }
+article a { text-decoration: underline; text-underline-offset: .2em; color: var(--green) }
+article pre { overflow: auto; background: #161917; padding: 1rem; border-radius: .55rem }
+article code { font-size: .9rem }
+article table { display: block; overflow: auto; border-collapse: collapse; text-align: left }
+th, td { padding: .7rem; border: 1px solid var(--line); vertical-align: top; min-width: 7rem }
+td:last-child { min-width: 16rem }
+@media (min-width: 62.01rem) and (max-height: 49rem) {
+  .home { padding-block: 1.65rem; gap: 1.65rem }
+  .desktop { aspect-ratio: 1.62 }
+  .guides { padding-top: 1.25rem }
+  footer { padding-block: 1rem }
+}
+@media (max-width: 62rem) {
+  .home { width: min(100%, 44rem); margin: auto; gap: 2rem }
+  .hero { grid-template-columns: 100%; gap: 2rem }
+  .intro { max-width: 30rem }
+  .brand h1 { font-size: 3.6rem }
+  .brand img { width: 3.5rem; height: auto }
+  .docs { display: block; margin-block: 2rem }
+  aside { position: static; margin-bottom: 2rem }
+  aside nav:first-child { display: flex; flex-wrap: wrap; gap: 0 1.2rem }
+  #TableOfContents { display: none }
+}
+@media (max-width: 42rem) {
+  .home { padding-block: 2rem }
+  .desktop { padding-inline: 3%; aspect-ratio: auto }
+  .example { padding: 1rem; font-size: .75rem }
+  .guides { grid-template-columns: 1fr; gap: 1.3rem }
+  footer { flex-wrap: wrap; gap: .7rem; font-size: .8125rem }
+}

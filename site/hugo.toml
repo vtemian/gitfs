@@ -1,0 +1,31 @@
+# From the repository root, run `hugo server -s site` to preview or
+# `hugo -s site --panicOnWarning` to write the static site to build/site.
+baseURL = "https://gitfs.md/"
+title = "GitFS"
+publishDir = "../build/site"
+noBuildLock = true
+disableKinds = ["taxonomy", "term", "rss"]
+enableRobotsTXT = true
+
+[params]
+repo = "https://github.com/vtemian/gitfs"
+
+[markup.highlight]
+style = "github-dark"
+
+[[module.mounts]]
+source = "../docs"
+target = "content/docs"
+files = ["*.md"]
+
+[[module.mounts]]
+source = "../docs/assets"
+target = "static"
+
+[[module.mounts]]
+source = "static"
+target = "static"
+
+[[module.mounts]]
+source = "../Cargo.toml"
+target = "data/cargo.toml"

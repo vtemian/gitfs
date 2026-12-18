@@ -1,0 +1,7 @@
+{{- $href := .Destination -}}
+{{- if strings.HasPrefix $href "../" -}}
+  {{- $href = printf "%s/blob/main/%s" site.Params.repo (strings.TrimPrefix "../" $href) -}}
+{{- else if and (not (urls.Parse $href).IsAbs) (strings.HasSuffix (urls.Parse $href).Path ".md") -}}
+  {{- $href = relref .Page $href -}}
+{{- end -}}
+<a href="{{ $href }}">{{ .Text }}</a>

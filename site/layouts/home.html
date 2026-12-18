@@ -1,0 +1,55 @@
+{{ define "main" }}
+{{ $version := printf "v%s" site.Data.cargo.package.version }}
+<main class="home">
+  <div class="hero">
+    <div class="intro">
+      <div class="brand">
+        <img src="/gitfs.svg" alt="" width="68" height="68">
+        <h1>GitFS</h1>
+        <a href="{{ site.Params.repo }}/releases/tag/{{ $version }}">{{ $version }}</a>
+      </div>
+      <p class="tagline">Mount a Git branch as a directory.</p>
+      <p>Edit files in <code>current/</code> and GitFS automatically commits and pushes your changes. Browse past versions in <code>history/</code>.</p>
+      <nav class="actions">
+        <a href="/docs/usage/#installation">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+          Install GitFS
+        </a>
+        <a href="/docs/">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6q-4-3-10-1v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg>
+          Docs
+        </a>
+      </nav>
+      <small>Available for Linux and macOS</small>
+    </div>
+    <div class="desktop">
+      <pre class="example"><code>$ tree -F -L 3 trail
+trail
+├── <b>current/</b>
+│   ├── notes.md
+│   └── gear.txt
+└── <b>history/</b>
+    └── 2026-06-14/
+        ├── 08-15-00-b6758e0c38/
+        └── 09-26-00-9c2f78b731/</code></pre>
+    </div>
+  </div>
+  <nav class="guides" aria-label="Guides">
+    <a href="/docs/usage/#local-example">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6m9 0h7"/></svg>
+      <b>Try a local mount</b>
+      Write a file and see the resulting Git commit.
+    </a>
+    <a href="/docs/how-it-works/#snapshots">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v5h5m-5 0a9 9 0 1 1 .6 7M12 7v5l3 2"/></svg>
+      <b>Browse snapshots</b>
+      Open any commit as a read-only folder.
+    </a>
+    <a href="/docs/usage/#replay-the-linux-kernel-demo">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 8v8m12-8c0 6-12 2-12 8"/></svg>
+      <b>Share notes between agents</b>
+      See two sessions pick up the same task.
+    </a>
+  </nav>
+</main>
+{{ end }}

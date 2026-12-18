@@ -1,0 +1,36 @@
+{{ define "main" }}
+<header>
+  <a href="/"><img src="/gitfs.svg" width="32" height="32" alt="">GitFS</a>
+  <a href="/docs/">Docs</a>
+  <a href="{{ site.Params.repo }}">GitHub</a>
+</header>
+<main class="{{ if .IsSection }}overview{{ else }}docs{{ end }}">
+  {{ if not .IsSection }}
+  <aside>
+    <nav aria-label="Documentation">
+      {{ range slice "/docs/usage" "/docs/arguments" "/docs/how-it-works" }}
+        {{ with site.GetPage . }}
+          <a {{ if eq $ . }}aria-current="page"{{ end }} href="{{ .RelPermalink }}">{{ .Title }}</a>
+        {{ end }}
+      {{ end }}
+    </nav>
+    {{ .TableOfContents }}
+  </aside>
+  {{ end }}
+  <article>
+    <h1>{{ if .IsSection }}GitFS documentation{{ else }}{{ .Title }}{{ end }}</h1>
+    {{ .Content }}
+    {{ if .IsSection }}
+      <h2>Mount a Git repository as a filesystem</h2>
+      <p>After <a href="/docs/usage/#installation">installing GitFS</a>, try a read-only mount of the GitFS repository. Keep the first terminal open while you explore the mount from a second terminal.</p>
+      <pre><code>mkdir demo
+gitfs https://github.com/vtemian/gitfs.git demo \
+  -o ro,foreground=true,allow_root=false</code></pre>
+      <p>Open the latest README and list the dates of earlier commits.</p>
+      <pre><code>cat demo/current/README.md
+ls demo/history/</code></pre>
+      <p>Press Ctrl+C in the first terminal to stop GitFS. To try automatic commits and pushes, use the <a href="/docs/usage/#local-example">writable local example</a>.</p>
+    {{ end }}
+  </article>
+</main>
+{{ end }}

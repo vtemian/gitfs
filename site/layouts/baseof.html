@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {{ $title := printf "%s · GitFS Docs" .Title }}
+  {{ if .IsSection }}{{ $title = "GitFS documentation" }}{{ end }}
+  {{ $description := .Description | default (.Summary | plainify | truncate 155) }}
+  {{ if .IsHome }}
+    {{ $title = "GitFS — Mount a Git repository as a filesystem" }}
+    {{ $description = "Mount a Git branch as a directory on Linux or macOS with FUSE. GitFS automatically commits and pushes changes and lets you browse past versions as folders." }}
+  {{ end }}
+  <title>{{ $title }}</title>
+  <meta name="description" content="{{ $description }}">
+  <meta property="og:title" content="{{ $title }}">
+  <meta property="og:description" content="{{ $description }}">
+  <link rel="canonical" href="{{ .Permalink }}">
+  <link rel="icon" href="/gitfs.svg">
+  <link rel="stylesheet" href="/site.css">
+  {{ block "head" . }}{{ end }}
+</head>
+<body>
+  {{ block "main" . }}{{ end }}
+  <footer>
+    <span>Originally by <a href="https://github.com/presslabs/gitfs">Presslabs</a></span>
+    <a href="{{ site.Params.repo }}/blob/main/LICENSE">Apache 2.0</a>
+    <a href="{{ site.Params.repo }}">GitHub</a>
+  </footer>
+</body>
+</html>
