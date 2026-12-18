@@ -35,6 +35,11 @@
 #demo #create:hover { background: #94df9c30 }
 #files { max-height: 6rem; overflow: auto; flex: none; scrollbar-width: thin }
 #demo .node button { padding-left: calc(2.15rem + var(--depth) * .75rem); min-width: 0; flex: 1 }
+#demo .node .trash { flex: 0 0 1.8rem; padding: 0; justify-content: center; color: #a4aaa9 }
+#demo .node .trash:hover { color: #ffaba9; background: #f04e5926 }
+@media (hover: hover) {
+  .node:not(:hover, :focus-within, :has([aria-pressed=true])) .trash { opacity: 0 }
+}
 .node span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .node button::before { flex: none }
 .directory::before { content: ''; width: .4rem; height: .4rem; border: solid var(--green); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg) }
@@ -117,6 +122,10 @@
 .dialog-actions { justify-content: flex-end }
 #demo .dialog-actions button[type=submit] { background: var(--green); color: #102115 }
 #demo .dialog-actions button[type=submit]:hover { background: #b1f1b9 }
+#demo #deletion button[type=submit] { background: #ffaba9; color: #29100e }
+#demo #deletion button[type=submit]:hover { background: #ffcdcb }
+#delete-path { overflow-wrap: anywhere; color: var(--text) }
+#delete-info { color: #c1c6c3 }
 #entry-error { color: #ffaba9 }
 #entry-error:empty { display: none }
 @container (max-width: 34rem) {
@@ -126,7 +135,8 @@
   #demo #snapshots button { padding-left: .5rem; gap: .4rem; height: 2.1rem }
   #snapshots span, .file::before { display: none }
   #files { max-height: 7rem }
-  #demo .node button { padding-left: calc(.6rem + var(--depth) * .35rem) }
+  #demo .node button { padding-left: calc(.35rem + var(--depth) * .3rem) }
+  #demo .node .trash { flex-basis: 1.6rem }
   #current svg { display: none }
   #folder-view { padding: .5rem }
   .toolbar { padding: .45rem .6rem }

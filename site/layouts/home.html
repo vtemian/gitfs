@@ -67,6 +67,11 @@ trail
               </button>
             </div>
             <div id="files"></div>
+            <template id="trash">
+              <button class="trash">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7"/></svg>
+              </button>
+            </template>
             <button id="history" class="folder" title="Open the previous version · ↑↓ to browse">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z"/></svg>history/
             </button>
@@ -119,6 +124,17 @@ trail
             <div class="dialog-actions">
               <button id="cancel-create" type="button">Cancel</button>
               <button type="submit">Create</button>
+            </div>
+          </form>
+        </dialog>
+        <dialog id="deletion" aria-labelledby="delete-title" aria-describedby="delete-path delete-info">
+          <form>
+            <h2 id="delete-title"></h2>
+            <code id="delete-path"></code>
+            <div id="delete-info"></div>
+            <div class="dialog-actions">
+              <button id="cancel-delete" type="button" autofocus>Cancel</button>
+              <button type="submit">Delete</button>
             </div>
           </form>
         </dialog>

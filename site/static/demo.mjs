@@ -7,6 +7,7 @@ const files = find('#files');
 const expanded = new Set();
 const folderView = find('#folder-view');
 const creation = find('#creation');
+const deletion = find('#deletion');
 const editor = find('#editor');
 const save = find('#save');
 const roll = find('#roll');
@@ -66,7 +67,11 @@ function renderFiles() {
         openPath(path, !expanded.has(path));
         files.querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
       };
-      row.append(button);
+      const remove = find('#trash').content.firstElementChild.cloneNode(true);
+      remove.title = 'Delete ' + path;
+      remove.setAttribute('aria-label', remove.title);
+      remove.onclick = () => confirmRemoval(path);
+      row.append(button, remove);
       files.append(row);
       if (folder && expanded.has(path)) append(path, depth + 1);
     }
@@ -271,7 +276,7 @@ save.onclick = () => {
   editor.focus({ preventScroll: true });
 };
 demo.onkeydown = event => {
-  if (creation.open || event.isComposing || event.altKey || event.shiftKey) return;
+  if (creation.open || deletion.open || event.isComposing || event.altKey || event.shiftKey) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
     event.preventDefault();
     saver.flush();
@@ -327,6 +332,32 @@ find('#creation form').onsubmit = event => {
   saved(head, folderType.checked ? 'Created folder' : 'Created file');
   (folderType.checked ? find('#new-file') : editor).focus({ preventScroll: true });
 };
+
+function confirmRemoval(path) {
+  saver.flush();
+  const folder = isFolder(path);
+  const contains = candidate => candidate === path || candidate.startsWith(path + '/');
+  const count = Object.keys(book.log[0].tree).filter(contains).length - 1;
+  find('#delete-title').textContent = folder ? 'Delete folder?' : 'Delete file?';
+  find('#delete-path').textContent = 'current/' + path + (folder ? '/' : '');
+  find('#delete-info').textContent = (count ? 'This also removes ' + count + (count === 1 ? ' item. ' : ' items. ') : '')
+    + 'Earlier versions stay in history/.';
+  find('#deletion form').onsubmit = event => {
+    event.preventDefault();
+    deletion.close();
+    const head = book.remove(path);
+    for (const dir of expanded) {
+      if (contains(dir)) expanded.delete(dir);
+    }
+    openPath(contains(file) ? parentOf(path) : file);
+    historyPath = path;
+    saved(head, folder ? 'Deleted folder' : 'Deleted file');
+    (files.querySelector('[aria-pressed=true]') ?? find('#current')).focus({ preventScroll: true });
+  };
+  deletion.showModal();
+}
+find('#cancel-delete').onclick = () => deletion.close();
+
 find('#current').onclick = () => openPath(timeline.hidden ? '' : file);
 find('#history').onclick = () => {
   saver.flush();
