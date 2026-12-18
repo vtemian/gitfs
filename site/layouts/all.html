@@ -8,7 +8,7 @@
   {{ if not .IsSection }}
   <aside>
     <nav aria-label="Documentation">
-      {{ range slice "/docs/usage" "/docs/arguments" "/docs/how-it-works" }}
+      {{ range slice "/docs/usage" "/docs/arguments" "/docs/how-it-works" "/docs/benchmarks" }}
         {{ with site.GetPage . }}
           <a {{ if eq $ . }}aria-current="page"{{ end }} href="{{ .RelPermalink }}">{{ .Title }}</a>
         {{ end }}
@@ -17,7 +17,7 @@
     {{ .TableOfContents }}
   </aside>
   {{ end }}
-  <article>
+  <article{{ if eq .RelPermalink "/docs/benchmarks/" }} class="results"{{ end }}>
     <h1>{{ if .IsSection }}GitFS documentation{{ else }}{{ .Title }}{{ end }}</h1>
     {{ .Content }}
     {{ if .IsSection }}

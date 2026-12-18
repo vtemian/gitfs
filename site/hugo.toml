@@ -19,6 +19,10 @@ target = "content/docs"
 files = ["*.md"]
 
 [[module.mounts]]
+source = "../benchmarks/writable"
+target = "content/docs/benchmarks"
+
+[[module.mounts]]
 source = "../docs/assets"
 target = "static"
 

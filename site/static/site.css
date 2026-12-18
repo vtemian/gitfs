@@ -52,6 +52,21 @@ header a:last-child { margin: 0 0 0 auto }
 .guides b::after { content: ""; display: block; height: .3rem }
 .guides a:hover { color: #ccc }
 .guides a:hover b { color: var(--green) }
+.benchmarks {
+  display: grid; grid-template-columns: 1fr 2fr; column-gap: 2rem;
+  padding-top: 1.7rem; border-top: 1px solid var(--line); font-size: .925rem; color: var(--muted)
+}
+.benchmarks h2, .benchmarks p { margin: 0 }
+.benchmarks h2 { font-size: 1rem; font-weight: 550; color: var(--text) }
+.benchmarks div { grid-column: 2; grid-row: 1 / 3; max-width: 46rem }
+.benchmarks strong { color: var(--text); font-weight: 550 }
+.benchmarks a { color: var(--green); width: fit-content }
+.benchmarks a:hover { text-decoration: underline }
+.results table { font-size: .9rem; font-variant-numeric: tabular-nums; overflow-wrap: normal }
+.results table :is(th,td) { min-width: 0; border-width: 0 0 1px }
+.results :is(th,td):first-child { width: 100%; min-width: 10rem }
+.results :is(th,td):not(:first-child) { white-space: nowrap; text-align: right }
+.results th { color: var(--text) }
 
 .docs { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: 5%; margin-block: 3rem }
 .overview { margin: 3rem auto; width: min(100%, 48rem) }
@@ -88,6 +103,13 @@ td:last-child { min-width: 16rem }
   #TableOfContents { display: none }
 }
 @media (max-width: 42rem) {
+  .benchmarks { display: flex; flex-direction: column; gap: .6rem }
+  .results :is(thead,tbody) { display: block }
+  .results tr { display: grid; grid-template-columns: 1fr 1fr .73fr; column-gap: .85rem; border-bottom: 1px solid var(--line) }
+  .results table tr :is(th,td) { border: 0; padding: .5rem 0; font-size: .8rem }
+  .results table tr > :first-child { grid-column: 1 / -1; color: var(--text); font-weight: 550; padding-bottom: 0; font-size: .9rem }
+  .results table tr > :not(:first-child) { white-space: normal; text-align: left }
+  .results table tr > :last-child { text-align: right }
   .home { padding-block: 2rem }
   .desktop { padding-inline: 3%; aspect-ratio: auto }
   .example { padding: 1rem; font-size: .75rem }

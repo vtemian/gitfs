@@ -92,5 +92,12 @@ trail
       See two sessions pick up the same task.
     </a>
   </nav>
+  {{ with site.GetPage "/docs/benchmarks" }}
+    <section class="benchmarks" aria-labelledby="benchmarks">
+      <h2 id="benchmarks">{{ .Title }}</h2>
+      <div>{{ .Summary }}</div>
+      <a href="{{ .RelPermalink }}">Results and methodology <span aria-hidden="true">→</span></a>
+    </section>
+  {{ end }}
 </main>
 {{ end }}
