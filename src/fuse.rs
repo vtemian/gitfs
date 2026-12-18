@@ -191,15 +191,19 @@ extern "C" fn init(_conn: Buffer, #[cfg(target_os = "linux")] cfg: Buffer) -> Bu
     let mount = unsafe { (*fuse_get_context()).private_data.cast::<Mount>() };
     let m = unsafe { &*mount };
     #[cfg(target_os = "linux")]
-    if let Some(entries) = &m.entries
-        && let Ok(mut fs) = m.state.lock()
-    {
-        let reuse =
-            cfg!(target_endian = "little") && fs.config.read_only() && fs.invalidate.is_some();
-        unsafe { entries.init(_conn, cfg, reuse.then(|| fs.config.attribute_timeout())) };
-        fs.keep_pages = reuse && entries.enabled() && !entries.zero_open();
-        if entries.zero_open() && fs.config.lfs.enabled {
-            fs.enable_probe_reuse();
+    if let Ok(mut fs) = m.state.lock() {
+        if let Some(entries) = &m.entries {
+            let reuse =
+                cfg!(target_endian = "little") && fs.config.read_only() && fs.invalidate.is_some();
+            unsafe { entries.init(_conn, cfg, reuse.then(|| fs.config.attribute_timeout())) };
+            fs.keep_pages = reuse && entries.enabled() && !entries.zero_open();
+            if entries.zero_open() && fs.config.lfs.enabled {
+                fs.enable_probe_reuse();
+            }
+        } else if !fs.config.read_only() && !fs.config.attribute_timeout().is_zero() {
+            // Without the reply filter, hard-link aliases could retain stale sizes.
+            unsafe { linux::Entries::disable_attributes(cfg) };
+            log::warn!("libfuse custom I/O unavailable, disabling writable metadata caching");
         }
     }
     let _ = m.worker.set(Worker::start(m.state.clone()));

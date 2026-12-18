@@ -33,10 +33,15 @@ impl Api {
         })
     }
 
-    pub(super) fn install(self, session: Buffer, can_stop: bool) -> Option<Arc<Entries>> {
+    pub(super) fn install(
+        self,
+        session: Buffer,
+        can_stop: bool,
+        writable: bool,
+    ) -> Option<Arc<Entries>> {
         let io = Io {
             writev,
-            read,
+            read: if writable { read_request } else { read },
             splice_receive: None,
             splice_send: None,
         };
@@ -57,10 +62,37 @@ impl Api {
 
 thread_local! {
     static NODE: Cell<Option<u64>> = const { Cell::new(None) };
+    // libfuse's high-level dispatcher reads and replies on the same thread.
+    // Match the request ID too. READ data can have the same size as metadata.
+    static REQUEST: Cell<Option<(u64, u32, u64)>> = const { Cell::new(None) };
 }
+
+const LOOKUP: u32 = 1;
+const GETATTR: u32 = 3;
+const SETATTR: u32 = 4;
+const LINK: u32 = 13;
+const FUSE_NOTIFY_INVAL_INODE: i32 = 2;
 
 unsafe extern "C" fn read(fd: c_int, buf: Buffer, len: usize, _: Buffer) -> isize {
     unsafe { libc::read(fd, buf, len) }
+}
+
+unsafe extern "C" fn read_request(fd: c_int, buf: Buffer, len: usize, _: Buffer) -> isize {
+    let n = unsafe { libc::read(fd, buf, len) };
+    // linux/fuse.h: 40-byte fuse_in_header, then fuse_link_in.oldnodeid.
+    REQUEST.set(if n >= 40 {
+        let header = unsafe { buf.cast::<Header>().read_unaligned() };
+        let opcode = header.code as u32;
+        let source = if opcode == LINK && n >= 48 {
+            unsafe { buf.byte_add(40).cast::<u64>().read_unaligned() }
+        } else {
+            0
+        };
+        Some((header.unique, opcode, source))
+    } else {
+        None
+    });
+    n
 }
 
 #[repr(C)]
@@ -71,18 +103,89 @@ struct Header {
     unique: u64,
 }
 
+// libfuse assigns distinct FUSE node IDs to hard links. Linux invalidates
+// writes only on the name used by the writer. Keep name caching, but never
+// retain attributes for an inode that can change via another name.
+// Safety: body must point to a readable libfuse reply for its full length.
+unsafe fn alias_reply(h: Header, body: &libc::iovec) -> Option<([u8; 128], u64)> {
+    let (id, opcode, source) = REQUEST.get()?;
+    if h.unique != id || id == 0 || h.code != 0 || h.len as usize != 16 + body.iov_len {
+        return None;
+    }
+    // Offsets of fuse_attr, attr_valid and attr_valid_nsec in linux/fuse.h.
+    let (attr, seconds, nanos) = match (opcode, body.iov_len) {
+        (LOOKUP | LINK, 128) => (40, 24, 36),   // fuse_entry_out
+        (GETATTR | SETATTR, 104) => (16, 0, 8), // fuse_attr_out
+        _ => return None,
+    };
+    let field = |offset: usize| unsafe {
+        body.iov_base
+            .byte_add(attr + offset)
+            .cast::<u32>()
+            .read_unaligned()
+    };
+    if field(64) <= 1 || field(60) & libc::S_IFMT == libc::S_IFDIR {
+        return None;
+    }
+    let mut copy = [0; 128];
+    unsafe {
+        ptr::copy_nonoverlapping(body.iov_base.cast(), copy.as_mut_ptr(), body.iov_len);
+    }
+    copy[seconds..seconds + 8].fill(0);
+    copy[nanos..nanos + 4].fill(0);
+    Some((copy, source))
+}
+
 unsafe extern "C" fn writev(fd: c_int, iov: *mut libc::iovec, count: c_int, _: Buffer) -> isize {
     // linux/fuse.h: fuse_out_header, fuse_notify_inval_inode_out.
-    // Forward every message unchanged, including unfamiliar layouts.
     if count == 2 {
         let [header, body] = unsafe { &*iov.cast::<[libc::iovec; 2]>() };
-        if header.iov_len == size_of::<Header>() && body.iov_len == 24 {
+        if header.iov_len == size_of::<Header>() {
             let h = unsafe { header.iov_base.cast::<Header>().read_unaligned() };
-            const FUSE_NOTIFY_INVAL_INODE: i32 = 2;
-            if h.unique == 0 && h.code == FUSE_NOTIFY_INVAL_INODE && h.len == 40 {
+            if h.unique == 0
+                && h.code == FUSE_NOTIFY_INVAL_INODE
+                && h.len == 40
+                && body.iov_len == 24
+            {
                 NODE.set(Some(unsafe {
                     body.iov_base.cast::<u64>().read_unaligned()
                 }));
+            } else if let Some((mut bytes, source)) = unsafe { alias_reply(h, body) } {
+                if source != 0 {
+                    // The first LINK turns a cached single-link file into
+                    // an alias. Negative offset expires attributes only,
+                    // without flushing pages under a directory operation.
+                    let mut msg = Header {
+                        len: 40,
+                        code: FUSE_NOTIFY_INVAL_INODE,
+                        unique: 0,
+                    };
+                    let mut data = [source, u64::MAX, 0];
+                    let notification = [
+                        libc::iovec {
+                            iov_base: ptr::from_mut(&mut msg).cast(),
+                            iov_len: 16,
+                        },
+                        libc::iovec {
+                            iov_base: data.as_mut_ptr().cast(),
+                            iov_len: 24,
+                        },
+                    ];
+                    if unsafe { libc::writev(fd, notification.as_ptr(), 2) } < 0 {
+                        log::warn!(
+                            "hard link invalidation failed: {}",
+                            io::Error::last_os_error()
+                        );
+                    }
+                }
+                let reply = [
+                    *header,
+                    libc::iovec {
+                        iov_base: bytes.as_mut_ptr().cast(),
+                        iov_len: body.iov_len,
+                    },
+                ];
+                return unsafe { libc::writev(fd, reply.as_ptr(), 2) };
             }
         }
     }
@@ -114,6 +217,10 @@ pub(crate) struct Entries {
 }
 
 impl Entries {
+    pub(crate) unsafe fn disable_attributes(cfg: Buffer) {
+        unsafe { (*cfg.cast::<Options>()).attr_timeout = 0. };
+    }
+
     pub(crate) unsafe fn init(
         &self,
         conn: Buffer,
@@ -230,6 +337,45 @@ mod tests {
             assert_eq!(entries.enabled(), expected > 0.);
             assert_eq!(entries.zero_open(), zero_open);
         }
+    }
+
+    #[test]
+    fn hard_link_ttl_filter_only_touches_corresponding_metadata_replies() {
+        for (opcode, size, attr, seconds, nanos) in [
+            (LOOKUP, 128, 40, 24, 36),
+            (LINK, 128, 40, 24, 36),
+            (GETATTR, 104, 16, 0, 8),
+            (SETATTR, 104, 16, 0, 8),
+        ] {
+            let h = Header {
+                unique: 11,
+                code: 0,
+                len: size + 16,
+            };
+            let mut data = [1u8; 128];
+            let body = libc::iovec {
+                iov_base: data.as_mut_ptr().cast(),
+                iov_len: size as usize,
+            };
+            data[attr + 60..attr + 64].copy_from_slice(&libc::S_IFREG.to_ne_bytes());
+            data[attr + 64..attr + 68].copy_from_slice(&2u32.to_ne_bytes());
+            for (id, op) in [(12, opcode), (11, 15 /* READ */)] {
+                REQUEST.set(Some((id, op, 0)));
+                assert!(unsafe { alias_reply(h, &body) }.is_none());
+            }
+            REQUEST.set(Some((11, opcode, 0)));
+            let (reply, _) = unsafe { alias_reply(h, &body) }.unwrap();
+            let mut expected = data;
+            expected[seconds..seconds + 8].fill(0);
+            expected[nanos..nanos + 4].fill(0);
+            assert_eq!(reply[..body.iov_len], expected[..body.iov_len]);
+            data[attr + 60..attr + 64].copy_from_slice(&libc::S_IFDIR.to_ne_bytes());
+            assert!(unsafe { alias_reply(h, &body) }.is_none());
+            data[attr + 60..attr + 64].copy_from_slice(&libc::S_IFREG.to_ne_bytes());
+            data[attr + 64..attr + 68].copy_from_slice(&1u32.to_ne_bytes());
+            assert!(unsafe { alias_reply(h, &body) }.is_none());
+        }
+        REQUEST.set(None);
     }
 
     #[test]

@@ -266,6 +266,28 @@ fn checkout_expires_raw_names_and_both_sides_of_directory_rename() {
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires permission to mount a FUSE filesystem"]
+fn cached_hard_links_observe_writes_through_either_name() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let project = seeded_project();
+    let mut m = Mounted::start_with_options(&project, &["-o", "metadata_timeout=1"]);
+    let src = m.mount.join("current/seed");
+    let dst = m.mount.join("current/second");
+    m.until(|| src.is_file());
+    fs::hard_link(&src, &dst).unwrap();
+    assert_eq!(fs::metadata(&src).unwrap().nlink(), 2);
+    assert_eq!(fs::metadata(&dst).unwrap().len(), 6);
+    fs::write(&src, "changed").unwrap();
+    assert_eq!(fs::metadata(&dst).unwrap().len(), 7);
+    fs::set_permissions(&dst, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_ne!(fs::metadata(&src).unwrap().mode() & 0o111, 0);
+    fs::remove_file(&dst).unwrap();
+    assert_eq!(fs::metadata(&src).unwrap().nlink(), 1);
+    m.finish();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
 fn local_commit_refreshes_cached_history_day_before_sync_returns() {
     use std::os::unix::fs::MetadataExt;
     let project = seeded_project();

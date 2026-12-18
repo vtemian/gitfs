@@ -108,7 +108,9 @@ impl Api {
                         loop_thread: libc::pthread_self(),
                     })));
                     if !cfg.attribute_timeout().is_zero() {
-                        mount.entries = self.entries.and_then(|api| api.install(session, can_stop));
+                        mount.entries = self
+                            .entries
+                            .and_then(|api| api.install(session, can_stop, !cfg.read_only()));
                     }
                     let notify =
                         notifier(active.clone(), self.invalidate, cfg, mount.entries.clone());
