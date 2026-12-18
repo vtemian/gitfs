@@ -1,5 +1,7 @@
 # GitFS on Linux FUSE
 
+[Writable metadata caching on WordPress](benchmarks/writable/index.md) compares development build `351d1c5` with GitFS 2.4.0 and Python 1.0.0 in separate paired runs. The median for 1,024 metadata checks fell from 459.81 ms on 2.4.0 to 75.94 ms on the development build. The [original WordPress comparison](#wordpress-on-bastion) below retains the 2.0.1 results.
+
 [Shallow mounts and checkout reuse on Bastion](benchmarks/mounts.md) compares the development build with 2.2.0 over GitHub HTTPS and a local copy of the WordPress fork. The earlier benchmarks below cover GitFS 2.0.1 and Python.
 
 [Agent memory on Bastion](benchmarks/memory/README.md) compares GitFS 2.2.0 with a periodic Git script for handoffs, recovery, conflicts and retrieval. The [small-file investigation](benchmarks/memory/reads.md) traces the 42× scan gap. Follow-up experiments measured [inode invalidation](benchmarks/memory/invalidation.md) and [directory entry expiry](benchmarks/memory/entries.md).
