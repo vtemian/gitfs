@@ -23,13 +23,22 @@
 .branch { display: flex; align-items: center; gap: .45rem }
 #hint { margin-left: auto; font-family: system-ui, sans-serif; color: var(--green) }
 .panes { display: grid; grid-template: minmax(0, 1fr) / 35% minmax(0, 1fr); height: 15.7rem }
-.tree { padding: .6rem; border-right: var(--edge); display: flex; flex-direction: column; color: #c9ccce }
+.tree { min-width: 0; padding: .6rem; border-right: var(--edge); display: flex; flex-direction: column; color: #c9ccce }
 #demo .tree button { gap: .55rem; padding-left: .6rem; width: 100%; height: 2rem; flex-shrink: 0 }
 .tree .folder { font-weight: 600; color: white }
 .folder svg { stroke: none; fill: #93dca5 }
 #history { margin-top: .5rem }
 #history svg { fill: #ecc381 }
-#demo .tree .file { padding-left: 2.15rem }
+.root, .node { display: flex; align-items: center }
+#demo #current { flex: 1 }
+#demo #create { width: 1.8rem; height: 1.8rem; padding: 0; justify-content: center; color: var(--green); background: #94df9c13 }
+#demo #create:hover { background: #94df9c30 }
+#files { max-height: 6rem; overflow: auto; flex: none; scrollbar-width: thin }
+#demo .node button { padding-left: calc(2.15rem + var(--depth) * .75rem); min-width: 0; flex: 1 }
+.node span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.node button::before { flex: none }
+.directory::before { content: ''; width: .4rem; height: .4rem; border: solid var(--green); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg) }
+.directory[aria-expanded=true]::before { transform: rotate(45deg) }
 .file::before { content: ''; width: .62rem; height: .8rem; border-radius: 2px; border: 1px solid; opacity: .8; background: linear-gradient(45deg, transparent 70%, currentColor 70%) }
 .file[data-dirty]::after { content: ''; width: .4rem; height: .4rem; background: #ecc381; border-radius: 50% }
 #demo button[aria-pressed=true] { color: #acf5bd; background: #94df9c1a }
@@ -54,7 +63,9 @@
 #history-path { display: flex; align-items: center; margin-right: .4rem }
 #archive { min-width: 0; color: var(--text); background: #1c1e20; border: 0; border-radius: .3rem; padding: .3rem 0; font: inherit; text-overflow: ellipsis; cursor: pointer }
 #archive:hover { background: #34373a }
-#path b { font-weight: 500; color: var(--text) }
+#path { display: flex; margin-right: .25rem }
+#path span, #path b { overflow: hidden; text-overflow: ellipsis }
+#path b { flex: none; max-width: 100%; font-weight: 500; color: var(--text) }
 #demo .toolbar button { font: 550 .875rem/1.4 system-ui, sans-serif; padding: .35rem .85rem; background: var(--green); color: #102115; white-space: pre }
 #demo .toolbar button:enabled:hover { background: #b1f1b9 }
 #demo .toolbar button:active { transform: translateY(1px) }
@@ -82,13 +93,42 @@
 #diff .remove { background: #f04e5926 }
 #diff .add { background: #39cb7124 }
 #demo:has(#views:not([hidden])) #hint { color: #c5c7cb }
+#folder-view { overflow: auto; padding: .85rem 1rem; color: #afb7b4 }
+#listing { margin-bottom: .75rem }
+#demo #listing button { padding: .25rem; overflow-wrap: anywhere; text-align: left }
+#folder-view > div:last-child, .dialog-actions, .kinds { display: flex; gap: .5rem; flex-wrap: wrap }
+#demo #folder-view > div:last-child button, #demo dialog button {
+  padding: .4rem .65rem; font: 550 .85rem/1.5 system-ui, sans-serif; background: #ffffff10; color: var(--text)
+}
+#demo #folder-view button:enabled:hover, #demo dialog button:hover { background: #ffffff20 }
+#demo dialog {
+  width: min(22rem, 92vw); border-radius: .8rem; padding: 1.25rem; color: var(--text);
+  border: 1px solid #ffffff30; background: #191b1d; box-shadow: 0 1rem 3rem #0008; font: .9rem/1.5 system-ui, sans-serif
+}
+#demo dialog::backdrop { background: #05070999 }
+#demo dialog form { display: grid; gap: .9rem; grid-template-columns: minmax(0, 1fr) }
+#demo dialog h2 { font-size: 1.125rem; margin: 0 }
+#demo dialog input[type=text], #destination {
+  display: block; width: 100%; padding: .5rem; margin-top: .3rem; border-radius: .35rem;
+  background: #101213; color: white; border: 1px solid #ffffff26; font: 1rem/1.4 var(--mono)
+}
+.kinds label { display: flex; align-items: center; gap: .3rem; cursor: pointer; margin-right: .75rem }
+.kinds input { margin: 0; accent-color: var(--green) }
+.dialog-actions { justify-content: flex-end }
+#demo .dialog-actions button[type=submit] { background: var(--green); color: #102115 }
+#demo .dialog-actions button[type=submit]:hover { background: #b1f1b9 }
+#entry-error { color: #ffaba9 }
+#entry-error:empty { display: none }
 @container (max-width: 34rem) {
   .panes { grid-template-columns: 7.3rem minmax(0, 1fr); height: 18rem }
   .tree { padding: .6rem .25rem; font-size: .8rem }
   #demo .tree button { gap: .35rem; padding-left: .3rem; height: 2.5rem }
   #demo #snapshots button { padding-left: .5rem; gap: .4rem; height: 2.1rem }
   #snapshots span, .file::before { display: none }
-  #demo .tree .file { padding-left: 1.6rem }
+  #files { max-height: 7rem }
+  #demo .node button { padding-left: calc(.6rem + var(--depth) * .35rem) }
+  #current svg { display: none }
+  #folder-view { padding: .5rem }
   .toolbar { padding: .45rem .6rem }
   #demo .toolbar button { padding: .45rem .65rem }
   #demo #roll { padding-inline: .5rem }

@@ -58,11 +58,15 @@ trail
         </div>
         <div class="panes">
           <nav class="tree" aria-label="Demo files and snapshots">
-            <button id="current" class="folder" title="Open current/ (Esc)" aria-keyshortcuts="Escape">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z"/></svg>current/
-            </button>
-            <button class="file" aria-pressed="true">notes.md</button>
-            <button class="file" aria-pressed="false">gear.md</button>
+            <div class="root">
+              <button id="current" class="folder" title="Open current/ (Esc)" aria-keyshortcuts="Escape">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z"/></svg>current/
+              </button>
+              <button id="create" title="New file or folder" aria-label="New file or folder">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+              </button>
+            </div>
+            <div id="files"></div>
             <button id="history" class="folder" title="Open the previous version · ↑↓ to browse">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z"/></svg>history/
             </button>
@@ -85,6 +89,10 @@ trail
                 <button id="original" aria-pressed="false">File</button>
               </div>
             </div>
+            <div id="folder-view" hidden>
+              <div id="listing"></div>
+              <div><button id="new-file">New file</button><button id="new-folder">New folder</button></div>
+            </div>
             <textarea id="editor" spellcheck="false" autocapitalize="off" autocomplete="off"
                       autocorrect="off" aria-describedby="hint"></textarea>
             <div id="diff" role="region" aria-label="Changes from this snapshot to current/"
@@ -98,6 +106,22 @@ trail
           </div>
           <span role="status" id="hint"></span>
         </div>
+        <dialog id="creation" aria-labelledby="create-title">
+          <form>
+            <h2 id="create-title">New file or folder</h2>
+            <div class="kinds">
+              <label><input id="file-type" type="radio" name="kind" checked>File</label>
+              <label><input id="folder-type" type="radio" name="kind">Folder</label>
+            </div>
+            <label>Name<input id="entry-name" type="text" autofocus autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+            <label>Location<select id="destination"></select></label>
+            <div id="entry-error" role="alert"></div>
+            <div class="dialog-actions">
+              <button id="cancel-create" type="button">Cancel</button>
+              <button type="submit">Create</button>
+            </div>
+          </form>
+        </dialog>
       </section>
     </div>
   </div>

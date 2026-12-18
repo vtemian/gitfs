@@ -1,9 +1,12 @@
-import { autosave, notebook, readPath } from './notebook.mjs';
+import { autosave, children, entry, notebook, parentOf, readPath } from './notebook.mjs';
 import { lineDiff } from './diff.mjs';
 
 const demo = document.querySelector('#demo');
 const find = selector => demo.querySelector(selector);
-const files = demo.querySelectorAll('.file');
+const files = find('#files');
+const expanded = new Set();
+const folderView = find('#folder-view');
+const creation = find('#creation');
 const editor = find('#editor');
 const save = find('#save');
 const roll = find('#roll');
@@ -18,17 +21,64 @@ const archive = find('#archive');
 let book, file, saver, historyPath;
 
 function updateEditorState() {
-  for (const button of files) {
-    button.toggleAttribute('data-dirty', saver.dirty && button.textContent === file);
+  for (const button of files.querySelectorAll('[data-path]')) {
+    button.toggleAttribute('data-dirty', saver.dirty && button.dataset.path === file);
   }
   save.disabled = !saver.dirty;
   status.textContent = saver.dirty ? 'Saving…' : 'Edit or roll the dice · Autosave on';
 }
 
+function isFolder(path) {
+  return path === '' || entry(book.log[0].tree, path) === null;
+}
+
+function openPath(path, expand = true) {
+  saver.flush();
+  file = path;
+  for (let parent = parentOf(path); parent; parent = parentOf(parent)) expanded.add(parent);
+  if (isFolder(path)) {
+    if (expand) expanded.add(path);
+    else expanded.delete(path);
+  }
+  renderFiles();
+  show();
+  files.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
+}
+
+function renderFiles() {
+  const tree = book.log[0].tree;
+  files.replaceChildren();
+  function append(parent, depth) {
+    for (const path of children(tree, parent)) {
+      const folder = isFolder(path);
+      const row = document.createElement('div');
+      row.className = 'node';
+      row.style.setProperty('--depth', Math.min(3, depth));
+      const button = document.createElement('button');
+      button.dataset.path = path;
+      button.className = folder ? 'directory' : 'file';
+      button.title = 'current/' + path;
+      const name = document.createElement('span');
+      name.textContent = path.split('/').at(-1) + (folder ? '/' : '');
+      button.append(name);
+      if (folder) button.setAttribute('aria-expanded', expanded.has(path));
+      button.onclick = () => {
+        openPath(path, !expanded.has(path));
+        files.querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
+      };
+      row.append(button);
+      files.append(row);
+      if (folder && expanded.has(path)) append(path, depth + 1);
+    }
+  }
+  append('', 0);
+}
+
 function show(snapshot, compare = true) {
   if (!snapshot) historyPath = file;
-  for (const button of files) {
-    button.setAttribute('aria-pressed', !snapshot && button.textContent === file);
+  const folder = isFolder(file);
+  for (const button of files.querySelectorAll('[data-path]')) {
+    button.setAttribute('aria-pressed', !snapshot && button.dataset.path === file);
   }
   for (const button of snapshots.children) {
     button.setAttribute('aria-pressed', snapshot?.id === button.dataset.id);
@@ -36,22 +86,37 @@ function show(snapshot, compare = true) {
   const path = find('#path');
   path.hidden = !!snapshot;
   find('#history-path').hidden = !snapshot;
-  find('#path b').textContent = file;
+  const parent = parentOf(file);
+  find('#path span').textContent = file ? 'current/' + (parent ? parent + '/' : '') : '';
+  find('#path b').textContent = file ? file.split('/').at(-1) + (folder ? '/' : '') : 'current/';
   const selected = snapshots.querySelector('[aria-pressed=true]');
   path.title = path.textContent;
   editor.setAttribute('aria-label', path.textContent);
-  editor.readOnly = !!snapshot;
-  editor.placeholder = '';
+  editor.readOnly = !!snapshot || folder;
+  editor.placeholder = 'Start typing…';
   editor.value = readPath(book.log[0].tree, file) ?? '';
   editor.scrollTop = 0;
-  save.hidden = !!snapshot;
-  roll.hidden = !!snapshot;
+  save.hidden = !!snapshot || folder;
+  roll.hidden = !!snapshot || folder;
   timeline.hidden = !snapshot;
   find('#caption').hidden = !!snapshot;
   find('#views').hidden = !snapshot;
   diff.hidden = true;
-  editor.hidden = false;
+  editor.hidden = folder;
+  folderView.hidden = !!snapshot || !folder;
   updateEditorState();
+  if (!folderView.hidden) {
+    const listing = find('#listing');
+    listing.replaceChildren();
+    for (const child of children(book.log[0].tree, file)) {
+      const button = document.createElement('button');
+      button.textContent = child.split('/').at(-1) + (isFolder(child) ? '/' : '');
+      button.onclick = () => openPath(child);
+      listing.append(button);
+    }
+    if (!listing.childElementCount) listing.textContent = 'Empty folder';
+    status.textContent = '';
+  }
   if (snapshot) {
     const position = book.positionOf(snapshot);
     slider.max = book.log.length;
@@ -65,8 +130,9 @@ function show(snapshot, compare = true) {
     archive.replaceChildren();
     for (const name of paths) {
       const source = Object.hasOwn(snapshot.tree, name) ? snapshot.tree : now;
-      const label = name ? name + (source[name] === null ? '/' : '') : './';
-      archive.add(new Option(label, name));
+      const leaf = name ? name.split('/').at(-1) + (source[name] === null ? '/' : '') : './';
+      const directory = parentOf(name);
+      archive.add(new Option(directory ? leaf + ' (' + directory + '/)' : leaf, name));
     }
     archive.value = historyPath;
     archive.onchange = () => {
@@ -144,6 +210,7 @@ function addSnapshot(snapshot) {
 
 function queueEdit(event) {
   if (event.isComposing || editor.readOnly) return;
+  historyPath = file;
   saver.edit(file, editor.value);
   updateEditorState();
 }
@@ -164,13 +231,13 @@ snapshots.onpointerdown = () => {
   window.addEventListener('pointercancel', release);
 };
 
-function saved(head) {
+function saved(head, message = 'Saved to history/') {
   updateEditorState();
   snapshots.firstChild?.classList.remove('fresh');
   addSnapshot(head);
   snapshots.scrollTop = 0;
   snapshots.firstChild.className = 'fresh';
-  status.textContent = 'Saved to history/ · ' + head.id.slice(0, 7);
+  status.textContent = message + ' · ' + head.id.slice(0, 7);
 }
 
 function drawDie(face) {
@@ -184,6 +251,7 @@ function drawDie(face) {
 
 roll.onclick = () => {
   saver.flush();
+  historyPath = file;
   const { head, face } = book.roll(file);
   editor.value = head.tree[file];
   editor.scrollTop = editor.scrollHeight;
@@ -203,7 +271,7 @@ save.onclick = () => {
   editor.focus({ preventScroll: true });
 };
 demo.onkeydown = event => {
-  if (event.isComposing || event.altKey || event.shiftKey) return;
+  if (creation.open || event.isComposing || event.altKey || event.shiftKey) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
     event.preventDefault();
     saver.flush();
@@ -212,7 +280,7 @@ demo.onkeydown = event => {
   if (event.key === 'Escape') {
     event.preventDefault();
     show();
-    editor.focus();
+    (editor.hidden ? find('#current') : editor).focus();
   } else if (snapshots.contains(event.target) || event.target === find('#history')) {
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     event.preventDefault();
@@ -220,14 +288,46 @@ demo.onkeydown = event => {
     snapshots.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
   }
 };
-for (const button of files) {
-  button.onclick = () => {
-    saver.flush();
-    file = button.textContent;
-    show();
-  };
+const input = find('#entry-name');
+const destination = find('#destination');
+const folderType = find('#folder-type');
+const error = find('#entry-error');
+function createInFolder(folder) {
+  saver.flush();
+  destination.replaceChildren(new Option('current/', ''));
+  for (const path of Object.keys(book.log[0].tree)) {
+    if (isFolder(path)) destination.add(new Option('current/' + path + '/', path));
+  }
+  destination.value = isFolder(file) ? file : parentOf(file);
+  find('#file-type').checked = !folder;
+  folderType.checked = folder;
+  input.value = '';
+  error.textContent = '';
+  creation.showModal();
+  input.focus();
 }
-find('#current').onclick = () => { saver.flush(); show(); };
+find('#create').onclick = find('#new-file').onclick = () => createInFolder(false);
+find('#new-folder').onclick = () => createInFolder(true);
+find('#cancel-create').onclick = () => creation.close();
+find('#creation form').onsubmit = event => {
+  event.preventDefault();
+  const name = input.value.trim();
+  const path = destination.value ? destination.value + '/' + name : name;
+  let head;
+  try {
+    if (name.includes('/')) throw new Error('Choose a location below and enter a single name.');
+    head = book.create(path, folderType.checked);
+  } catch (e) {
+    error.textContent = e.message;
+    input.focus();
+    return;
+  }
+  creation.close();
+  openPath(path);
+  saved(head, folderType.checked ? 'Created folder' : 'Created file');
+  (folderType.checked ? find('#new-file') : editor).focus({ preventScroll: true });
+};
+find('#current').onclick = () => openPath(timeline.hidden ? '' : file);
 find('#history').onclick = () => {
   saver.flush();
   show(book.previous(historyPath));
@@ -238,6 +338,8 @@ function reset() {
   book = notebook();
   saver = autosave(book, saved);
   file = 'notes.md';
+  expanded.clear();
+  renderFiles();
   snapshots.replaceChildren();
   book.log.slice().reverse().forEach(addSnapshot);
   show();
