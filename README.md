@@ -41,7 +41,7 @@ sudo apt-get install gitfs
 | Linux | [x86_64.tar.gz](https://github.com/vtemian/gitfs/releases/download/v2.4.0/gitfs-2.4.0-x86_64-unknown-linux-gnu.tar.gz) | [aarch64.tar.gz](https://github.com/vtemian/gitfs/releases/download/v2.4.0/gitfs-2.4.0-aarch64-unknown-linux-gnu.tar.gz) |
 | macOS | [Intel (.tar.gz)](https://github.com/vtemian/gitfs/releases/download/v2.4.0/gitfs-2.4.0-x86_64-apple-darwin.tar.gz) | [Apple silicon (.tar.gz)](https://github.com/vtemian/gitfs/releases/download/v2.4.0/gitfs-2.4.0-aarch64-apple-darwin.tar.gz) |
 
-Linux requires FUSE 3 and OpenSSL 3. macOS requires macFUSE. [Installation guide](docs/usage.md#installation) · [Package checksums](https://github.com/vtemian/gitfs-builder/releases/download/v2.4.0-ppa83/SHA256SUMS) · [Archive checksums](https://github.com/vtemian/gitfs/releases/download/v2.4.0/SHA256SUMS)
+Linux requires FUSE 3 and OpenSSL 3. macOS requires macFUSE. [Installation guide](docs/usage.md#installation)
 
 ## Try it on the Linux kernel
 
