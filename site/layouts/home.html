@@ -1,5 +1,8 @@
 {{ define "head" }}
 <link rel="stylesheet" href="/demo.css?v={{ readFile "static/demo.css" | crypto.SHA256 }}">
+<script type="importmap">
+  {"imports": {"/mount.mjs": "/mount.mjs?v={{ readFile "static/mount.mjs" | crypto.SHA256 }}"}}
+</script>
 <script type="module" src="/demo.mjs?v={{ readFile "static/demo.mjs" | crypto.SHA256 }}"></script>
 {{ end }}
 
@@ -32,6 +35,8 @@
       {{ $source := "/srv/hike.git" }}
       <pre class="example"><code>$ mkdir trail
 $ {{ $mount }} {{ $source }} trail
+$ ls trail/
+<b>current/</b>  <b>history/</b>
 $ tree -F -L 4 trail
 trail
 ├── <b>current/</b>
@@ -92,6 +97,10 @@ trail
               <span>Mount &amp; edit</span>
             </button>
             <span>or drag hike.git onto trail/</span>
+          </div>
+          <div class="commands" id="mount-listing">
+            <code><span>ls <b>trail/</b></span></code>
+            <div id="mount-output" role="status" hidden><b>current/</b>  history/</div>
           </div>
         </div>
       </section>

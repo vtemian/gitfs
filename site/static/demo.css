@@ -22,10 +22,13 @@
 #mount-folder .cover { transform-origin: 50% 85% }
 #mount-folder.drop-target .cover, .mounting .cover { transform: scaleY(.78) scaleX(1.05) }
 #mount-folder.drop-target span { background: #245738 }
-.terminal { --surface: #141618; position: relative; width: min(100%, 32rem); background: var(--surface); overflow: hidden }
+.terminal {
+  --surface: #141618; position: relative; width: min(100%, 32rem); background: var(--surface); overflow: hidden;
+  display: grid; grid-template-columns: minmax(0, 1fr);
+}
 .terminal .titlebar { background: #212325 }
 .terminal .titlebar::after { content: ''; width: 1.98rem }
-.commands { padding: 1.4rem 1.6rem; font-size: 1rem; line-height: 2 }
+.commands { padding: 1.4rem 1.6rem 0; font-size: 1rem; line-height: 2 }
 .commands code { display: block; color: var(--text); padding-left: 2ch; text-indent: -2ch }
 .commands code::before { content: '$ '; color: #a4aaa9 }
 .commands b { color: var(--green); font-weight: inherit }
@@ -35,7 +38,15 @@
   position: absolute; inset: 0 -.75ch 0 100%; border-block: .42em solid var(--surface); pointer-events: none;
 }
 .commands :where(code:last-child span:last-child)::after { content: ''; background: var(--green) }
-.run { display: flex; align-items: center; gap: 1rem; padding: 0 1.6rem 1.5rem; font: .85rem/1.5 system-ui, sans-serif; color: #b6bbbd }
+/* Replace the button with the listing without moving the preceding commands. */
+.run, #mount-listing { grid-area: 3 / 1 }
+.run { display: flex; align-items: center; gap: 1rem; padding: 1.4rem 1.6rem 1.5rem; font: .85rem/1.5 system-ui, sans-serif; color: #b6bbbd }
+#mount-listing { visibility: hidden; padding-block: 0 1rem }
+.listing #mount-listing { visibility: visible }
+.listing #mount-commands span::after { content: none }
+.listing .run, .listing #repo { visibility: hidden }
+.listing #mount-folder { translate: calc(var(--distance) / -2) 0 }
+#mount-output { white-space: pre; color: #ecc381 }
 #run {
   display: flex; align-items: center; justify-content: center; gap: .45rem; border: 0; border-radius: .45rem;
   font: inherit; font-size: .925rem; font-weight: 600; color: #102115; background: var(--green); padding: .65rem 1rem; cursor: pointer
@@ -54,7 +65,9 @@
   .countdown .commands code + code { --start: .8s; --type: .98s; --cursor: 1.06s }
   .countdown .commands code + code::before { animation: prompt var(--start) step-end }
   .countdown .commands span + span { --start: 1.86s; --type: .78s; --cursor: 1.14s }
-  .countdown .commands span::after {
+  .listing #mount-folder { transition: translate .3s ease-out }
+  .listing #mount-listing { --start: 0s; --type: .44s; --cursor: .55s }
+  .countdown #mount-commands span::after, .listing #mount-listing span::after {
     content: ''; background: var(--surface);
     animation: type var(--type) steps(var(--chars)) var(--start) backwards,
                cursor var(--cursor) var(--start);
@@ -78,8 +91,8 @@
 }
 @container (max-width: 31rem) {
   .mount-icons .route { stroke-width: 4.5 }
-  .commands { padding: 1rem; font-size: .875rem }
-  .run { padding: 0 1rem 1rem }
+  .commands { padding: 1rem 1rem 0; font-size: .875rem }
+  .run { padding: 1rem }
   #run { width: 100% }
   .run > span { display: none }
 }

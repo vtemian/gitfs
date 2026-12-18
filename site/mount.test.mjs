@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { autoMount } from './static/mount.mjs';
+import { autoMount, previewMount } from './static/mount.mjs';
 
 function setup(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -46,3 +46,33 @@ test('manual interaction cancels both event triggers and the timer', t => {
   t.mock.timers.tick(3000);
   assert.deepEqual(calls, []);
 });
+
+for (const reducedMotion of [false, true]) {
+  test(`mount preview shows folders before editing with ${reducedMotion ? 'reduced' : 'normal'} motion`, t => {
+    const timers = t.mock.timers;
+    timers.enable({ apis: ['setTimeout'] });
+    const calls = [];
+    previewMount({
+      reducedMotion,
+      typeCommand: () => calls.push('command'),
+      showFolders: () => calls.push('folders'),
+      openEditor: () => calls.push('editor'),
+    });
+    if (!reducedMotion) {
+      timers.tick(699);
+      assert.deepEqual(calls, []);
+      timers.tick(1);
+      assert.deepEqual(calls, ['command']);
+      timers.tick(549);
+      assert.deepEqual(calls, ['command']);
+      timers.tick(1);
+    }
+    assert.deepEqual(calls, ['command', 'folders']);
+    timers.tick(1099);
+    assert.deepEqual(calls, ['command', 'folders']);
+    timers.tick(1);
+    assert.deepEqual(calls, ['command', 'folders', 'editor']);
+    timers.tick(3000);
+    assert.equal(calls.length, 3);
+  });
+}

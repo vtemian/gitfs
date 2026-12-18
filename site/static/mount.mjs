@@ -22,3 +22,18 @@ export function autoMount(view, start) {
   }, options);
   return cancel;
 }
+
+// Keep the directory listing readable even when animations are disabled.
+export function previewMount({ reducedMotion, typeCommand, showFolders, openEditor }) {
+  function showResult() {
+    showFolders();
+    setTimeout(openEditor, 1100);
+  }
+  function list() {
+    typeCommand();
+    if (reducedMotion) showResult();
+    else setTimeout(showResult, 550);
+  }
+  if (reducedMotion) list();
+  else setTimeout(list, 700);
+}

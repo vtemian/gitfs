@@ -1,6 +1,6 @@
 import { autosave, children, entry, notebook, parentOf, readPath, remap, within } from './notebook.mjs';
 import { lineDiff } from './diff.mjs';
-import { autoMount } from './mount.mjs';
+import { autoMount, previewMount } from './mount.mjs';
 
 const demo = document.querySelector('#demo');
 const find = selector => demo.querySelector(selector);
@@ -476,8 +476,9 @@ const mount = document.querySelector('#mount');
 const run = mount.querySelector('#run');
 const repo = mount.querySelector('#repo');
 const folder = mount.querySelector('#mount-folder');
-const commands = mount.querySelector('.commands');
-for (const part of commands.querySelectorAll('span')) {
+const commands = mount.querySelector('#mount-commands');
+const output = mount.querySelector('#mount-output');
+for (const part of mount.querySelectorAll('.commands code span')) {
   part.style.setProperty('--chars', part.textContent.length);
 }
 function stopCountdown() {
@@ -495,7 +496,8 @@ function mountDemo(event) {
   function openEditor() {
     mount.hidden = true;
     demo.hidden = false;
-    mount.classList.remove('mounting');
+    mount.classList.remove('mounting', 'listing');
+    output.hidden = true;
     run.querySelector('span').textContent = 'Mount & edit';
     run.disabled = false;
     // Only explicit mounts should move focus or scroll the page.
@@ -504,8 +506,12 @@ function mountDemo(event) {
     focus.focus({ preventScroll: true });
     demo.scrollIntoView({ block: 'nearest' });
   }
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) openEditor();
-  else setTimeout(openEditor, 700);
+  previewMount({
+    reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    typeCommand: () => mount.classList.add('listing'),
+    showFolders: () => { output.hidden = false; },
+    openEditor,
+  });
 }
 run.onclick = mountDemo;
 run.onfocus = stopCountdown;
