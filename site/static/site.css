@@ -150,3 +150,13 @@ td:last-child { min-width: 16rem }
   .guides { grid-template-columns: 1fr; gap: 1.3rem }
   footer { flex-wrap: wrap; gap: .7rem; font-size: .8125rem }
 }
+@media (max-width: 24rem) {
+  .home { padding-block: 1.25rem }
+  .hero { gap: 1.25rem }
+  .brand h1 { font-size: 3rem }
+  .brand img { width: 3rem }
+  .intro p { margin-block: .75rem }
+  .intro .tagline { margin-top: 1rem; font-size: 1.15rem }
+  .actions { margin: 1rem 0 .6rem; gap: .6rem }
+  .actions a { padding: .65rem 1rem }
+}

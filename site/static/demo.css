@@ -264,6 +264,14 @@
 #delete-info { color: #c1c6c3 }
 #entry-error { color: #ffaba9 }
 #entry-error:empty { display: none }
+@media (max-height: 23rem) {
+  #demo dialog { max-height: calc(100dvh - 1rem); padding: .75rem }
+  #demo dialog form { gap: .45rem }
+  #demo dialog input[type=text], #destination { margin-top: .1rem }
+}
+@media (pointer: coarse), (max-width: 42rem) {
+  #archive, #editor { font-size: 1rem }
+}
 @container (max-width: 34rem) {
   .panes { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); height: 30rem }
   .tree {
