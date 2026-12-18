@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bendPoint } from './static/contours.mjs';
+import { bendPoint, trackContours } from './static/contours.mjs';
 
 const point = (x, y) => ({ x, y, current: { x, y } });
 const cursor = { x: 0, y: 0, sx: 1, sy: 1 };
@@ -35,4 +35,82 @@ test('a stationary cursor causes no drift and release eases back to exact rest',
   for (let i = 0; i < 20; i++) bendPoint(p, null, .5);
   assert.deepEqual(p.current, { x: 30, y: 10 });
   assert.equal(bendPoint(p, null, .5), false);
+});
+
+function tracking(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const view = new EventTarget(), reduced = new EventTarget();
+  view.requestAnimationFrame = callback => setTimeout(callback, 16);
+  view.cancelAnimationFrame = clearTimeout;
+  const desktop = new EventTarget();
+  const editor = { closest: selector => selector.includes('.window') };
+  desktop.contains = target => target === desktop || target === editor;
+  desktop.closest = () => null;
+  const bounds = { left: 10, top: 20, width: 200, height: 100 };
+  const svg = {
+    parentElement: desktop,
+    ownerDocument: { defaultView: view, elementFromPoint: x => x >= 100 ? editor : desktop },
+    getBoundingClientRect: () => bounds,
+    viewBox: { baseVal: { width: 100, height: 200 } },
+  };
+  const calls = [];
+  trackContours(svg, reduced, cursor => calls.push(cursor));
+  function touch(type, ...positions) {
+    const touches = positions.map((clientX, identifier) => ({ identifier, clientX, clientY: 40 }));
+    const event = Object.assign(new Event(type, { cancelable: true }), { touches });
+    assert.equal(view.dispatchEvent(event), true, 'native gestures remain enabled');
+  }
+  const frame = () => t.mock.timers.tick(16);
+  return { view, desktop, reduced, bounds, calls, touch, frame };
+}
+
+test('touch updates coalesce and native scrolling keeps tracking after pointer cancellation', t => {
+  const { view, desktop, bounds, calls, touch, frame } = tracking(t);
+  touch('touchstart', 30);
+  touch('touchmove', 70);
+  view.dispatchEvent(new Event('scroll'));
+  assert.deepEqual(calls, []);
+  frame();
+  assert.deepEqual(calls, [{ x: 30, y: 40, sx: 2, sy: .5 }]);
+  desktop.dispatchEvent(Object.assign(new Event('pointercancel'), { pointerType: 'touch' }));
+  view.dispatchEvent(new Event('resize')); // The mobile address bar can collapse during a swipe.
+  view.dispatchEvent(new Event('scroll'));
+  bounds.top = 10;
+  frame();
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], { x: 30, y: 60, sx: 2, sy: .5 });
+});
+
+test('a finger crossing the editor releases the bend and can return to the map', t => {
+  const { calls, touch, frame } = tracking(t);
+  touch('touchstart', 50);
+  frame();
+  touch('touchmove', 120);
+  frame();
+  touch('touchmove', 80);
+  frame();
+  assert.deepEqual(calls.map(cursor => cursor && cursor.x), [20, null, 35]);
+  touch('touchend');
+  assert.equal(calls.at(-1), null);
+});
+
+test('cancellation, pinching and reduced motion discard pending touch frames', t => {
+  const { reduced, calls, touch, frame } = tracking(t);
+  touch('touchstart', 30);
+  touch('touchcancel');
+  frame();
+  touch('touchstart', 30);
+  touch('touchstart', 30, 60);
+  frame();
+  touch('touchend', 30);
+  touch('touchmove', 40);
+  frame();
+  touch('touchend');
+  touch('touchstart', 30);
+  reduced.matches = true;
+  reduced.dispatchEvent(new Event('change'));
+  frame();
+  touch('touchstart', 30);
+  frame();
+  assert.ok(calls.length > 0 && calls.every(cursor => cursor === null));
 });

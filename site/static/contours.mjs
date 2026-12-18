@@ -39,8 +39,66 @@ export function bendPoint({ x, y, current }, cursor, ease) {
   return moving;
 }
 
-export function animateContours(svg) {
+export function trackContours(svg, reduced, aim) {
   const desktop = svg.parentElement;
+  const doc = svg.ownerDocument;
+  const view = doc.defaultView;
+  const passive = { passive: true, capture: true };
+  let finger, pending;
+
+  function pointAt({ clientX, clientY }, target) {
+    if (!desktop.contains(target) || target.closest('.window, .mount-icons')) return aim(null);
+    const { left, top, width, height } = svg.getBoundingClientRect();
+    const sx = width / svg.viewBox.baseVal.width, sy = height / svg.viewBox.baseVal.height;
+    aim({ x: (clientX - left) / sx, y: (clientY - top) / sy, sx, sy });
+  }
+
+  function release() {
+    if (pending != null) view.cancelAnimationFrame(pending);
+    pending = finger = null;
+    aim(null);
+  }
+
+  // Native panning cancels pointer events. Touch events continue, but their
+  // target stays at the start of the gesture, so hit-test once per frame.
+  function follow() {
+    if (!finger) return aim(null);
+    pending ??= view.requestAnimationFrame(() => {
+      pending = null;
+      pointAt(finger, doc.elementFromPoint(finger.clientX, finger.clientY));
+    });
+  }
+
+  function touch(event) {
+    if (reduced.matches || event.touches.length !== 1) return release();
+    const next = event.touches[0];
+    if (event.type === 'touchmove' && finger?.identifier !== next.identifier) return;
+    finger = next;
+    follow();
+  }
+
+  view.addEventListener('touchstart', touch, passive);
+  view.addEventListener('touchmove', touch, passive);
+  view.addEventListener('touchend', release, passive);
+  view.addEventListener('touchcancel', release, passive);
+  view.addEventListener('scroll', follow, { passive: true });
+  view.addEventListener('resize', follow);
+  view.addEventListener('blur', release);
+  reduced.addEventListener('change', release);
+
+  desktop.addEventListener('pointermove', event => {
+    if (event.pointerType !== 'mouse' || finger) return;
+    if (reduced.matches || event.buttons) return aim(null);
+    pointAt(event, event.target);
+  });
+  const leave = event => {
+    if (event.pointerType === 'mouse' && !finger) aim(null);
+  };
+  desktop.addEventListener('pointerleave', leave);
+  desktop.addEventListener('pointercancel', leave);
+}
+
+export function animateContours(svg) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const shapes = [...svg.children];
   let lines, cursor, frame, last;
@@ -71,19 +129,7 @@ export function animateContours(svg) {
     }
   }
 
-  const release = () => aim(null);
-  desktop.addEventListener('pointermove', event => {
-    if (reduced.matches || event.pointerType !== 'mouse' || event.buttons ||
-        event.target.closest('.window, .mount-icons')) return release();
-    const { left, top, width, height } = svg.getBoundingClientRect();
-    const sx = width / svg.viewBox.baseVal.width, sy = height / svg.viewBox.baseVal.height;
-    aim({ x: (event.clientX - left) / sx, y: (event.clientY - top) / sy, sx, sy });
-  });
-  desktop.addEventListener('pointerleave', release);
-  desktop.addEventListener('pointercancel', release);
-  window.addEventListener('blur', release);
-  window.addEventListener('scroll', release, { passive: true });
-  window.addEventListener('resize', release);
+  trackContours(svg, reduced, aim);
   reduced.addEventListener('change', () => {
     if (reduced.matches && lines) {
       cancelAnimationFrame(frame);
