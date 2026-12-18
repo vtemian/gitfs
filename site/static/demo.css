@@ -76,7 +76,7 @@
   justify-items: center; align-items: center; user-select: none;
 }
 .mount-icons > div { display: grid; justify-items: center; gap: .3rem; font: 500 .9rem/1.5 var(--mono) }
-.mount-icons svg { width: clamp(3.75rem, 15cqi, 5rem); filter: drop-shadow(0 3px 4px #07170980); pointer-events: none }
+.mount-icons :is(svg, img) { width: clamp(3.75rem, 15cqi, 5rem); height: auto; filter: drop-shadow(0 3px 4px #07170980); pointer-events: none }
 .mount-icons span { padding: .08rem .5rem; border-radius: .35rem; pointer-events: none }
 .mount-icons .route { width: 85%; margin-bottom: 1.8rem; stroke: #9fbfae; stroke-width: 2.5; filter: none }
 #mount:has(#repo:hover, .drop-target, #run:is(:hover, :focus-visible)) .route { stroke: var(--green) }
