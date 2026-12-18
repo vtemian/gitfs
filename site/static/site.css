@@ -41,6 +41,17 @@ header a:last-child { margin: 0 0 0 auto }
 .intro p { color: #c1c2bf; text-wrap: pretty; margin: 1.1rem 0 }
 .intro .tagline { color: var(--text); font-size: 1.32rem; font-weight: 500; letter-spacing: -.025em; margin-top: 1.75rem }
 .tagline span { display: inline-block }
+.tagline em { position: relative; font-style: normal }
+.tagline svg {
+  position: absolute; left: -3%; bottom: -.28em; width: 106%; height: .36em;
+  stroke: #ff6c60; stroke-width: 2; overflow: visible; pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tagline path { stroke-dasharray: 1; animation: underline .32s ease-out .15s backwards }
+  .tagline span em:first-child path { animation-delay: .5s }
+  .tagline span em:last-child path { animation-delay: .85s }
+  @keyframes underline { from { stroke-dashoffset: 1 } }
+}
 .actions { margin: 1.75rem 0 1rem; gap: .8rem }
 .actions a { padding: .7rem 1.3rem; gap: .55rem; border-radius: 3rem; border: 1px solid #393a38; font-size: .94rem; font-weight: 500 }
 .actions a:first-child { color: #111; background: var(--text); border-color: transparent }
