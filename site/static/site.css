@@ -98,15 +98,30 @@ header a:last-child { margin: 0 0 0 auto }
 .guides a:hover { color: #ccc }
 .guides a:hover b { color: var(--green) }
 .benchmarks {
-  display: grid; grid-template-columns: 1fr 2fr; column-gap: 2rem;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem 3rem;
   padding-top: 1.7rem; border-top: 1px solid var(--line); font-size: .925rem; color: var(--muted)
 }
-.benchmarks h2, .benchmarks p { margin: 0 }
-.benchmarks h2 { font-size: 1rem; font-weight: 550; color: var(--text) }
-.benchmarks div { grid-column: 2; grid-row: 1 / 3; max-width: 46rem }
-.benchmarks strong { color: var(--text); font-weight: 550 }
-.benchmarks a { color: var(--green); width: fit-content }
+.benchmarks h2 { margin: 0; font-size: 1.15rem; font-weight: 550; letter-spacing: -.025em; color: var(--text) }
+.benchmarks p { grid-column: 1 / -1; margin: 0 }
+.benchmarks a { color: var(--green); justify-self: end; align-self: center }
 .benchmarks a:hover { text-decoration: underline }
+.benchmarks table {
+  width: 100%; table-layout: fixed; margin-top: .5rem; border-collapse: collapse;
+  font-size: .9rem; font-variant-numeric: tabular-nums; line-height: 1.45;
+}
+.benchmarks :is(th,td) {
+  min-width: 0; padding: .65rem 0 .65rem .85rem; border-width: 0 0 1px;
+  vertical-align: middle; text-align: right; white-space: nowrap;
+}
+.benchmarks th { font-size: .84rem; font-weight: 500 }
+.benchmarks th:first-child { padding-left: 0; text-align: left; white-space: normal; width: 44%; font-size: .9rem }
+.benchmarks thead th:first-child { font-weight: 550; color: var(--text) }
+.benchmarks tbody th { color: #cbcbc9; font-weight: 400 }
+.benchmarks td:nth-child(3) { color: var(--text) }
+.benchmarks td:last-child { min-width: 0; color: var(--green); font-weight: 600 }
+.benchmarks tbody tr:hover { background: #ffffff05 }
+.benchmarks .memory { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: .5rem; margin-top: .5rem; font-size: .86rem }
+.benchmarks strong { color: var(--text); font-weight: 500 }
 .results table { font-size: .9rem; font-variant-numeric: tabular-nums; overflow-wrap: normal }
 .results table :is(th,td) { min-width: 0; border-width: 0 0 1px }
 .results :is(th,td):first-child { width: 100%; min-width: 10rem }
@@ -140,6 +155,7 @@ td:last-child { min-width: 16rem }
   .home { width: min(100%, 44rem); margin: auto; gap: 2rem }
   .hero { grid-template-columns: 100%; gap: 2rem }
   .intro { max-width: 30rem }
+  .benchmarks table { grid-column: 1 / -1 }
   .brand h1 { font-size: 3.6rem }
   .brand img { width: 3.5rem; height: auto }
   .docs { display: block; margin-block: 2rem }
@@ -148,7 +164,11 @@ td:last-child { min-width: 16rem }
   #TableOfContents { display: none }
 }
 @media (max-width: 42rem) {
-  .benchmarks { display: flex; flex-direction: column; gap: .6rem }
+  .benchmarks { column-gap: .5rem }
+  .benchmarks table, .benchmarks th, .benchmarks th:first-child { font-size: .82rem }
+  .benchmarks :is(th,td) { padding-left: .55rem }
+  .benchmarks th:first-child { width: auto }
+  .benchmarks th + th { width: max(4.25rem, 17vw) }
   .results :is(thead,tbody) { display: block }
   .results tr { display: grid; grid-template-columns: 1fr 1fr .73fr; column-gap: .85rem; border-bottom: 1px solid var(--line) }
   .results table tr :is(th,td) { border: 0; padding: .5rem 0; font-size: .8rem }
@@ -160,6 +180,12 @@ td:last-child { min-width: 16rem }
   .example { padding: 1rem; font-size: .75rem }
   .guides { grid-template-columns: 1fr; gap: 1.3rem }
   footer { flex-wrap: wrap; gap: .7rem; font-size: .8125rem }
+}
+@media (max-width: 30rem) {
+  .benchmarks { grid-template-columns: minmax(0, 1fr) }
+  .benchmarks > a { order: 1; justify-self: start }
+  .benchmarks .memory { flex-direction: column }
+  .benchmarks .memory a { align-self: start }
 }
 @media (max-width: 24rem) {
   .home { padding-block: 1.25rem }
