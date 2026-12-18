@@ -344,7 +344,7 @@ impl Config {
 
     pub fn attribute_timeout(&self) -> Duration {
         self.metadata_timeout.unwrap_or_else(|| {
-            if cfg!(target_os = "linux") && self.read_only() {
+            if cfg!(target_os = "linux") {
                 self.metadata_limit()
             } else {
                 Duration::ZERO
@@ -461,7 +461,17 @@ mod tests {
         } else {
             assert!(config("metadata_timeout=7,ro").is_err());
         }
-        for options in ["branch=main", "ro,rw", "ro,metadata_timeout=0"] {
+        for options in ["branch=main", "rw", "ro,rw"] {
+            let writable = config(options).unwrap();
+            let expected = Duration::from_secs(u64::from(cfg!(target_os = "linux")));
+            assert_eq!(writable.attribute_timeout(), expected);
+            assert_eq!(writable.initial_attribute_timeout(), expected);
+        }
+        for options in [
+            "metadata_timeout=0",
+            "rw,metadata_timeout=0",
+            "ro,metadata_timeout=0",
+        ] {
             assert_eq!(config(options).unwrap().attribute_timeout(), Duration::ZERO);
         }
         assert_eq!(

@@ -266,10 +266,51 @@ fn checkout_expires_raw_names_and_both_sides_of_directory_rename() {
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires permission to mount a FUSE filesystem"]
+fn writable_metadata_tracks_local_mutations_without_waiting_for_expiry() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let project = seeded_project();
+    let mut m = Mounted::start_with_options(&project, &["-o", "merge_timeout=10"]);
+    let live = m.mount.join("current");
+    let src = live.join("seed");
+    let dst = live.join("target");
+    m.until(|| src.is_file());
+    let reader = fs::File::open(&src).unwrap();
+    assert_eq!(reader.metadata().unwrap().len(), 6);
+    fs::write(&src, "new contents").unwrap();
+    assert_eq!(reader.metadata().unwrap().len(), 12);
+    let writer = fs::OpenOptions::new().write(true).open(&src).unwrap();
+    writer.set_len(3).unwrap();
+    assert_eq!(fs::metadata(&src).unwrap().len(), 3);
+    drop(writer);
+    drop(reader);
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_ne!(fs::metadata(&src).unwrap().mode() & 0o111, 0);
+    fs::write(&dst, "previous").unwrap();
+    assert_eq!(fs::metadata(&dst).unwrap().len(), 8);
+    fs::rename(&src, &dst).unwrap();
+    assert!(!src.try_exists().unwrap());
+    assert_eq!(fs::metadata(&dst).unwrap().len(), 3);
+    assert_eq!(fs::read(&dst).unwrap(), b"new");
+    fs::remove_file(&dst).unwrap();
+    assert!(!dst.try_exists().unwrap());
+    fs::create_dir(&dst).unwrap();
+    assert!(dst.is_dir());
+    fs::write(dst.join("child"), "saved").unwrap();
+    control(&project, &["sync", "--wait"], true);
+    assert_eq!(
+        git(&project.remote, &["show", "main:target/child"]),
+        "saved"
+    );
+    m.finish();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
 fn cached_hard_links_observe_writes_through_either_name() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let project = seeded_project();
-    let mut m = Mounted::start_with_options(&project, &["-o", "metadata_timeout=1"]);
+    let mut m = Mounted::start(&project);
     let src = m.mount.join("current/seed");
     let dst = m.mount.join("current/second");
     m.until(|| src.is_file());
@@ -291,13 +332,8 @@ fn cached_hard_links_observe_writes_through_either_name() {
 fn local_commit_refreshes_cached_history_day_before_sync_returns() {
     use std::os::unix::fs::MetadataExt;
     let project = seeded_project();
-    let mut m = Mounted::start_with_options(
-        &project,
-        &[
-            "-o",
-            "metadata_timeout=1,history_path=versions,merge_timeout=10",
-        ],
-    );
+    let mut m =
+        Mounted::start_with_options(&project, &["-o", "history_path=versions,merge_timeout=10"]);
     let history = m.mount.join("versions");
     m.until(|| history.is_dir());
     let day = fs::read_dir(&history)
@@ -463,7 +499,7 @@ fn check_replaced_pages(name: &str) {
 #[ignore = "requires permission to mount a FUSE filesystem"]
 fn checkout_invalidates_cached_attributes_before_sync_returns() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
-    for (mode, view) in [("ro", "live"), ("rw,metadata_timeout=1", "/")] {
+    for (mode, view) in [("ro", "live"), ("rw", "/")] {
         let project = seeded_project();
         let dir = project.peer.join("nested");
         fs::create_dir(&dir).unwrap();

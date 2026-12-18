@@ -191,7 +191,9 @@ extern "C" fn init(_conn: Buffer, #[cfg(target_os = "linux")] cfg: Buffer) -> Bu
     let mount = unsafe { (*fuse_get_context()).private_data.cast::<Mount>() };
     let m = unsafe { &*mount };
     #[cfg(target_os = "linux")]
-    if let Ok(mut fs) = m.state.lock() {
+    if !cfg.is_null()
+        && let Ok(mut fs) = m.state.lock()
+    {
         if let Some(entries) = &m.entries {
             let reuse =
                 cfg!(target_endian = "little") && fs.config.read_only() && fs.invalidate.is_some();
