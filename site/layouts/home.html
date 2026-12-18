@@ -127,23 +127,7 @@ memory
       <section id="demo" class="window" aria-label="Interactive GitFS demo" hidden>
         <div class="titlebar">
           <span class="lights" aria-hidden="true"></span>
-          <span id="caption">
-            <svg viewBox="0 0 20 18" aria-hidden="true">
-              <defs>
-                <g id="agent-A" fill="#94df9c" stroke="none">
-                  <path d="M9 0h2v4h6v2h2v8h-2v2h-2v2h-2v-2H7v2H5v-2H3v-2H1V6h2V4h6Z"/>
-                  <path fill="#14291b" d="M4 7h12v6H4z"/>
-                  <path d="M6 8h2v3H6zm6 0h2v3h-2z"/>
-                </g>
-                <g id="agent-B" fill="#ffce87" stroke="none">
-                  <path d="M3 1h2v2H3zm12 0h2v2h-2zM5 3h2v2h6V3h2v2h2v2h3v7h-3v2h-2v2h-2v-2H7v2H5v-2H3v-2H0V7h3V5h2Z"/>
-                  <path fill="#362316" d="M5 8h3v4H5zm7 0h3v4h-3zM8 13h4v1H8z"/>
-                </g>
-              </defs>
-              <use href="#agent-A"/>
-            </svg>
-            <b>Agent A</b> · Simulation
-          </span>
+          <span id="caption">memory/<span> · Interactive demo</span></span>
           <div id="timeline" role="group" aria-label="Browse versions" hidden>
             <button id="older" title="Older version" aria-label="Older version">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
@@ -209,21 +193,6 @@ memory
                  aria-describedby="hint" tabindex="0" hidden></div>
           </div>
         </div>
-        <section id="handoff" aria-labelledby="read-summary" tabindex="-1" hidden>
-          <div class="transfer">
-            <svg viewBox="0 0 88 18" aria-hidden="true">
-              <use id="sender" href="#agent-A"/>
-              <path d="M28 10h30" stroke-dasharray="1 5"/>
-              <path d="m55 6 5 4-5 4"/>
-              <use id="receiver" href="#agent-B" x="68"/>
-            </svg>
-            <div>
-              <h2 id="read-summary"></h2>
-              <span>Commit <code id="revision"></code> · No chat history</span>
-            </div>
-          </div>
-          <div id="memory-files"></div>
-        </section>
         <div class="statusbar">
           <button id="camp" type="button" aria-label="main · Campfire" aria-pressed="false">
             <span>
@@ -240,13 +209,7 @@ memory
               </g>
             </svg>
           </button>
-          <span id="prompt">Edit a note for Agent B</span>
           <span role="status" id="hint"></span>
-          <button id="changes" hidden>View diff</button>
-          <button id="session">
-            <span>Start a new session</span>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
-          </button>
         </div>
         <dialog id="entry-dialog" aria-labelledby="entry-title">
           <form>
