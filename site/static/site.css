@@ -41,7 +41,7 @@ header a:last-child { margin: 0 0 0 auto }
 .intro small, .guides { color: var(--muted); font-size: .925rem }
 .desktop {
   background: #223b30 url(/alpine.webp) center / cover;
-  border-radius: 1rem; min-width: 0; padding: 11% 8% 8%; aspect-ratio: 1.52;
+  border-radius: 1rem; min-width: 0; padding: 8% 4% 4%; aspect-ratio: 1.52;
   display: grid; align-items: center; grid-template-columns: minmax(0, 1fr);
 }
 .example { margin: 0; background: #161818; border-radius: .65rem; padding: 2rem; overflow: auto }
@@ -112,7 +112,7 @@ td:last-child { min-width: 16rem }
   .results table tr > :not(:first-child) { white-space: normal; text-align: left }
   .results table tr > :last-child { text-align: right }
   .home { padding-block: 2rem }
-  .desktop { padding-inline: 3%; aspect-ratio: auto }
+  .desktop { padding: 6% 2.5% 3%; aspect-ratio: auto }
   .example { padding: 1rem; font-size: .75rem }
   .guides { grid-template-columns: 1fr; gap: 1.3rem }
   footer { flex-wrap: wrap; gap: .7rem; font-size: .8125rem }

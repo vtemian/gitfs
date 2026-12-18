@@ -22,7 +22,7 @@
 .statusbar { color: #c1c6c3; height: 2.55rem; gap: .45rem; border-top: var(--edge) }
 .branch { display: flex; align-items: center; gap: .45rem }
 #hint { margin-left: auto; font-family: system-ui, sans-serif; color: var(--green) }
-.panes { display: grid; grid-template: minmax(0, 1fr) / 35% minmax(0, 1fr); height: 17.7rem }
+.panes { display: grid; grid-template: minmax(0, 1fr) / clamp(11.6rem, 30%, 13rem) minmax(0, 1fr); height: 22.5rem }
 .tree { min-width: 0; padding: .6rem; border-right: var(--edge); display: flex; flex-direction: column; color: #c9ccce }
 #demo .tree button { gap: .55rem; padding-left: .6rem; width: 100%; height: 2rem; flex-shrink: 0 }
 .tree .folder { font-weight: 600; color: white }
@@ -33,7 +33,7 @@
 #demo #current { flex: 1 }
 #demo #create { width: 1.8rem; height: 1.8rem; padding: 0; justify-content: center; color: var(--green); background: #94df9c13 }
 #demo #create:hover { background: #94df9c30 }
-#files { max-height: 6rem; overflow: auto; flex: none; scrollbar-width: thin }
+#files { max-height: 10rem; overflow: auto; flex: none; scrollbar-width: thin }
 #demo .node button { padding-left: calc(2.15rem + var(--depth) * .75rem); min-width: 0; flex: 1 }
 #demo .node .trash { flex: 0 0 1.8rem; padding: 0; justify-content: center; color: #a4aaa9 }
 #demo .node .trash:hover { color: #ffaba9; background: #f04e5926 }
@@ -149,32 +149,30 @@
 #entry-error { color: #ffaba9 }
 #entry-error:empty { display: none }
 @container (max-width: 34rem) {
-  .panes { grid-template-columns: 7.3rem minmax(0, 1fr); height: 19rem }
-  .tree { padding: .6rem .25rem; font-size: .8rem }
-  #demo .tree button { gap: .35rem; padding-left: .3rem; height: 2.5rem }
-  #demo #snapshots button { padding-left: .5rem; gap: .4rem; height: 2.1rem }
-  #snapshots span, .file::before { display: none }
-  #files { max-height: 7.5rem }
-  #demo .node button { padding-left: calc(.35rem + var(--depth) * .3rem) }
+  .panes { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); height: 30rem }
+  .tree {
+    display: grid; grid-template: auto 6.75rem / repeat(2, minmax(0, 1fr)); gap: 0 .6rem;
+    padding: .35rem; border: 0; border-bottom: var(--edge); font-size: .8rem;
+  }
+  #history { grid-area: 1 / 2; margin: 0 }
+  #demo .tree button { gap: .35rem; padding-left: .3rem; height: 2.25rem }
+  #demo #snapshots button { padding-left: .35rem; gap: .4rem; height: 2.25rem }
+  .file::before { display: none }
+  #demo .node button { padding-left: calc(.6rem + var(--depth) * .5rem) }
   #demo .node .trash { flex-basis: 1.6rem }
-  #current svg { display: none }
   #folder-view { padding: .5rem }
   .toolbar { padding: .45rem .6rem }
   #demo .toolbar button { padding: .45rem .65rem }
   #demo #views button { padding: .4rem .5rem }
-  #history-path span { display: none }
   #editor { padding: .7rem; font-size: 1rem; line-height: 1.5 }
   .statusbar { padding-inline: .5rem; font-size: .75rem; height: 3rem }
   #hint { text-align: right }
 }
-@container (max-width: 25rem) {
+@container (max-width: 23rem) {
   #timeline { margin-left: .8rem }
-  #path span { display: none }
+  #snapshots span, #history-path span { display: none }
 }
 @container (max-width: 20rem) {
-  .panes { grid-template-columns: 6.4rem minmax(0, 1fr); height: 19rem }
-  .tree { padding-inline: .1rem }
-  #demo .node button[data-path] { gap: .25rem; padding-left: calc(.2rem + var(--depth) * .3rem); font-size: .76rem }
   #demo svg { width: .875rem }
   #demo .toolbar button { padding-inline: .5rem }
   #demo #views button { padding-inline: .4rem }
