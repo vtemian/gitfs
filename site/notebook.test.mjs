@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { notebook } from './static/notebook.mjs';
+import { autosave, notebook } from './static/notebook.mjs';
 
 test('saving preserves raw Markdown and clearing a file leaves earlier snapshots intact', () => {
   const book = notebook();
@@ -37,4 +37,57 @@ test('unchanged saves create no commit and a fresh notebook resets the demo', ()
   const reset = notebook();
   assert.equal(reset.log.length, count);
   assert.deepEqual(reset.log[0].tree, initial);
+});
+
+test('the timeline runs oldest to newest without renumbering earlier snapshots', () => {
+  const book = notebook();
+  const [latest, middle, oldest] = book.log;
+  assert.equal(book.positionOf(latest), 3);
+  assert.equal(book.version(1), oldest);
+  const saved = book.save('notes.md', 'Updated plan');
+  assert.equal(book.positionOf(middle), 2);
+  assert.equal(book.version(3), latest);
+  assert.equal(book.version(4), saved);
+  assert.equal(book.version(5), undefined);
+  assert.equal(book.version(0), undefined);
+  assert.equal(book.positionOf({}), undefined);
+});
+
+test('autosave waits for a second of inactivity and groups consecutive edits', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const book = notebook();
+  const saved = [];
+  const saver = autosave(book, entry => saved.push(entry));
+  saver.edit('notes.md', 'a');
+  t.mock.timers.tick(850);
+  saver.edit('notes.md', 'ab');
+  t.mock.timers.tick(999);
+  assert.equal(saver.dirty, true);
+  assert.equal(saved.length, 0);
+  t.mock.timers.tick(1);
+  assert.deepEqual(saved, [book.log[0]]);
+  assert.equal(saved[0].tree['notes.md'], 'ab');
+  assert.equal(saver.dirty, false);
+});
+
+test('manual save and navigation flush once, reset and undo cancel pending work', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const book = notebook();
+  const saved = [];
+  const saver = autosave(book, entry => saved.push(entry));
+  saver.edit('notes.md', 'new');
+  saver.pause();
+  t.mock.timers.tick(1200);
+  assert.equal(saved.length, 0);
+  saver.resume();
+  saver.flush();
+  saver.flush();
+  saver.edit('gear.md', '');
+  saver.cancel();
+  saver.edit('notes.md', 'undo me');
+  saver.edit('notes.md', 'new');
+  t.mock.timers.tick(2000);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].tree['notes.md'], 'new');
+  assert.equal(saver.dirty, false);
 });

@@ -1,6 +1,9 @@
 {{ define "head" }}
-<link rel="stylesheet" href="/demo.css">
-<script type="module" src="/demo.mjs"></script>
+<link rel="stylesheet" href="/demo.css?v={{ readFile "static/demo.css" | crypto.SHA256 }}">
+<script type="importmap">
+  {"imports": {"/mount.mjs": "/mount.mjs?v={{ readFile "static/mount.mjs" | crypto.SHA256 }}"}}
+</script>
+<script type="module" src="/demo.mjs?v={{ readFile "static/demo.mjs" | crypto.SHA256 }}"></script>
 {{ end }}
 
 {{ define "main" }}
@@ -13,8 +16,8 @@
         <h1>GitFS</h1>
         <a href="{{ site.Params.repo }}/releases/tag/{{ $version }}">{{ $version }}</a>
       </div>
-      <p class="tagline">Mount a Git branch as a directory.</p>
-      <p>Edit files in <code>current/</code> and GitFS automatically commits and pushes your changes. Browse past versions in <code>history/</code>.</p>
+      <p class="tagline">You save. <span>GitFS commits and pushes.</span></p>
+      <p>Mount a Git branch as a folder. Work in <code>current/</code> and browse past versions in <code>history/</code>.</p>
       <nav class="actions">
         <a href="/docs/usage/#installation">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
@@ -28,50 +31,184 @@
       <small>Available for Linux and macOS</small>
     </div>
     <div class="desktop">
-      <pre class="example"><code>$ tree -F -L 3 trail
+      {{ $mount := "sudo mount -t fuse.gitfs" }}
+      {{ $source := "/srv/hike.git" }}
+      <pre class="example"><code>$ mkdir trail
+$ {{ $mount }} {{ $source }} trail
+$ ls trail/
+<b>current/</b>  <b>history/</b>
+$ vim trail/current/notes.md
+$ tree -F -L 4 trail
 trail
 ├── <b>current/</b>
 │   ├── notes.md
-│   └── gear.md
+│   ├── gear.md
+│   └── routes/
+│       └── ridge.md
 └── <b>history/</b>
     └── 2026-06-14/
         ├── 08-15-00-b6758e0c38/
         └── 09-26-00-9c2f78b731/</code></pre>
-      <section id="demo" aria-label="Interactive GitFS demo" hidden>
+      <section id="mount" class="countdown" aria-label="Mount a demo repository" hidden>
+        <div class="mount-icons" aria-hidden="true">
+          <div id="repo" draggable="true">
+            <svg viewBox="0 0 80 80">
+              <defs>
+                <linearGradient id="orange" x2="0" y2="1">
+                  <stop stop-color="#ff9954"/><stop offset="1" stop-color="#e44727"/>
+                </linearGradient>
+              </defs>
+              <rect x="12" y="12" width="56" height="56" rx="8" transform="rotate(45 40 40)" fill="url(#orange)" stroke="#ffb67e"/>
+              <g stroke="white" stroke-width="4">
+                <path d="M25 15 54 44M40 30v24"/>
+                <g fill="#fff"><circle cx="40" cy="30" r="3.5"/><circle cx="40" cy="54" r="3.5"/><circle cx="54" cy="44" r="3.5"/></g>
+              </g>
+            </svg>
+            <span>hike.git</span>
+          </div>
+          <svg class="route" viewBox="0 0 100 20">
+            <path d="M4 10h88" stroke-dasharray="3 7"/><path d="m88 3 8 7-8 7"/>
+          </svg>
+          <div id="mount-folder">
+            <svg viewBox="0 0 80 80">
+              <defs>
+                <linearGradient id="mint" x2="0" y2="1">
+                  <stop stop-color="#bcf5bc"/><stop offset="1" stop-color="#68bf85"/>
+                </linearGradient>
+              </defs>
+              <path d="M4 62V18q0-6 6-6h18q3 0 6 4l4 4h32q6 0 6 6v36Z" fill="#4a9860" stroke="#a9e3ad"/>
+              <rect x="8" y="24" width="64" height="30" rx="4" fill="#edfff0" stroke="none"/>
+              <path class="cover" d="M2 34q0-6 6-6h64q6 0 6 6l-3 28q0 6-6 6H11q-6 0-6-6Z" fill="url(#mint)" stroke="#c1f7c5"/>
+            </svg>
+            <span>trail/</span>
+          </div>
+        </div>
+        <div class="window terminal">
+          <div class="titlebar">
+            <span class="lights" aria-hidden="true"></span>
+            <span>Interactive demo</span>
+          </div>
+          <div class="commands" id="mount-commands">
+            <code><span>mkdir <b>trail</b></span></code>
+            <code><span>{{ $mount }}</span> <span><em>{{ $source }}</em> <b>trail</b></span></code>
+          </div>
+          <div class="run">
+            <button id="run" aria-controls="demo" aria-describedby="mount-commands">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4q0-2 2-1l13 8q2 1 0 2L8 21q-2 1-2-1Z" fill="currentColor" stroke="none"/></svg>
+              <span>Mount &amp; edit</span>
+            </button>
+            <span>or drag hike.git onto trail/</span>
+          </div>
+          <div class="commands" id="mount-listing">
+            <code><span>ls <b>trail/</b></span></code>
+            <div id="mount-output" role="status" hidden><b>current/</b>  history/</div>
+            <code id="mount-vim"><span>vim <b>trail/current/</b>notes.md</span></code>
+          </div>
+        </div>
+      </section>
+      <section id="demo" class="window" aria-label="Interactive GitFS demo" hidden>
         <div class="titlebar">
           <span class="lights" aria-hidden="true"></span>
-          Interactive demo
-          <button id="reset" title="Reset demo" aria-label="Reset demo">
+          <span id="caption">trail/<span> · Interactive demo</span></span>
+          <div id="timeline" role="group" aria-label="Browse versions" hidden>
+            <button id="older" title="Older version" aria-label="Older version">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+            </button>
+            <input id="version" type="range" min="1" aria-label="History version"
+                   aria-controls="snapshots diff editor" title="Drag to browse history">
+            <button id="newer" title="Newer version" aria-label="Newer version">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+            </button>
+            <span id="position" aria-hidden="true"></span>
+          </div>
+          <button id="reset" title="Reset demo and return to mount" aria-label="Reset demo">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2.3 8"/></svg>
           </button>
         </div>
         <div class="panes">
           <nav class="tree" aria-label="Demo files and snapshots">
-            <button id="current" class="folder">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z"/></svg>current/
-            </button>
-            <button class="file" aria-pressed="true">notes.md</button>
-            <button class="file" aria-pressed="false">gear.md</button>
-            <button id="history" class="folder" title="Open the previous version">
+            <div class="root" data-folder="">
+              <button id="current" class="folder" title="Open current/ (Esc) or drop files here" aria-keyshortcuts="Escape">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z"/></svg>current/
+              </button>
+              <button id="create" title="New file or folder" aria-label="New file or folder">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+              </button>
+            </div>
+            <div id="files"></div>
+            <template id="trash">
+              <button class="trash">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7"/></svg>
+              </button>
+            </template>
+            <button id="history" class="folder" title="Open the previous version · ↑↓ to browse">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z"/></svg>history/
             </button>
             <div id="snapshots"></div>
           </nav>
           <div class="note">
             <div class="toolbar">
-              <label id="path" for="editor"><span></span><b></b></label>
-              <button id="save" aria-keyshortcuts="Control+s Meta+s" title="Save (Ctrl+S or ⌘S)">Save</button>
-              <button id="back" hidden>Back<span> to current/</span></button>
+              <label id="path" for="editor"><span>current/</span><b></b></label>
+              <button id="rename" title="Rename or move (F2)" aria-label="Rename or move" aria-keyshortcuts="F2">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L21 7a2.8 2.8 0 0 0-4-4L5 15Z"/></svg>
+              </button>
+              <div id="history-path" hidden>
+                <span>history/…/</span>
+                <select id="archive" aria-label="Path in history"></select>
+              </div>
+              <button id="save" aria-keyshortcuts="Control+s Meta+s" title="Save (Ctrl+S or ⌘S)">
+                <span>Save</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="m4 12 5 5L20 6"/></svg>
+              </button>
+              <div id="views" role="group" aria-label="Snapshot view" hidden>
+                <button id="compare" aria-pressed="true">Diff</button>
+                <button id="original" aria-pressed="false">File</button>
+              </div>
+            </div>
+            <div id="folder-view" hidden>
+              <div id="listing"></div>
+              <div><button id="new-file">New file</button><button id="new-folder">New folder</button></div>
             </div>
             <textarea id="editor" spellcheck="false" autocapitalize="off" autocomplete="off"
                       autocorrect="off" aria-describedby="hint"></textarea>
+            <div id="diff" role="region" aria-label="Changes from this snapshot to current/"
+                 aria-describedby="hint" tabindex="0" hidden></div>
           </div>
         </div>
         <div class="statusbar">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 3v12m12-6c0 6-7 8-9 8"/></svg>
-          main
+          <div class="branch">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 3v12m12-6c0 6-7 8-9 8"/></svg>
+            main
+          </div>
           <span role="status" id="hint"></span>
         </div>
+        <dialog id="entry-dialog" aria-labelledby="entry-title">
+          <form>
+            <h2 id="entry-title">New file or folder</h2>
+            <div class="kinds">
+              <label><input id="file-type" type="radio" name="kind" checked>File</label>
+              <label><input id="folder-type" type="radio" name="kind">Folder</label>
+            </div>
+            <label>Name<input id="entry-name" type="text" autofocus autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+            <label>Location<select id="destination"></select></label>
+            <div id="entry-error" role="alert"></div>
+            <div class="dialog-actions">
+              <button id="cancel-entry" type="button">Cancel</button>
+              <button type="submit">Create</button>
+            </div>
+          </form>
+        </dialog>
+        <dialog id="deletion" aria-labelledby="delete-title" aria-describedby="delete-path delete-info">
+          <form>
+            <h2 id="delete-title"></h2>
+            <code id="delete-path"></code>
+            <div id="delete-info"></div>
+            <div class="dialog-actions">
+              <button id="cancel-delete" type="button" autofocus>Cancel</button>
+              <button type="submit">Delete</button>
+            </div>
+          </form>
+        </dialog>
       </section>
     </div>
   </div>

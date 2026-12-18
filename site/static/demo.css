@@ -1,9 +1,108 @@
-#demo {
+.window {
   --edge: 1px solid #ffffff14;
   background: #191b1d; border: 1px solid #ffffff42; border-radius: .8rem;
   box-shadow: 0 1rem 2rem #05120866, 0 2px 6px #0005;
   font: .9rem/1.45 var(--mono); container-type: inline-size;
 }
+#mount:not([hidden]) {
+  display: flex; flex-direction: column; justify-content: center; align-items: center;
+  min-height: calc(27.65rem + 2px); gap: 2rem; container-type: inline-size;
+}
+.mount-icons {
+  --distance: clamp(9.6rem, 38cqi, 15rem);
+  display: grid; grid-template-columns: 5rem calc(var(--distance) - 5rem) 5rem;
+  justify-items: center; align-items: center; user-select: none;
+}
+.mount-icons > div { display: grid; justify-items: center; gap: .3rem; color: white; font: 550 .9rem/1.5 system-ui, sans-serif }
+.mount-icons svg { width: clamp(3.75rem, 15cqi, 5rem); filter: drop-shadow(0 3px 4px #07170980); pointer-events: none }
+.mount-icons span { padding: .08rem .5rem; border-radius: .35rem; background: #111518b8; text-shadow: 0 1px 3px black; pointer-events: none }
+.mount-icons .route { width: 85%; margin-bottom: 1.8rem; stroke: white; stroke-width: 3; filter: drop-shadow(0 1px 2px #000) }
+#repo { cursor: grab; z-index: 1 }
+#repo:active { cursor: grabbing }
+#mount-folder .cover { transform-origin: 50% 85% }
+#mount-folder.drop-target .cover, .mounting .cover { transform: scaleY(.78) scaleX(1.05) }
+#mount-folder.drop-target span { background: #245738 }
+.terminal {
+  --surface: #141618; position: relative; width: min(100%, 32rem); background: var(--surface); overflow: hidden;
+  display: grid; grid-template-columns: minmax(0, 1fr);
+}
+.terminal .titlebar { background: #212325 }
+.terminal .titlebar::after { content: ''; width: 1.98rem }
+.commands { padding: 1.4rem 1.6rem 0; font-size: 1rem; line-height: 2 }
+.commands code { display: block; color: var(--text); padding-left: 2ch; text-indent: -2ch }
+.commands code::before { content: '$ '; color: #a4aaa9 }
+.commands b { color: var(--green); font-weight: inherit }
+.commands em { color: #ffa47a; font-style: normal }
+.commands span { position: relative; display: inline-block; white-space: nowrap; text-indent: 0 }
+.commands span::after {
+  position: absolute; inset: 0 -.75ch 0 100%; border-block: .42em solid var(--surface); pointer-events: none;
+}
+.commands :where(code:last-child span:last-child)::after { content: ''; background: var(--green) }
+/* Replace the button with the listing without moving the preceding commands. */
+.run, #mount-listing { grid-area: 3 / 1 }
+.run { display: flex; align-items: center; gap: 1rem; padding: 1.4rem 1.6rem 1.5rem; font: .85rem/1.5 system-ui, sans-serif; color: #b6bbbd }
+#mount-listing { visibility: hidden; padding-block: 0 1rem; min-height: calc(3lh + 1rem) }
+.listing #mount-listing { visibility: visible }
+.listing #mount-commands span::after { content: none }
+.listing .run, .listing #repo { visibility: hidden }
+.listing #mount-folder { translate: calc(var(--distance) / -2) 0 }
+#mount-output { white-space: pre; color: #ecc381 }
+#mount:not(.opening) #mount-vim { display: none }
+#run {
+  display: flex; align-items: center; justify-content: center; gap: .45rem; border: 0; border-radius: .45rem;
+  font: inherit; font-size: .925rem; font-weight: 600; color: #102115; background: var(--green); padding: .65rem 1rem; cursor: pointer
+}
+#run:hover { background: #b1f1b9 }
+#run svg { width: 1rem }
+.mounting .run > span, .mounting .route { visibility: hidden }
+@media (prefers-reduced-motion: no-preference) {
+  .countdown .terminal::after {
+    content: ''; position: absolute; inset: auto 0 0; height: 2px; background: var(--green);
+    transform-origin: left; animation: countdown 3s linear;
+  }
+  @keyframes countdown { from { transform: scaleX(0) } }
+  /* Keep the complete commands selectable and reserve their wrapped height. */
+  .countdown .commands code:first-child span { --start: 0s; --type: .56s; --cursor: .8s }
+  .countdown .commands code + code { --start: .8s; --type: .98s; --cursor: 1.06s }
+  .countdown .commands code + code::before { animation: prompt var(--start) step-end }
+  .countdown .commands span + span { --start: 1.86s; --type: .78s; --cursor: 1.14s }
+  .listing #mount-folder { transition: translate .3s ease-out }
+  .listing #mount-listing { --start: 0s; --type: .44s; --cursor: .55s }
+  #mount-vim { --type: 1.07s; --cursor: 1.45s }
+  .countdown #mount-commands span::after, .listing #mount-listing span::after {
+    content: ''; background: var(--surface);
+    animation: type var(--type) steps(var(--chars)) var(--start) backwards,
+               cursor var(--cursor) var(--start);
+  }
+  @keyframes prompt { from { opacity: 0 } }
+  @keyframes type { from { left: 0 } to { left: 100% } }
+  @keyframes cursor { from, to { box-shadow: inset .75ch 0 var(--green) } }
+  #mount:not(.countdown, .mounting) .commands span::after { animation: blink 1.2s steps(2, jump-none) 4 }
+  @keyframes blink { 50% { opacity: 0 } }
+  #repo:hover { transform: translateY(-4px) rotate(-5deg) }
+  #repo, #mount-folder .cover { transition: transform .18s }
+  .mounting #repo { animation: mount-repo .52s ease-in both }
+  @keyframes mount-repo {
+    45% { transform: translate(calc(var(--distance) * .55), -2rem) rotate(12deg) scale(.8) }
+    100% { transform: translateX(var(--distance)) scale(0); opacity: 0 }
+  }
+  .mounting #mount-folder { animation: mounted .35s .35s ease-out }
+  @keyframes mounted { 50% { transform: scale(1.18) } }
+  .panes { animation: open-files .25s ease-out }
+  @keyframes open-files { from { transform: translateY(.35rem); opacity: .25 } }
+}
+@container (max-width: 31rem) {
+  .mount-icons .route { stroke-width: 4.5 }
+  .commands { padding: 1rem 1rem 0; font-size: .875rem }
+  .run { padding: 1rem }
+  #run { width: 100% }
+  .run > span { display: none }
+}
+@container (max-width: 20rem) {
+  .commands { padding-inline: .6rem; font-size: min(.875rem, 5cqi) }
+}
+@media (hover: none) { .run > span { display: none } }
+@media (max-width: 42rem) { #mount:not([hidden]) { min-height: 23rem; gap: 1.4rem } }
 #demo button, #editor { font: inherit; color: inherit; border: 0; background: none; padding: 0 }
 #demo button { cursor: pointer; border-radius: .35rem; display: flex; align-items: center }
 #demo [hidden] { display: none }
@@ -14,23 +113,54 @@
 .titlebar { height: 2.6rem; justify-content: space-between; background: #ffffff08; border-bottom: var(--edge); font-family: system-ui, sans-serif; color: #c9caca }
 .lights { width: .68rem; height: .68rem; border-radius: 50%; background: #ff7468; box-shadow: 1.1rem 0 #f7c156, 2.2rem 0 #62cb71; margin-right: 1.3rem }
 #demo #reset { padding: .5rem; margin-right: -.5rem }
+#timeline { display: flex; align-items: center; width: min(19rem, 100% - 5rem) }
+#demo #timeline button { padding: .45rem; color: var(--text) }
+#demo #timeline button:disabled { opacity: .35; cursor: default }
+#version { flex: 1; min-width: 0; height: 2rem; cursor: ew-resize; accent-color: var(--green) }
+#position { margin-left: .4rem; font: .78rem var(--mono); white-space: pre }
 .statusbar { color: #c1c6c3; height: 2.55rem; gap: .45rem; border-top: var(--edge) }
-.statusbar span { margin-left: auto; font-family: system-ui, sans-serif; color: var(--green) }
-.panes { display: grid; grid-template: minmax(0, 1fr) / 35% minmax(0, 1fr); height: 15.7rem }
-.tree { padding: .6rem; border-right: var(--edge); display: flex; flex-direction: column; color: #c9ccce }
+.branch { display: flex; align-items: center; gap: .45rem }
+#hint { margin-left: auto; font-family: system-ui, sans-serif; color: var(--green) }
+.panes { display: grid; grid-template: minmax(0, 1fr) / clamp(11.6rem, 30%, 13rem) minmax(0, 1fr); height: 22.5rem }
+.tree { min-width: 0; padding: .6rem; border-right: var(--edge); display: flex; flex-direction: column; color: #c9ccce }
 #demo .tree button { gap: .55rem; padding-left: .6rem; width: 100%; height: 2rem; flex-shrink: 0 }
 .tree .folder { font-weight: 600; color: white }
 .folder svg { stroke: none; fill: #93dca5 }
 #history { margin-top: .5rem }
 #history svg { fill: #ecc381 }
-#demo .tree .file { padding-left: 2.15rem }
+.root, .node { display: flex; align-items: center }
+#demo #current { flex: 1 }
+#demo #create { width: 1.8rem; height: 1.8rem; padding: 0; justify-content: center; color: var(--green); background: #94df9c13 }
+#demo #create:hover { background: #94df9c30 }
+#files { max-height: 10rem; overflow: auto; flex: none; scrollbar-width: thin }
+#demo .node button { padding-left: calc(2.15rem + var(--depth) * .75rem); min-width: 0; flex: 1 }
+#demo .node .trash { flex: 0 0 1.8rem; padding: 0; justify-content: center; color: #a4aaa9 }
+#demo .node .trash:hover { color: #ffaba9; background: #f04e5926 }
+@media (hover: hover) {
+  .node:not(:hover, :focus-within, :has([aria-pressed=true])) .trash { opacity: 0 }
+}
+.node span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.node button::before { flex: none }
+#demo [draggable=true] { cursor: grab; user-select: none }
+#demo [draggable=true]:active { cursor: grabbing }
+#demo .dragging { opacity: .55 }
+#demo .drop-target {
+  color: #b7efc3; background: #94df9c30; border-radius: .35rem;
+  outline: 1.5px dashed var(--green); outline-offset: -2px
+}
+.directory::before { content: ''; width: .4rem; height: .4rem; border: solid var(--green); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg) }
+.directory[aria-expanded=true]::before { transform: rotate(45deg) }
 .file::before { content: ''; width: .62rem; height: .8rem; border-radius: 2px; border: 1px solid; opacity: .8; background: linear-gradient(45deg, transparent 70%, currentColor 70%) }
 .file[data-dirty]::after { content: ''; width: .4rem; height: .4rem; background: #ecc381; border-radius: 50% }
 #demo button[aria-pressed=true] { color: #acf5bd; background: #94df9c1a }
 #snapshots { min-height: 0; overflow-y: auto; scrollbar-width: thin; font-size: .8125rem; color: #aaaeb2 }
 #demo #snapshots button { padding-left: 1rem; gap: .65rem; height: 1.95rem }
 #snapshots button::before { content: ''; border: 1.5px solid; border-radius: 50%; width: .38rem; height: .38rem }
+#snapshots button[aria-pressed=true]::before { background: currentColor; box-shadow: 0 0 0 3px #94df9c1a }
 @media (prefers-reduced-motion: no-preference) {
+  #snapshots button::before { transition: transform .12s }
+  #snapshots button:hover::before { transform: scale(1.3) }
+  #demo :is(.tree, #timeline) button:enabled:active { transform: translateY(1px) }
   #snapshots .fresh { animation: highlight 1.8s ease-out }
   @keyframes highlight {
     0% { transform: translateX(-.6rem) }
@@ -40,12 +170,34 @@
 }
 .note { display: flex; flex-direction: column; min-height: 0; background: #111315 }
 .toolbar { padding: .55rem .8rem .55rem 1.3rem; border-bottom: var(--edge); display: flex; align-items: center; justify-content: space-between }
-#path { color: #a4aaa9; font-size: .85rem; cursor: text }
-#path b { font-weight: 500; color: var(--text) }
+#path, #history-path { color: #a4aaa9; font-size: .85rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#history-path { display: flex; align-items: center; margin-right: .4rem }
+#archive { min-width: 0; color: var(--text); background: #1c1e20; border: 0; border-radius: .3rem; padding: .3rem 0; font: inherit; text-overflow: ellipsis; cursor: pointer }
+#archive:hover { background: #34373a }
+#path { display: flex; margin-right: .25rem }
+#path span, #path b { overflow: hidden; text-overflow: ellipsis }
+#path b { flex: none; max-width: 100%; font-weight: 500; color: var(--text) }
 #demo .toolbar button { font: 550 .875rem/1.4 system-ui, sans-serif; padding: .35rem .85rem; background: var(--green); color: #102115; white-space: pre }
 #demo .toolbar button:enabled:hover { background: #b1f1b9 }
 #demo .toolbar button:active { transform: translateY(1px) }
+#demo #rename { padding: .45rem; color: #b7bfbb; background: none; margin-right: auto }
+#demo #rename:hover { background: #ffffff10; color: white }
+#save { position: relative; justify-content: center }
 #demo #save:disabled { background: #24352b; color: #9dc9aa; cursor: default }
+#save svg { position: absolute; opacity: 0; stroke-width: 3 }
+#demo #save.confirmed { background: var(--green); color: #102115 }
+#save.confirmed span { opacity: 0 }
+#demo #save.confirmed svg { opacity: 1; width: 1.25rem }
+@media (prefers-reduced-motion: no-preference) {
+  #save.confirmed { animation: saved-pulse .65s ease-out }
+  #save.confirmed path { stroke-dasharray: 1; animation: draw-check .35s ease-out }
+  @keyframes draw-check { from { stroke-dashoffset: 1 } to { stroke-dashoffset: 0 } }
+  @keyframes saved-pulse {
+    from { box-shadow: 0 0 0 0 #94df9c88 }
+    40% { transform: scale(1.05) }
+    to { box-shadow: 0 0 0 .45rem #94df9c00 }
+  }
+}
 #demo .toolbar :focus-visible { outline-offset: 2px }
 #editor {
   min-height: 0; flex: 1; width: 100%; padding: 1rem 1.3rem; resize: none; scrollbar-width: thin;
@@ -54,26 +206,76 @@
 #editor:focus { outline: 1px solid #94df9c66; background: #141816 }
 #editor:read-only { color: #bec1c3; caret-color: transparent }
 #editor::selection { color: white; background: #34674a }
+#views { display: flex; padding: 2px; border-radius: .45rem; background: #ffffff0d; margin-left: auto }
+#demo #views button { color: #b6bbbd; background: transparent; padding: .25rem .55rem }
+#demo #views button:hover { color: white }
+#demo #views button[aria-pressed=true] { color: white; background: #393d40 }
+#demo #diff { position: relative; overflow: auto; scrollbar-width: thin; flex: 1; padding-block: .45rem; color: #bcc1c5; line-height: 1.65; tab-size: 2 }
+#diff div { white-space: pre-wrap; overflow-wrap: anywhere; padding-inline: calc(.6rem + 2ch) .5rem; text-indent: -2ch }
+#demo .remove { color: #ffaba9 }
+#demo .add { color: #9eeabc }
+#diff .remove { background: #f04e5926 }
+#diff .add { background: #39cb7124 }
+#demo:has(#views:not([hidden])) #hint { color: #c5c7cb }
+#folder-view { flex: 1; overflow: auto; padding: .85rem 1rem; color: #afb7b4 }
+#listing { margin-bottom: .75rem }
+#demo #listing button { padding: .25rem; overflow-wrap: anywhere; text-align: left }
+#folder-view > div:last-child, .dialog-actions, .kinds { display: flex; gap: .5rem; flex-wrap: wrap }
+#demo #folder-view > div:last-child button, #demo dialog button {
+  padding: .4rem .65rem; font: 550 .85rem/1.5 system-ui, sans-serif; background: #ffffff10; color: var(--text)
+}
+#demo #folder-view button:enabled:hover, #demo dialog button:hover { background: #ffffff20 }
+#demo dialog {
+  width: min(22rem, 92vw); border-radius: .8rem; padding: 1.25rem; color: var(--text);
+  border: 1px solid #ffffff30; background: #191b1d; box-shadow: 0 1rem 3rem #0008; font: .9rem/1.5 system-ui, sans-serif
+}
+#demo dialog::backdrop { background: #05070999 }
+#demo dialog form { display: grid; gap: .9rem; grid-template-columns: minmax(0, 1fr) }
+#demo dialog h2 { font-size: 1.125rem; margin: 0 }
+#demo dialog input[type=text], #destination {
+  display: block; width: 100%; padding: .5rem; margin-top: .3rem; border-radius: .35rem;
+  background: #101213; color: white; border: 1px solid #ffffff26; font: 1rem/1.4 var(--mono)
+}
+.kinds label { display: flex; align-items: center; gap: .3rem; cursor: pointer; margin-right: .75rem }
+.kinds input { margin: 0; accent-color: var(--green) }
+.dialog-actions { justify-content: flex-end }
+#demo .dialog-actions button[type=submit] { background: var(--green); color: #102115 }
+#demo .dialog-actions button[type=submit]:hover { background: #b1f1b9 }
+#demo #deletion button[type=submit] { background: #ffaba9; color: #29100e }
+#demo #deletion button[type=submit]:hover { background: #ffcdcb }
+#delete-path { overflow-wrap: anywhere; color: var(--text) }
+#delete-info { color: #c1c6c3 }
+#entry-error { color: #ffaba9 }
+#entry-error:empty { display: none }
 @container (max-width: 34rem) {
-  .panes { grid-template-columns: 7.3rem minmax(0, 1fr); height: 18rem }
-  .tree { padding: .6rem .25rem; font-size: .8rem }
-  #demo .tree button { gap: .35rem; padding-left: .3rem; height: 2.5rem }
-  #demo #snapshots button { padding-left: .5rem; gap: .4rem; height: 2.1rem }
-  #snapshots span, .file::before { display: none }
-  #demo .tree .file { padding-left: 1.6rem }
+  .panes { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); height: 30rem }
+  .tree {
+    display: grid; grid-template: auto 6.75rem / repeat(2, minmax(0, 1fr)); gap: 0 .6rem;
+    padding: .35rem; border: 0; border-bottom: var(--edge); font-size: .8rem;
+  }
+  #history { grid-area: 1 / 2; margin: 0 }
+  #demo .tree button { gap: .35rem; padding-left: .3rem; height: 2.25rem }
+  #demo #snapshots button { padding-left: .35rem; gap: .4rem; height: 2.25rem }
+  .file::before { display: none }
+  #demo .node button { padding-left: calc(.6rem + var(--depth) * .5rem) }
+  #demo .node .trash { flex-basis: 1.6rem }
+  #folder-view { padding: .5rem }
   .toolbar { padding: .45rem .6rem }
   #demo .toolbar button { padding: .45rem .65rem }
+  #demo #views button { padding: .4rem .5rem }
   #editor { padding: .7rem; font-size: 1rem; line-height: 1.5 }
   .statusbar { padding-inline: .5rem; font-size: .75rem; height: 3rem }
-  .statusbar span { text-align: right }
+  #hint { text-align: right }
 }
-@container (max-width: 25rem) {
-  .toolbar span { display: none }
+@container (max-width: 23rem) {
+  #timeline { margin-left: .8rem }
+  #snapshots span, #history-path span { display: none }
 }
 @container (max-width: 20rem) {
-  .panes { grid-template-columns: 6.4rem minmax(0, 1fr); height: 19rem }
-  .tree { padding-inline: .1rem }
-  #demo .tree .file { padding-left: 1rem }
+  #caption span { display: none }
   #demo svg { width: .875rem }
   #demo .toolbar button { padding-inline: .5rem }
+  #demo #views button { padding-inline: .4rem }
+  #position { display: none }
+  .toolbar { padding-inline: .3rem }
 }
