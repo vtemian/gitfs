@@ -12,7 +12,7 @@
   <a href="docs/arguments.md">Mount options</a>
 </p>
 
-https://github.com/user-attachments/assets/1137c5f0-b07c-4571-83d1-2c2d2fd97d8c
+https://github.com/user-attachments/assets/19b23722-0b73-4e2f-aac2-7e03e12fe17f
 
 <p align="center">Two agent sessions trace Rust through four Linux releases, share notes and read a deleted task from history.</p>
 
