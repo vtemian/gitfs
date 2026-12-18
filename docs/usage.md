@@ -61,13 +61,18 @@ gitfs --version
 
 ## Agent memory
 
-Create a private GitHub repository with a README so the `main` branch exists. Replace `OWNER/agent` with the repository you can push to over SSH. Run GitFS as your own user and keep this terminal open.
+Use a private GitHub repository with SSH push access and at least one commit on `main`. For a new repository, add a README and check the branch name.
+
+Replace `OWNER/agent` with your repository. Run GitFS as your own user and keep this terminal open.
 
 ```sh
 mkdir memory
-gitfs git@github.com:OWNER/agent.git memory \
-  -o foreground=true,allow_root=false
+gitfs git@github.com:OWNER/agent.git \
+  memory -o foreground=true \
+  -o allow_root=false
 ```
+
+GitFS uses `~/.ssh/id_rsa` if present. Otherwise it asks your SSH agent. To select a different key, see [SSH options](arguments.md#synchronization-and-identity).
 
 Open a second terminal in the same directory. You should see two folders, `current/` and `history/`.
 
@@ -76,7 +81,7 @@ ls memory/
 vim memory/current/memory.md
 ```
 
-Write a note such as “Use pnpm for this repo.” Save and close the file. GitFS commits and pushes it automatically. To check the push right away, run the following command and look for `memory.md` on GitHub.
+Write “Use pnpm for this repo.” Save and close the file. GitFS commits and pushes it automatically. To verify the push, run this command and look for `memory.md` on GitHub.
 
 ```sh
 gitfs sync --wait memory

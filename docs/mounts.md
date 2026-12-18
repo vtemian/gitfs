@@ -108,7 +108,16 @@ gitfs "$work/remote.git" "$work/mount" \
   -o foreground=true,allow_root=false
 ```
 
-Write `asset.bin` under `current/`. After the push, `git -C "$work/remote.git" show main:asset.bin` shows the pointer. The mount returns the bytes. A size threshold alone does not add tracking rules for other Git clients.
+In the first terminal, write a few bytes and compare what Git stores with what the mount returns.
+
+```sh
+printf 'example\n' > "$work/mount/current/asset.bin"
+gitfs sync --wait "$work/mount"
+git -C "$work/remote.git" show main:asset.bin
+cat "$work/mount/current/asset.bin"
+```
+
+Git shows an LFS pointer. The mount prints `example`. Empty files stay in ordinary Git. A size threshold alone does not add tracking rules for other Git clients.
 
 GitFS checks the payload size and SHA-256 before serving it. Missing objects download on open or on first read with [zero-message opens](arguments.md#kernel-cache-behavior). Use `lfs_auto_fetch=false` for cached objects only or `lfs_enabled=false` to see raw Git blobs.
 
