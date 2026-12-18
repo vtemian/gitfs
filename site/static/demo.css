@@ -42,6 +42,13 @@
 }
 .node span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .node button::before { flex: none }
+#demo [draggable=true] { cursor: grab; user-select: none }
+#demo [draggable=true]:active { cursor: grabbing }
+#demo .dragging { opacity: .55 }
+#demo .drop-target {
+  color: #b7efc3; background: #94df9c30; border-radius: .35rem;
+  outline: 1.5px dashed var(--green); outline-offset: -2px
+}
 .directory::before { content: ''; width: .4rem; height: .4rem; border: solid var(--green); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg) }
 .directory[aria-expanded=true]::before { transform: rotate(45deg) }
 .file::before { content: ''; width: .62rem; height: .8rem; border-radius: 2px; border: 1px solid; opacity: .8; background: linear-gradient(45deg, transparent 70%, currentColor 70%) }
@@ -111,7 +118,7 @@
 #diff .remove { background: #f04e5926 }
 #diff .add { background: #39cb7124 }
 #demo:has(#views:not([hidden])) #hint { color: #c5c7cb }
-#folder-view { overflow: auto; padding: .85rem 1rem; color: #afb7b4 }
+#folder-view { flex: 1; overflow: auto; padding: .85rem 1rem; color: #afb7b4 }
 #listing { margin-bottom: .75rem }
 #demo #listing button { padding: .25rem; overflow-wrap: anywhere; text-align: left }
 #folder-view > div:last-child, .dialog-actions, .kinds { display: flex; gap: .5rem; flex-wrap: wrap }
@@ -167,7 +174,7 @@
 @container (max-width: 20rem) {
   .panes { grid-template-columns: 6.4rem minmax(0, 1fr); height: 19rem }
   .tree { padding-inline: .1rem }
-  #demo .tree .file { padding-left: 1rem }
+  #demo .node button[data-path] { gap: .25rem; padding-left: calc(.2rem + var(--depth) * .3rem); font-size: .76rem }
   #demo svg { width: .875rem }
   #demo .toolbar button { padding-inline: .5rem }
   #demo #views button { padding-inline: .4rem }

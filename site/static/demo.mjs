@@ -64,7 +64,12 @@ function renderFiles() {
       const name = document.createElement('span');
       name.textContent = path.split('/').at(-1) + (folder ? '/' : '');
       button.append(name);
-      if (folder) button.setAttribute('aria-expanded', expanded.has(path));
+      if (folder) {
+        row.dataset.folder = path;
+        button.setAttribute('aria-expanded', expanded.has(path));
+      } else {
+        button.draggable = true;
+      }
       button.onclick = () => {
         openPath(path, !expanded.has(path));
         files.querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
@@ -113,11 +118,17 @@ function show(snapshot, compare = true) {
   folderView.hidden = !!snapshot || !folder;
   updateEditorState();
   if (!folderView.hidden) {
+    folderView.dataset.folder = file;
     const listing = find('#listing');
     listing.replaceChildren();
     for (const child of children(book.log[0].tree, file)) {
       const button = document.createElement('button');
       button.textContent = child.split('/').at(-1) + (isFolder(child) ? '/' : '');
+      if (isFolder(child)) button.dataset.folder = child;
+      else {
+        button.dataset.path = child;
+        button.draggable = true;
+      }
       button.onclick = () => openPath(child);
       listing.append(button);
     }
@@ -305,23 +316,80 @@ function movePath(from, to) {
   saved(head, verb + (isFolder(to) ? ' folder' : ' file'));
 }
 
+// Only paths dragged from the demo can change the in-memory tree.
+let dragged, target;
+function highlight(folder) {
+  if (folder === target) return;
+  target?.classList.remove('drop-target');
+  target = folder;
+  target?.classList.add('drop-target');
+}
+function endDrag() {
+  dragged?.classList.remove('dragging');
+  dragged = null;
+  highlight(null);
+}
+function dropFolder(element) {
+  const folder = element.closest('[data-folder]');
+  return folder && folder.dataset.folder !== parentOf(dragged.dataset.path) ? folder : null;
+}
+demo.ondragstart = event => {
+  const button = event.target.closest('[draggable=true][data-path]');
+  if (!button) return;
+  dragged = button;
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('application/x-gitfs-demo', button.dataset.path);
+  button.classList.add('dragging');
+};
+demo.ondragover = event => {
+  if (!dragged) return;
+  event.preventDefault();
+  if (files.contains(event.target) && files.scrollHeight > files.clientHeight) {
+    const bounds = files.getBoundingClientRect();
+    if (event.clientY < bounds.top + 10) files.scrollTop -= 8;
+    if (event.clientY > bounds.bottom - 10) files.scrollTop += 8;
+  }
+  highlight(dropFolder(event.target));
+  event.dataTransfer.dropEffect = target ? 'move' : 'none';
+};
+demo.ondragleave = event => {
+  if (!demo.contains(event.relatedTarget)) highlight(null);
+};
+demo.ondragend = endDrag;
+demo.ondrop = event => {
+  if (!dragged) return;
+  event.preventDefault();
+  const from = dragged.dataset.path;
+  const folder = dropFolder(event.target);
+  endDrag();
+  if (!folder) return;
+  const parent = folder.dataset.folder;
+  const to = (parent ? parent + '/' : '') + from.split('/').at(-1);
+  if (Object.hasOwn(book.log[0].tree, to)) {
+    editEntry(false, from, parent);
+    error.textContent = 'This name is already in use. Choose a different name to move the file.';
+    return;
+  }
+  movePath(from, to);
+};
+
 const input = find('#entry-name');
 const destination = find('#destination');
 const folderType = find('#folder-type');
 const error = find('#entry-error');
 const submit = find('#entry-dialog button[type=submit]');
 let source;
-function editEntry(folder, from = '') {
+function editEntry(folder, from = '', location) {
   saver.flush();
   source = from;
   find('#entry-title').textContent = from ? 'Rename or move' : 'New file or folder';
   find('.kinds').hidden = !!from;
-  submit.textContent = from ? 'Rename' : 'Create';
   destination.replaceChildren(new Option('current/', ''));
   for (const path of Object.keys(book.log[0].tree)) {
     if (isFolder(path) && !within(path, from)) destination.add(new Option('current/' + path + '/', path));
   }
-  destination.value = from ? parentOf(from) : isFolder(file) ? file : parentOf(file);
+  destination.value = location ?? (from ? parentOf(from) : isFolder(file) ? file : parentOf(file));
+  updateSubmitLabel();
   find('#file-type').checked = !folder;
   folderType.checked = folder;
   input.value = from.split('/').at(-1);
@@ -331,9 +399,10 @@ function editEntry(folder, from = '') {
   const dot = input.value.lastIndexOf('.');
   input.setSelectionRange(0, !folder && dot > 0 ? dot : input.value.length);
 }
-destination.onchange = () => {
-  if (source) submit.textContent = parentOf(source) === destination.value ? 'Rename' : 'Move';
-};
+function updateSubmitLabel() {
+  submit.textContent = !source ? 'Create' : parentOf(source) === destination.value ? 'Rename' : 'Move';
+}
+destination.onchange = updateSubmitLabel;
 rename.onclick = () => editEntry(isFolder(file), file);
 find('#create').onclick = find('#new-file').onclick = () => editEntry(false);
 find('#new-folder').onclick = () => editEntry(true);
