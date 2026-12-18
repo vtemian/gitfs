@@ -49,19 +49,16 @@
     <div class="desktop">
       {{ partial "contours.html" . }}
       {{ $mount := "sudo mount -t fuse.gitfs" }}
-      {{ $source := "/srv/agents.git" }}
+      {{ $source := "/srv/agent.git" }}
       <pre class="example"><code>$ mkdir memory
 $ {{ $mount }} {{ $source }} memory
 $ ls memory/
 <b>current/</b>  <b>history/</b>
-$ vim memory/current/next.md
+$ vim memory/current/memory.md
 $ tree -F -L 4 memory
 memory
 ├── <b>current/</b>
-│   ├── next.md
-│   ├── prefs.md
-│   └── project/
-│       └── tests.md
+│   └── memory.md
 └── <b>history/</b>
     └── 2026-06-14/
         ├── 08-15-00-b6758e0c38/
@@ -82,7 +79,7 @@ memory
                 <g fill="#fff"><circle cx="40" cy="30" r="3.5"/><circle cx="40" cy="54" r="3.5"/><circle cx="54" cy="44" r="3.5"/></g>
               </g>
             </svg>
-            <span>agents.git</span>
+            <span>agent.git</span>
           </div>
           <svg class="route" viewBox="0 0 128 40">
             <path d="M4 29Q64 -12 122 29" stroke-dasharray="2 7"/><path d="m119 18 4 12-13 1"/>
@@ -115,12 +112,12 @@ memory
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4q0-2 2-1l13 8q2 1 0 2L8 21q-2 1-2-1Z" fill="currentColor" stroke="none"/></svg>
               <span>Mount &amp; edit</span>
             </button>
-            <span>or drag agents.git onto memory/</span>
+            <span>or drag agent.git onto memory/</span>
           </div>
           <div class="commands" id="mount-listing">
             <code><span>ls <b>memory/</b></span></code>
             <div id="mount-output" role="status" hidden><b>current/</b>  history/</div>
-            <code id="mount-vim"><span>vim <b>memory/current/</b>next.md</span></code>
+            <code id="mount-vim"><span>vim <b>memory/current/</b>memory.md</span></code>
           </div>
         </div>
       </section>

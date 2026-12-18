@@ -552,7 +552,7 @@ find('#history').onclick = browseHistory;
 function startNotebook() {
   book = notebook();
   saver = autosave(book, fileSaved);
-  file = 'next.md';
+  file = 'memory.md';
   expanded.clear();
   renderFiles();
   for (const list of historyLists) list.replaceChildren();

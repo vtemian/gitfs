@@ -50,19 +50,15 @@ export function readPath(tree, path) {
 }
 
 export function notebook() {
-  const first = {
-    'next.md': '# Checkout bug\n\nFind out why payments fail.',
-    'prefs.md': 'Use bullet points.',
-    'project': null,
-    'project/tests.md': 'Run the checkout suite with `npm test -- checkout`.',
-  };
-  const second = { ...first, 'prefs.md': first['prefs.md'] + ' Include the failing test.' };
-  const latest = { ...second, 'next.md': `# Checkout bug
+  const first = { 'memory.md': '# Project memory\n\n- Use npm for this repo' };
+  const second = { 'memory.md': first['memory.md'] + '\n- Keep replies short\n\n## Last session\nFound a checkout timeout.' };
+  const latest = { 'memory.md': `# Project memory
 
-Expired cards trigger a 500.
+- Use pnpm for this repo
+- Keep replies short
 
-- [ ] Write a failing test
-- [ ] Return 402 instead` };
+## Last session
+Fixed the checkout timeout.` };
   const ago = minutes => new Date(Date.now() - minutes * 60000);
   const log = [
     { id: '9c2f78b731', time: ago(12), tree: latest },
