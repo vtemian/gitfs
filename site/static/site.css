@@ -192,6 +192,19 @@ article code { font-size: .9rem }
 article table { display: block; overflow: auto; border-collapse: collapse; text-align: left }
 th, td { padding: .7rem; border: 1px solid var(--line); vertical-align: top; min-width: 7rem }
 td:last-child { min-width: 16rem }
+#installation, .install-panel { scroll-margin-top: 21rem }
+aside:has(+ article .install-methods) #TableOfContents ul ul { display: none }
+.install-methods {
+  display: flex; flex-wrap: wrap; gap: 0 clamp(.7rem, 3.5vw, 1.65rem);
+  border-bottom: 1px solid var(--line); margin-block: -.35rem 1.35rem;
+}
+.install-methods button {
+  padding: .6rem 0; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px;
+  background: none; color: var(--muted); font: inherit; font-size: clamp(.8rem, 3.7vw, .95rem);
+  font-weight: 550; cursor: pointer;
+}
+.install-methods button:hover { color: var(--text) }
+.install-methods [aria-pressed=true] { color: var(--green); border-color: currentColor }
 @media (min-width: 62.01rem) and (max-height: 49rem) {
   .desktop { aspect-ratio: 1.62 }
   footer { padding-block: 1rem }

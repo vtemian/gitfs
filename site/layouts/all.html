@@ -10,6 +10,7 @@
       {{ end }}
     {{ end }}
   </script>
+  <script type="module" src="/install.mjs?v={{ readFile "static/install.mjs" | crypto.SHA256 }}"></script>
 {{ end }}
 <header>
   <a href="/"><img src="/gitfs.svg" width="32" height="32" alt="">GitFS</a>

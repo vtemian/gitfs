@@ -2,6 +2,7 @@
 
 import csv
 import json
+import re
 import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
@@ -70,6 +71,14 @@ with TemporaryDirectory() as output:
     }
     if "/" not in pages or "/docs/" not in pages:
         raise ValueError("Missing home page or documentation")
+    guide = pages["/docs/usage/"]
+    for section in ("installation", "ubuntu", "linux", "macos", "build-from-source", "agent-memory"):
+        if section not in guide.ids:
+            raise ValueError(f"Missing installation guide section {section}")
+    readme = (site.parent / "README.md").read_text()
+    archives = re.findall(r"\((https://github.com/vtemian/gitfs/releases/download/[^)]+\.tar\.gz)\)", readme)
+    if not archives or not set(archives).issubset(guide.links):
+        raise ValueError("Installation guide is missing release downloads from the README")
     results = "/docs/benchmarks/"
     if results not in pages or results not in pages["/"].links:
         raise ValueError("Missing benchmark report or home page link")

@@ -1,16 +1,13 @@
 ---
-title: Install and use GitFS
-linktitle: Install GitFS
-menu:
-  global:
-    weight: 2
+title: Getting started
+description: Install GitFS on Linux or macOS and mount a private GitHub repository for your agent’s memory.md file.
 ---
 
 ## Installation
 
-Download the [GitFS 2.5.0 archive](https://github.com/vtemian/gitfs/releases/tag/v2.5.0) for your CPU and OS and verify it against `SHA256SUMS`. Linux builds require FUSE 3 and OpenSSL 3. macOS builds require macFUSE and are not notarized. Extract the archive and install `gitfs` on your PATH.
+### Ubuntu
 
-On x86-64 Ubuntu 22.04, 24.04 or 26.04, install from the [GitFS PPA](https://launchpad.net/~vladtemian/+archive/ubuntu/gitfs).
+On Ubuntu 22.04, 24.04 or 26.04 for x86-64, use the [GitFS PPA](https://launchpad.net/~vladtemian/+archive/ubuntu/gitfs).
 
 ```sh
 sudo add-apt-repository ppa:vladtemian/gitfs
@@ -19,50 +16,79 @@ sudo apt-get install gitfs
 gitfs --version
 ```
 
-If `add-apt-repository` is missing, install `software-properties-common` first. For ARM64 or a manual x86-64 install, download the [GitFS 2.5.0 Ubuntu packages and checksums](https://github.com/vtemian/gitfs-builder/releases/tag/v2.5.0-ppa84).
+If `add-apt-repository` is missing, install `software-properties-common` first. For ARM64, download the [Ubuntu packages](https://github.com/vtemian/gitfs-builder/releases/tag/v2.5.0-ppa84).
+
+### macOS
+
+Install [macFUSE](https://github.com/macfuse/macfuse/wiki/Getting-Started) with Homebrew and follow the setup prompts.
+
+```sh
+brew install --cask macfuse
+```
+
+Download GitFS 2.5.0 for [Apple silicon](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-aarch64-apple-darwin.tar.gz) or [Intel](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-x86_64-apple-darwin.tar.gz). The builds are not notarized. Verify the archive against [SHA256SUMS](https://github.com/vtemian/gitfs/releases/download/v2.5.0/SHA256SUMS), then run these commands from the extracted folder.
+
+```sh
+sudo mkdir -p /usr/local/bin
+sudo install -m 755 gitfs /usr/local/bin/
+gitfs --version
+```
+
+### Linux
+
+Install FUSE 3 and OpenSSL 3. Download GitFS 2.5.0 for [x86-64](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-x86_64-unknown-linux-gnu.tar.gz) or [ARM64](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-aarch64-unknown-linux-gnu.tar.gz).
+
+Verify the archive against [SHA256SUMS](https://github.com/vtemian/gitfs/releases/download/v2.5.0/SHA256SUMS), extract it and run these commands from the extracted folder.
+
+```sh
+sudo install -m 755 gitfs /usr/local/bin/
+gitfs --version
+```
 
 ### Build from source
 
-Use Rust 1.91 or later with Cargo, a C compiler and pkg-config. The native Git and TLS dependencies also need development libraries. Linux requires FUSE 3. On macOS install macFUSE and enable its filesystem support.
+Use Rust 1.91 or later with Cargo. Install the dependencies for your platform.
 
-Ubuntu or Debian
-
-```sh
-sudo apt-get install build-essential pkg-config libssl-dev fuse3 git
-cargo install --locked --path .
-```
-
-macOS with Homebrew and the Xcode command line tools
+- **Ubuntu or Debian** — `sudo apt-get install build-essential pkg-config libssl-dev fuse3 git`
+- **macOS** — Install the Xcode command line tools and [macFUSE](https://github.com/macfuse/macfuse/wiki/Getting-Started), then run `brew install pkg-config openssl@3`.
 
 ```sh
-brew install pkg-config openssl@3
-brew install --cask macfuse
+git clone --branch v2.5.0 https://github.com/vtemian/gitfs.git
+cd gitfs
 cargo install --locked --path .
+gitfs --version
 ```
-
-For a local build run `cargo build --release --locked`. The executable is `target/release/gitfs`. The CLI accepts the original two positional arguments and comma-separated `-o` options.
 
 ## Agent memory
 
-Keep `memory.md` in a private GitHub repository. After [installing GitFS](#installation), replace `OWNER/agent` with a repository where your SSH key can push to an existing `main` branch.
-
-The homepage shows [`mount -t fuse.gitfs`](mounts.md#linux-mount) in a simulated Linux root shell. To use your own SSH credentials, run GitFS as your regular user and keep this terminal open.
+Create a private GitHub repository with a README so the `main` branch exists. Replace `OWNER/agent` with the repository you can push to over SSH. Run GitFS as your own user and keep this terminal open.
 
 ```sh
 mkdir memory
-gitfs git@github.com:OWNER/agent.git memory -o foreground=true,allow_root=false
+gitfs git@github.com:OWNER/agent.git memory \
+  -o foreground=true,allow_root=false
 ```
 
-In a second terminal in the same directory, add a project preference and save the file. GitFS commits and pushes the change to GitHub automatically. Use [`sync --wait`](mounts.md#checking-and-requesting-sync) to confirm the push.
+Open a second terminal in the same directory. You should see two folders, `current/` and `history/`.
 
 ```sh
 ls memory/
 vim memory/current/memory.md
+```
+
+Write a note such as “Use pnpm for this repo.” Save and close the file. GitFS commits and pushes it automatically. To check the push right away, run the following command and look for `memory.md` on GitHub.
+
+```sh
 gitfs sync --wait memory
 ```
 
-Give your coding agent access to `memory/current/` and include this instruction in its startup prompt.
+Give your agent access to `memory/current/`. Add this instruction to its startup prompt.
 
-> Read memory.md at the start of each session. Before you finish, update it with important decisions and what changed.
+> Read memory.md at the start of each session. Before you finish, update it with decisions that will matter next time.
 
-Check `memory.md` on GitHub or browse earlier versions in `memory/history/`. Press Ctrl-C in the first terminal to unmount.
+## Directory structure
+
+- `memory/current/` contains the files on your branch. Edit them with any editor.
+- `memory/history/` contains a read-only copy of each commit, grouped by date. You can [compare two versions](_index.md#browse-snapshots) or copy an old file back into `current/`.
+
+Press Ctrl-C in the first terminal to unmount. To try GitFS without GitHub credentials, use the [local example](mounts.md#local-example).
