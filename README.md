@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/19b23722-0b73-4e2f-aac2-7e03e12fe17f
 
 <p align="center">
   <a href="recordings/linux-240.cast">Terminal recording</a> ·
-  <a href="docs/usage.md#replay-the-linux-kernel-demo">Replay both sessions</a> ·
+  <a href="docs/recordings.md#replay-the-linux-kernel-demo">Replay both sessions</a> ·
   <a href="https://www.youtube.com/watch?v=LEJb1VZxRoE">Building a filesystem in Python (EuroPython 2015)</a>
 </p>
 

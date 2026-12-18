@@ -1,4 +1,16 @@
 {{ define "main" }}
+{{ if eq .RelPermalink "/docs/usage/" }}
+  {{/* Keep fragment links to sections that used to live in the installation guide. */}}
+  <script>
+    {{ range slice "/docs/recordings" }}
+      {{ with site.GetPage . }}
+        if ({{ .Fragments.Identifiers }}.includes(location.hash.slice(1))) {
+          location.replace({{ .RelPermalink }} + location.hash);
+        }
+      {{ end }}
+    {{ end }}
+  </script>
+{{ end }}
 <header>
   <a href="/"><img src="/gitfs.svg" width="32" height="32" alt="">GitFS</a>
   <a href="/docs/">Docs</a>
@@ -8,7 +20,7 @@
   {{ if not .IsSection }}
   <aside>
     <nav aria-label="Documentation">
-      {{ range slice "/docs/usage" "/docs/arguments" "/docs/how-it-works" "/docs/benchmarks" }}
+      {{ range slice "/docs/usage" "/docs/arguments" "/docs/how-it-works" "/docs/benchmarks" "/docs/recordings" }}
         {{ with site.GetPage . }}
           <a {{ if eq $ . }}aria-current="page"{{ end }} href="{{ .RelPermalink }}">{{ .Title }}</a>
         {{ end }}
