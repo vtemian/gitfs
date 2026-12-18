@@ -543,9 +543,18 @@ folder.ondrop = event => {
   endRepoDrag();
   mountDemo(event);
 };
+
+const camp = find('#camp');
+const sunrise = document.querySelector('#sunrise');
+sunrise.disabled = false;
+for (const button of [sunrise, camp]) {
+  button.onclick = () => button.setAttribute('aria-pressed', button.getAttribute('aria-pressed') !== 'true');
+}
+
 find('#reset').onclick = () => {
   saver.cancel();
   clearTimeout(confirmation);
+  camp.setAttribute('aria-pressed', 'false');
   demo.hidden = true;
   mount.hidden = false;
   run.focus();

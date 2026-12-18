@@ -28,6 +28,13 @@ header a:last-child { margin: 0 0 0 auto }
 .home { display: grid; align-content: center; gap: 2.5rem; padding-block: 3rem }
 .hero { display: grid; grid-template-columns: 1fr 2fr; align-items: center; gap: 3.2rem }
 .brand { gap: .8rem }
+#sunrise {
+  position: relative; padding: 0; border: 0; border-radius: 50%; overflow: hidden;
+  flex: none; background: transparent; display: grid;
+}
+#sunrise:enabled { cursor: pointer }
+#sunrise svg { position: absolute; inset: 0; width: 100%; stroke: none; opacity: 0 }
+#sunrise[aria-pressed=true] svg { opacity: 1 }
 .brand h1 { margin: 0; font-size: 4.5rem; font-weight: 550; line-height: 1; letter-spacing: -.06em }
 .brand a { align-self: flex-start; background: #212220; padding: .18rem .6rem; border-radius: 2rem; font-size: .8125rem; color: #c6c7c3 }
 .brand a:hover { background: #333 }
@@ -55,6 +62,21 @@ header a:last-child { margin: 0 0 0 auto }
   stroke: #9be2b1; stroke-width: 1; stroke-opacity: .22;
 }
 .contours > * { vector-effect: non-scaling-stroke }
+.desktop::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; opacity: 0; pointer-events: none;
+  background: radial-gradient(ellipse at 87% 1%, #bc7348, transparent 56%),
+              radial-gradient(ellipse at 2% 94%, #694357, transparent 57%), #262336;
+}
+.hero:has(#sunrise[aria-pressed=true]) .desktop::before { opacity: 1 }
+.hero:has(#sunrise[aria-pressed=true]) .contours { stroke: #ffe4ab; stroke-opacity: .3 }
+@media (prefers-reduced-motion: no-preference) {
+  .desktop::before, #sunrise svg { transition: opacity .45s }
+  .contours { transition: stroke .45s, stroke-opacity .45s }
+  #sunrise:enabled:hover img { transform: rotate(-8deg) }
+  #sunrise img { transition: transform .2s }
+  #sunrise[aria-pressed=true] circle { animation: rise .75s ease-out }
+  @keyframes rise { from { transform: translateY(36px) } }
+}
 .example { margin: 0; background: #161818; border-radius: .65rem; padding: 2rem; overflow: auto }
 .example code { color: #dfdfde }
 .example b { color: var(--green) }

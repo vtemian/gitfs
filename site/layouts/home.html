@@ -15,7 +15,16 @@
   <div class="hero">
     <div class="intro">
       <div class="brand">
-        <img src="/gitfs.svg" alt="" width="68" height="68">
+        <button id="sunrise" type="button" aria-label="Sunrise on the trail" aria-pressed="false" disabled>
+          <img src="/gitfs.svg" alt="" width="68" height="68">
+          <svg viewBox="0 0 88 88" aria-hidden="true">
+            <path fill="#ffc083" d="M0 0h88v88H0z"/>
+            <circle cx="55" cy="31" r="15" fill="#fffae1"/>
+            <path fill="#b95d50" d="M0 58 26 26 47 49 69 36 88 53V88H0Z"/>
+            <path fill="#633e54" d="M0 48 19 41 52 65 88 39V88H0Z"/>
+            <path fill="#2d263e" d="M0 78 35 55 88 77V88H0Z"/>
+          </svg>
+        </button>
         <h1>GitFS</h1>
         <a href="{{ site.Params.repo }}/releases/tag/{{ $version }}">{{ $version }}</a>
       </div>
@@ -180,10 +189,21 @@ trail
           </div>
         </div>
         <div class="statusbar">
-          <div class="branch">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 3v12m12-6c0 6-7 8-9 8"/></svg>
-            main
-          </div>
+          <button id="camp" type="button" aria-label="main · Campfire" aria-pressed="false">
+            <span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 3v12m12-6c0 6-7 8-9 8"/></svg>
+              main
+            </span>
+            <svg class="fire" viewBox="0 0 64 32" aria-hidden="true">
+              <path id="pine" fill="#94df9c" d="M9 5 3 16h3L1 24h7v4h2v-4h7l-5-8h3Z"/>
+              <use href="#pine" transform="translate(46 0)"/>
+              <path fill="#c48b63" d="M22 26h20v3H22z"/>
+              <g class="flame">
+                <path fill="#fd8645" d="M32 26Q22 26 26 13l3 4Q29 11 34 6q0 7 4 11 4 9-6 9"/>
+                <path fill="#ffdb7b" d="M32 26q-6 0 1-10 5 10-1 10"/>
+              </g>
+            </svg>
+          </button>
           <span role="status" id="hint"></span>
         </div>
         <dialog id="entry-dialog" aria-labelledby="entry-title">

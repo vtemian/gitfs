@@ -124,7 +124,19 @@
 #version { flex: 1; min-width: 0; height: 2rem; cursor: ew-resize; accent-color: var(--green) }
 #position { margin-left: .4rem; font: .78rem var(--mono); white-space: pre }
 .statusbar { color: #c1c6c3; height: 2.55rem; gap: .45rem; border-top: var(--edge) }
-.branch { display: flex; align-items: center; gap: .45rem }
+#demo #camp { position: relative; height: 100%; padding-inline: .35rem; margin-left: -.35rem }
+#camp span { display: flex; align-items: center; gap: .45rem }
+#demo #camp .fire { display: none; position: absolute; width: 100%; stroke: none; inset: 50% 0 auto; translate: 0 -50% }
+#demo #camp[aria-pressed=true] { background: transparent }
+#camp[aria-pressed=true] span { visibility: hidden }
+#demo #camp[aria-pressed=true] .fire { display: block }
+@media (prefers-reduced-motion: no-preference) {
+  #camp .flame { transform-origin: 32px 26px; animation: flicker .48s ease-in-out alternate 8 }
+  @keyframes flicker {
+    40% { transform: skewX(6deg) scale(.95, 1.15) }
+    to { transform: skewX(-5deg) scale(1.05, .88) }
+  }
+}
 #hint { margin-left: auto; font-family: system-ui, sans-serif; color: var(--green) }
 .panes { display: grid; grid-template: minmax(0, 1fr) / clamp(11.6rem, 30%, 13rem) minmax(0, 1fr); height: 22.5rem }
 .tree { min-width: 0; padding: .6rem; border-right: var(--edge); display: flex; flex-direction: column; color: #c9ccce }
