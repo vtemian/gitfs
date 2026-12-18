@@ -12,6 +12,23 @@ export function parentOf(path) {
   return path.slice(0, Math.max(0, path.lastIndexOf('/')));
 }
 
+export function within(path, root) {
+  return path === root || path.startsWith(root + '/');
+}
+
+export function remap(path, from, to) {
+  return within(path, from) ? to + path.slice(from.length) : path;
+}
+
+function checkDestination(tree, path) {
+  if (path.split('/').some(part => !part.trim() || part === '.' || part === '..' || /[\\\x00-\x1f]/.test(part))) {
+    throw new Error('Choose a valid name.');
+  }
+  const parent = parentOf(path);
+  if (parent && entry(tree, parent) !== null) throw new Error('Choose an existing folder.');
+  if (Object.hasOwn(tree, path)) throw new Error('This name is already in use.');
+}
+
 // Keep missing paths distinct from empty files and empty directory listings.
 export function readPath(tree, path) {
   const value = path === '' ? null : entry(tree, path);
@@ -38,9 +55,10 @@ Meet at **5:30 AM** by the lake.
     { id: 'b6758e0c38', time: ago(95), tree: first },
   ];
 
-  function commit(tree) {
+  function commit(tree, move) {
     const id = Array.from(crypto.getRandomValues(new Uint8Array(5)), b => b.toString(16).padStart(2, '0')).join('');
     const snapshot = { id, time: new Date(), tree };
+    if (move) snapshot.move = move;
     log.unshift(snapshot);
     return snapshot;
   }
@@ -60,19 +78,32 @@ Meet at **5:30 AM** by the lake.
     },
     create(path, folder = false) {
       const { tree } = log[0];
-      if (path.split('/').some(part => !part.trim() || part === '.' || part === '..' || /[\\\x00-\x1f]/.test(part))) {
-        throw new Error('Choose a valid name.');
-      }
-      const parent = parentOf(path);
-      if (parent && entry(tree, parent) !== null) throw new Error('Choose an existing folder.');
-      if (Object.hasOwn(tree, path)) throw new Error('This name is already in use.');
+      checkDestination(tree, path);
       return commit({ ...tree, [path]: folder ? null : '' });
+    },
+    move(from, to) {
+      const { tree } = log[0];
+      if (!Object.hasOwn(tree, from)) throw new Error('Choose an existing file or folder.');
+      if (from === to) return;
+      if (within(to, from)) throw new Error('A folder cannot contain itself.');
+      checkDestination(tree, to);
+      const moved = Object.entries(tree).map(([path, value]) => [remap(path, from, to), value]);
+      return commit(Object.fromEntries(moved), { from, to });
+    },
+    pathAt(snapshot, path) {
+      // Walk back through renames only while this item exists.
+      for (const version of log) {
+        if (version === snapshot || !Object.hasOwn(version.tree, path)) break;
+        const move = version.move;
+        if (move) path = remap(path, move.to, move.from);
+      }
+      return path;
     },
     remove(path) {
       const tree = { ...log[0].tree };
       if (!Object.hasOwn(tree, path)) throw new Error('Choose an existing file or folder.');
       for (const key of Object.keys(tree)) {
-        if (key !== path && !key.startsWith(path + '/')) continue;
+        if (!within(key, path)) continue;
         delete tree[key];
       }
       return commit(tree);
