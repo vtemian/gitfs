@@ -5,17 +5,23 @@ from html.parser import HTMLParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urljoin, urlsplit
+from xml.etree import ElementTree
+
+ORIGIN = "https://gitfs.pages.dev"
 
 
 class Page(HTMLParser):
     def __init__(self, path):
         super().__init__()
+        self.canonical = None
         self.ids = set()
         self.links = []
         self.feed(path.read_text())
         self.close()
 
     def handle_starttag(self, tag, attrs):
+        if tag == "link" and ("rel", "canonical") in attrs:
+            self.canonical = dict(attrs).get("href")
         for key, value in attrs:
             if key == "id":
                 self.ids.add(value)
@@ -40,10 +46,15 @@ with TemporaryDirectory() as output:
         source = site.parent / "benchmarks" / "writable" / data
         if data not in pages[results].links or (root / results[1:] / data).read_bytes() != source.read_bytes():
             raise ValueError(f"Missing or outdated benchmark download {data}")
+    sitemap = ElementTree.parse(root / "sitemap.xml")
+    if {loc.text for loc in sitemap.findall(".//{*}loc")} != {ORIGIN + path for path in pages}:
+        raise ValueError("Sitemap does not match the Pages site")
     for path, page in pages.items():
+        if page.canonical != ORIGIN + path:
+            raise ValueError(f"{path} has unexpected canonical URL {page.canonical}")
         for link in page.links:
-            target = urlsplit(urljoin("https://gitfs.md" + path, link))
-            if target.hostname != "gitfs.md":
+            target = urlsplit(urljoin(ORIGIN + path, link))
+            if target.hostname != urlsplit(ORIGIN).hostname:
                 continue
             if target.path in pages:
                 if target.fragment and target.fragment not in pages[target.path].ids:
