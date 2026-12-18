@@ -74,7 +74,22 @@
 #demo .toolbar button { font: 550 .875rem/1.4 system-ui, sans-serif; padding: .35rem .85rem; background: var(--green); color: #102115; white-space: pre }
 #demo .toolbar button:enabled:hover { background: #b1f1b9 }
 #demo .toolbar button:active { transform: translateY(1px) }
+#save { position: relative; justify-content: center }
 #demo #save:disabled { background: #24352b; color: #9dc9aa; cursor: default }
+#save svg { position: absolute; opacity: 0; stroke-width: 3 }
+#demo #save.confirmed { background: var(--green); color: #102115 }
+#save.confirmed span { opacity: 0 }
+#demo #save.confirmed svg { opacity: 1; width: 1.25rem }
+@media (prefers-reduced-motion: no-preference) {
+  #save.confirmed { animation: saved-pulse .65s ease-out }
+  #save.confirmed path { stroke-dasharray: 1; animation: draw-check .35s ease-out }
+  @keyframes draw-check { from { stroke-dashoffset: 1 } to { stroke-dashoffset: 0 } }
+  @keyframes saved-pulse {
+    from { box-shadow: 0 0 0 0 #94df9c88 }
+    40% { transform: scale(1.05) }
+    to { box-shadow: 0 0 0 .45rem #94df9c00 }
+  }
+}
 #demo .toolbar :focus-visible { outline-offset: 2px }
 #editor {
   min-height: 0; flex: 1; width: 100%; padding: 1rem 1.3rem; resize: none; scrollbar-width: thin;
@@ -145,7 +160,7 @@
 }
 @container (max-width: 25rem) {
   #timeline { margin-left: .8rem }
-  .toolbar span { display: none }
+  #path span { display: none }
 }
 @container (max-width: 20rem) {
   .panes { grid-template-columns: 6.4rem minmax(0, 1fr); height: 19rem }

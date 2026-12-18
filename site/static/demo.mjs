@@ -18,9 +18,11 @@ const newer = find('#newer');
 const status = find('[role=status]');
 const diff = find('#diff');
 const archive = find('#archive');
-let book, file, saver, historyPath;
+let book, file, saver, historyPath, confirmation;
 
 function updateEditorState() {
+  clearTimeout(confirmation);
+  save.classList.remove('confirmed');
   for (const button of files.querySelectorAll('[data-path]')) {
     button.toggleAttribute('data-dirty', saver.dirty && button.dataset.path === file);
   }
@@ -243,6 +245,15 @@ function saved(head, message = 'Saved to history/') {
   status.textContent = message + ' · ' + head.id.slice(0, 7);
 }
 
+function fileSaved(head) {
+  saved(head);
+  save.classList.add('confirmed');
+  confirmation = setTimeout(() => {
+    save.classList.remove('confirmed');
+    status.textContent = '';
+  }, 1800);
+}
+
 save.onclick = () => {
   saver.flush();
   editor.focus({ preventScroll: true });
@@ -338,7 +349,7 @@ find('#history').onclick = () => {
 function reset() {
   saver?.cancel();
   book = notebook();
-  saver = autosave(book, saved);
+  saver = autosave(book, fileSaved);
   file = 'notes.md';
   expanded.clear();
   renderFiles();
