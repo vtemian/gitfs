@@ -14,7 +14,8 @@ test('history can read a removed folder and compare paths that changed type', ()
   assert.equal(readPath(before.tree, 'trip/list.md'), '');
   assert.equal(readPath(after.tree, 'trip/list.md'), undefined);
   assert.equal(readPath(after.tree, 'trip'), undefined);
-  assert.equal(readPath(after.tree, ''), 'notes.md\ngear.md');
+  assert.equal(readPath(after.tree, ''), 'notes.md\ngear.md\nroutes/');
+  assert.equal(readPath(after.tree, 'routes'), 'ridge.md');
   book.create('trip');
   assert.equal(readPath(book.save('trip', 'Plans').tree, 'trip'), 'Plans');
 });

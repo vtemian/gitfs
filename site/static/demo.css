@@ -22,7 +22,7 @@
 .statusbar { color: #c1c6c3; height: 2.55rem; gap: .45rem; border-top: var(--edge) }
 .branch { display: flex; align-items: center; gap: .45rem }
 #hint { margin-left: auto; font-family: system-ui, sans-serif; color: var(--green) }
-.panes { display: grid; grid-template: minmax(0, 1fr) / 35% minmax(0, 1fr); height: 15.7rem }
+.panes { display: grid; grid-template: minmax(0, 1fr) / 35% minmax(0, 1fr); height: 17.7rem }
 .tree { min-width: 0; padding: .6rem; border-right: var(--edge); display: flex; flex-direction: column; color: #c9ccce }
 #demo .tree button { gap: .55rem; padding-left: .6rem; width: 100%; height: 2rem; flex-shrink: 0 }
 .tree .folder { font-weight: 600; color: white }
@@ -142,12 +142,12 @@
 #entry-error { color: #ffaba9 }
 #entry-error:empty { display: none }
 @container (max-width: 34rem) {
-  .panes { grid-template-columns: 7.3rem minmax(0, 1fr); height: 18rem }
+  .panes { grid-template-columns: 7.3rem minmax(0, 1fr); height: 19rem }
   .tree { padding: .6rem .25rem; font-size: .8rem }
   #demo .tree button { gap: .35rem; padding-left: .3rem; height: 2.5rem }
   #demo #snapshots button { padding-left: .5rem; gap: .4rem; height: 2.1rem }
   #snapshots span, .file::before { display: none }
-  #files { max-height: 7rem }
+  #files { max-height: 7.5rem }
   #demo .node button { padding-left: calc(.35rem + var(--depth) * .3rem) }
   #demo .node .trash { flex-basis: 1.6rem }
   #current svg { display: none }

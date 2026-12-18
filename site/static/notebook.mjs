@@ -40,6 +40,8 @@ export function notebook() {
   const first = {
     'notes.md': '# Sunrise hike\n\nMeet at **6:00 AM** by the lake.',
     'gear.md': '# Packing list\n\n- Headlamp\n- Rain jacket',
+    'routes': null,
+    'routes/ridge.md': '# Ridge trail\n\n- Start at the lake\n- Follow the blue markers',
   };
   const second = { ...first, 'gear.md': first['gear.md'] + '\n- Water bottle' };
   const latest = { ...second, 'notes.md': `# Sunrise hike
