@@ -8,7 +8,7 @@
   {{ $description := .Description | default (.Summary | plainify | truncate 155) }}
   {{ if .IsHome }}
     {{ $title = "GitFS — Persistent memory for AI agents, backed by Git" }}
-    {{ $description = "Share context across agent sessions with Markdown files. GitFS commits and pushes changes to Git so you can inspect, compare and recover earlier notes." }}
+    {{ $description = "Keep your AI agent’s project notes in memory.md across sessions. GitFS commits and pushes changes to Git so you can browse and compare earlier versions." }}
   {{ end }}
   <title>{{ $title }}</title>
   <meta name="description" content="{{ $description }}">
