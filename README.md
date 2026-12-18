@@ -14,15 +14,15 @@ ls wp/history | head
 sudo umount wp
 ```
 
-GitFS clones full history by default. **On the development branch**, add [`depth=1,cache=true`](docs/usage.md#shallow-clones-and-persistent-checkouts) for a faster first mount and checkout reuse. These options require a build newer than 2.2.0.
+GitFS clones full history by default. Since 2.3.0, you can add [`depth=1,cache=true`](docs/usage.md#shallow-clones-and-persistent-checkouts) for a faster first mount and checkout reuse.
 
 For a private, writable mount, use a remote you can push to and `-o rw,branch=main`. With `sudo`, GitFS runs as root.
 
-With [GitFS 2.2.0](docs/usage.md#checking-and-requesting-sync), run `sudo gitfs status wp` before unmounting to see incoming commits. On a writable mount, close your files and run `gitfs sync --wait MOUNT` as the mounting user to confirm the push.
+With [GitFS 2.2.0 or later](docs/usage.md#checking-and-requesting-sync), run `sudo gitfs status wp` before unmounting to see incoming commits. On a writable mount, close your files and run `gitfs sync --wait MOUNT` as the mounting user to confirm the push.
 
 [Git LFS](docs/usage.md#git-lfs) is enabled by default since GitFS 2.1.0. Use `max_size=512` for writes up to 512 MiB. The default is 10 MiB.
 
-The Linux development build supports [optional agent search](docs/arguments.md#agent-search). With [the same index on 1,000 notes](benchmarks/memory/paired-index.md), a warm search took 1.28 ms through GitFS and 1.25 ms on a plain checkout with a separate index service.
+GitFS 2.4.0 adds [indexed search](docs/arguments.md#agent-search) for read-only Linux mounts. Use `gitfs search --stdin DIRECTORY` for repeated queries. [See the search benchmarks](benchmarks/memory/answers.md).
 
 [Install GitFS](docs/usage.md#installation) · [Mount options](docs/arguments.md) · [SSH walkthrough](docs/usage.md#wordpress-on-github) · [Recovery](docs/usage.md#shutdown-and-recovery)
 
