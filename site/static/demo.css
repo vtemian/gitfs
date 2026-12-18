@@ -6,7 +6,7 @@
 }
 #mount:not([hidden]) {
   display: flex; flex-direction: column; justify-content: center; align-items: center;
-  min-height: 27.65rem; gap: 2rem; container-type: inline-size;
+  min-height: calc(27.65rem + 2px); gap: 2rem; container-type: inline-size;
 }
 .mount-icons {
   --distance: clamp(9.6rem, 38cqi, 15rem);
@@ -22,7 +22,7 @@
 #mount-folder .cover { transform-origin: 50% 85% }
 #mount-folder.drop-target .cover, .mounting .cover { transform: scaleY(.78) scaleX(1.05) }
 #mount-folder.drop-target span { background: #245738 }
-.terminal { width: min(100%, 32rem); background: #141618; overflow: hidden }
+.terminal { position: relative; width: min(100%, 32rem); background: #141618; overflow: hidden }
 .terminal .titlebar { background: #212325 }
 .terminal .titlebar::after { content: ''; width: 1.98rem }
 .commands { padding: 1.4rem 1.6rem; font-size: 1rem; line-height: 2 }
@@ -41,6 +41,11 @@
 #run svg { width: 1rem }
 .mounting .run > span, .mounting .route { visibility: hidden }
 @media (prefers-reduced-motion: no-preference) {
+  .countdown .terminal::after {
+    content: ''; position: absolute; inset: auto 0 0; height: 2px; background: var(--green);
+    transform-origin: left; animation: countdown 3s linear;
+  }
+  @keyframes countdown { from { transform: scaleX(0) } }
   .commands span::after { animation: blink 1.2s steps(2, jump-none) 4 }
   @keyframes blink { 50% { opacity: 0 } }
   #repo:hover { transform: translateY(-4px) rotate(-5deg) }

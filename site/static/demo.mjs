@@ -1,5 +1,6 @@
 import { autosave, children, entry, notebook, parentOf, readPath, remap, within } from './notebook.mjs';
 import { lineDiff } from './diff.mjs';
+import { autoMount } from './mount.mjs';
 
 const demo = document.querySelector('#demo');
 const find = selector => demo.querySelector(selector);
@@ -475,9 +476,14 @@ const mount = document.querySelector('#mount');
 const run = mount.querySelector('#run');
 const repo = mount.querySelector('#repo');
 const folder = mount.querySelector('#mount-folder');
+function stopCountdown() {
+  cancelAutoMount();
+  mount.classList.remove('countdown');
+}
 function mountDemo(event) {
-  if (run.disabled) return;
-  const keyboard = event.type === 'click' && event.detail === 0;
+  if (run.disabled || mount.hidden) return;
+  stopCountdown();
+  const keyboard = event?.type === 'click' && event.detail === 0;
   run.disabled = true;
   run.querySelector('span').textContent = 'Mounting…';
   mount.classList.add('mounting');
@@ -488,8 +494,8 @@ function mountDemo(event) {
     mount.classList.remove('mounting');
     run.querySelector('span').textContent = 'Mount & edit';
     run.disabled = false;
-    // Keep focus on the next link if the visitor tabbed away during the animation.
-    if (document.activeElement !== document.body && document.activeElement !== run) return;
+    // Only explicit mounts should move focus or scroll the page.
+    if (!event || (document.activeElement !== document.body && document.activeElement !== run)) return;
     const focus = keyboard || matchMedia('(pointer: fine)').matches ? editor : find('#current');
     focus.focus({ preventScroll: true });
     demo.scrollIntoView({ block: 'nearest' });
@@ -498,8 +504,11 @@ function mountDemo(event) {
   else setTimeout(openEditor, 700);
 }
 run.onclick = mountDemo;
+run.onfocus = stopCountdown;
+mount.querySelector('.commands').onselectstart = stopCountdown;
 let draggingRepo = false;
 repo.ondragstart = event => {
+  stopCountdown();
   draggingRepo = true;
   event.dataTransfer.effectAllowed = 'copy';
   event.dataTransfer.setData('application/x-gitfs-repo', 'hike.git');
@@ -531,3 +540,5 @@ find('#reset').onclick = () => {
 };
 document.querySelector('.example').hidden = true;
 mount.hidden = false;
+// Reset leaves the commands available to read and replay at the visitor's pace.
+const cancelAutoMount = autoMount(window, mountDemo);
