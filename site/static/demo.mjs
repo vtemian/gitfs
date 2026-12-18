@@ -1,4 +1,4 @@
-import { notebook } from './notebook.mjs';
+import { autosave, notebook } from './notebook.mjs';
 
 const demo = document.querySelector('#demo');
 const find = selector => demo.querySelector(selector);
@@ -7,15 +7,14 @@ const editor = find('#editor');
 const save = find('#save');
 const snapshots = find('#snapshots');
 const status = find('[role=status]');
-let book, file;
-const drafts = new Map();
+let book, file, saver;
 
 function updateEditorState() {
   for (const button of files) {
-    button.toggleAttribute('data-dirty', drafts.has(button.textContent));
+    button.toggleAttribute('data-dirty', saver.dirty && button.textContent === file);
   }
-  save.disabled = !drafts.has(file) || editor.readOnly;
-  status.textContent = drafts.has(file) ? 'Unsaved changes' : 'Edit the Markdown, then save';
+  save.disabled = !saver.dirty;
+  status.textContent = saver.dirty ? 'Saving…' : 'Edit the Markdown · Autosave on';
 }
 
 function show(snapshot) {
@@ -31,7 +30,7 @@ function show(snapshot) {
   find('#path b').textContent = file;
   path.title = snapshot ? snapshots.querySelector('[aria-pressed=true]').title + file : path.textContent;
   editor.readOnly = !!snapshot;
-  editor.value = snapshot ? view.tree[file] : drafts.get(file) ?? view.tree[file];
+  editor.value = view.tree[file];
   editor.scrollTop = 0;
   save.hidden = !!snapshot;
   find('#back').hidden = !snapshot;
@@ -51,52 +50,73 @@ function addSnapshot(snapshot) {
   timestamp.textContent = clock.slice(0, 5);
   button.setAttribute('aria-label', 'Snapshot ' + day + ' ' + clock + ' ' + id.slice(0, 7));
   button.append(timestamp, id.slice(0, 7));
-  button.onclick = () => show(snapshot);
+  button.onclick = () => {
+    saver.flush();
+    show(snapshot);
+    button.scrollIntoView({ block: 'nearest' });
+  };
   snapshots.prepend(button);
 }
 
-editor.oninput = () => {
-  if (editor.value === book.log[0].tree[file]) drafts.delete(file);
-  else drafts.set(file, editor.value);
+function queueEdit(event) {
+  if (event.isComposing || editor.readOnly) return;
+  saver.edit(file, editor.value);
   updateEditorState();
+}
+editor.oninput = queueEdit;
+editor.oncompositionstart = () => saver.cancel();
+editor.oncompositionend = queueEdit;
+
+// Don't move a snapshot out from under a pointer before its click lands.
+snapshots.onpointerdown = () => {
+  if (!saver.dirty) return;
+  saver.pause();
+  function release() {
+    window.removeEventListener('pointerup', release);
+    window.removeEventListener('pointercancel', release);
+    saver.resume();
+  }
+  window.addEventListener('pointerup', release);
+  window.addEventListener('pointercancel', release);
 };
 
-function saveFile() {
-  if (editor.readOnly) return;
-  const head = book.save(file, editor.value);
-  if (!head) return;
-  drafts.delete(file);
+function saved(head) {
   updateEditorState();
   addSnapshot(head);
   snapshots.scrollTop = 0;
   snapshots.firstChild.className = 'fresh';
   status.textContent = 'Saved to history/ · ' + head.id.slice(0, 7);
-  editor.focus({ preventScroll: true });
 }
 
-save.onclick = saveFile;
+save.onclick = () => {
+  saver.flush();
+  editor.focus({ preventScroll: true });
+};
 demo.onkeydown = event => {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && !event.altKey && !event.shiftKey) {
+  if (!event.isComposing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && !event.altKey && !event.shiftKey) {
     event.preventDefault();
-    saveFile();
+    saver.flush();
   }
 };
 for (const button of files) {
   button.onclick = () => {
+    saver.flush();
     file = button.textContent;
     show();
   };
 }
-find('#current').onclick = () => show();
+find('#current').onclick = () => { saver.flush(); show(); };
 find('#back').onclick = () => { show(); editor.focus(); };
 find('#history').onclick = () => {
+  saver.flush();
   show(book.previous(file));
   snapshots.querySelector('[aria-pressed=true]').scrollIntoView({ block: 'nearest' });
 };
 function reset() {
+  saver?.cancel();
   book = notebook();
+  saver = autosave(book, saved);
   file = 'notes.md';
-  drafts.clear();
   snapshots.replaceChildren();
   book.log.slice().reverse().forEach(addSnapshot);
   show();

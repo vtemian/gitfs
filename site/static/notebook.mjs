@@ -32,3 +32,36 @@ Meet at **5:30 AM** by the lake.
     },
   };
 }
+
+// Keep a single pending edit. Navigation flushes it before switching files.
+export function autosave(book, onSaved) {
+  let pending, timer;
+  function cancel() {
+    clearTimeout(timer);
+    pending = undefined;
+  }
+  function flush() {
+    if (!pending) return;
+    const { file, text } = pending;
+    cancel();
+    const entry = book.save(file, text);
+    if (entry) onSaved(entry);
+  }
+  function resume() {
+    clearTimeout(timer);
+    if (pending) timer = setTimeout(flush, 1000);
+  }
+  return {
+    get dirty() { return !!pending; },
+    edit(file, text) {
+      cancel();
+      if (text === book.log[0].tree[file]) return;
+      pending = { file, text };
+      resume();
+    },
+    pause: () => clearTimeout(timer),
+    resume,
+    flush,
+    cancel,
+  };
+}
