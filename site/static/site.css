@@ -52,11 +52,11 @@ header a:last-child { margin: 0 0 0 auto }
   .tagline span em:last-child path { animation-delay: .85s }
   @keyframes underline { from { stroke-dashoffset: 1 } }
 }
-.actions { margin: 1.75rem 0 1rem; gap: .8rem }
+.actions { margin-top: 1.75rem; gap: .8rem }
 .actions a { padding: .7rem 1.3rem; gap: .55rem; border-radius: 3rem; border: 1px solid #393a38; font-size: .94rem; font-weight: 500 }
 .actions a:first-child { color: #111; background: var(--text); border-color: transparent }
 .actions a:first-child:hover { background: #d7eeda }
-.intro small, .guides { color: var(--muted); font-size: .925rem }
+.guides { color: var(--muted); font-size: .925rem }
 .desktop {
   position: relative; isolation: isolate;
   background:
@@ -245,6 +245,6 @@ td:last-child { min-width: 16rem }
   .brand img { width: 3rem }
   .intro p { margin-block: .75rem }
   .intro .tagline { margin-top: 1rem; font-size: 1.15rem }
-  .actions { margin: 1rem 0 .6rem; gap: .6rem }
+  .actions { margin-top: 1rem; gap: .6rem }
   .actions a { padding: .65rem 1rem }
 }
