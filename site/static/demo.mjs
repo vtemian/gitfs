@@ -496,7 +496,7 @@ function mountDemo(event) {
   function openEditor() {
     mount.hidden = true;
     demo.hidden = false;
-    mount.classList.remove('mounting', 'listing');
+    mount.classList.remove('mounting', 'listing', 'opening');
     output.hidden = true;
     run.querySelector('span').textContent = 'Mount & edit';
     run.disabled = false;
@@ -510,6 +510,7 @@ function mountDemo(event) {
     reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
     typeCommand: () => mount.classList.add('listing'),
     showFolders: () => { output.hidden = false; },
+    typeVim: () => mount.classList.add('opening'),
     openEditor,
   });
 }

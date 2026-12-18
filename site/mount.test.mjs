@@ -48,7 +48,7 @@ test('manual interaction cancels both event triggers and the timer', t => {
 });
 
 for (const reducedMotion of [false, true]) {
-  test(`mount preview shows folders before editing with ${reducedMotion ? 'reduced' : 'normal'} motion`, t => {
+  test(`mount preview lists folders and runs Vim with ${reducedMotion ? 'reduced' : 'normal'} motion`, t => {
     const timers = t.mock.timers;
     timers.enable({ apis: ['setTimeout'] });
     const calls = [];
@@ -56,6 +56,7 @@ for (const reducedMotion of [false, true]) {
       reducedMotion,
       typeCommand: () => calls.push('command'),
       showFolders: () => calls.push('folders'),
+      typeVim: () => calls.push('vim'),
       openEditor: () => calls.push('editor'),
     });
     if (!reducedMotion) {
@@ -68,11 +69,15 @@ for (const reducedMotion of [false, true]) {
       timers.tick(1);
     }
     assert.deepEqual(calls, ['command', 'folders']);
-    timers.tick(1099);
+    timers.tick(449);
     assert.deepEqual(calls, ['command', 'folders']);
     timers.tick(1);
-    assert.deepEqual(calls, ['command', 'folders', 'editor']);
+    assert.deepEqual(calls, ['command', 'folders', 'vim']);
+    timers.tick(reducedMotion ? 799 : 1449);
+    assert.deepEqual(calls, ['command', 'folders', 'vim']);
+    timers.tick(1);
+    assert.deepEqual(calls, ['command', 'folders', 'vim', 'editor']);
     timers.tick(3000);
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 4);
   });
 }

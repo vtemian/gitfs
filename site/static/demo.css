@@ -41,12 +41,13 @@
 /* Replace the button with the listing without moving the preceding commands. */
 .run, #mount-listing { grid-area: 3 / 1 }
 .run { display: flex; align-items: center; gap: 1rem; padding: 1.4rem 1.6rem 1.5rem; font: .85rem/1.5 system-ui, sans-serif; color: #b6bbbd }
-#mount-listing { visibility: hidden; padding-block: 0 1rem }
+#mount-listing { visibility: hidden; padding-block: 0 1rem; min-height: calc(3lh + 1rem) }
 .listing #mount-listing { visibility: visible }
 .listing #mount-commands span::after { content: none }
 .listing .run, .listing #repo { visibility: hidden }
 .listing #mount-folder { translate: calc(var(--distance) / -2) 0 }
 #mount-output { white-space: pre; color: #ecc381 }
+#mount:not(.opening) #mount-vim { display: none }
 #run {
   display: flex; align-items: center; justify-content: center; gap: .45rem; border: 0; border-radius: .45rem;
   font: inherit; font-size: .925rem; font-weight: 600; color: #102115; background: var(--green); padding: .65rem 1rem; cursor: pointer
@@ -67,6 +68,7 @@
   .countdown .commands span + span { --start: 1.86s; --type: .78s; --cursor: 1.14s }
   .listing #mount-folder { transition: translate .3s ease-out }
   .listing #mount-listing { --start: 0s; --type: .44s; --cursor: .55s }
+  #mount-vim { --type: 1.07s; --cursor: 1.45s }
   .countdown #mount-commands span::after, .listing #mount-listing span::after {
     content: ''; background: var(--surface);
     animation: type var(--type) steps(var(--chars)) var(--start) backwards,
@@ -95,6 +97,9 @@
   .run { padding: 1rem }
   #run { width: 100% }
   .run > span { display: none }
+}
+@container (max-width: 20rem) {
+  .commands { padding-inline: .6rem; font-size: min(.875rem, 5cqi) }
 }
 @media (hover: none) { .run > span { display: none } }
 @media (max-width: 42rem) { #mount:not([hidden]) { min-height: 23rem; gap: 1.4rem } }

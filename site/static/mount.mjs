@@ -24,10 +24,14 @@ export function autoMount(view, start) {
 }
 
 // Keep the directory listing readable even when animations are disabled.
-export function previewMount({ reducedMotion, typeCommand, showFolders, openEditor }) {
+export function previewMount({ reducedMotion, typeCommand, showFolders, typeVim, openEditor }) {
+  function edit() {
+    typeVim();
+    setTimeout(openEditor, reducedMotion ? 800 : 1450);
+  }
   function showResult() {
     showFolders();
-    setTimeout(openEditor, 1100);
+    setTimeout(edit, 450);
   }
   function list() {
     typeCommand();
