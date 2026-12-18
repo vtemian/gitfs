@@ -3,6 +3,7 @@
 <script type="importmap">
   {"imports": {
     "/mount.mjs": "/mount.mjs?v={{ readFile "static/mount.mjs" | crypto.SHA256 }}",
+    "/notebook.mjs": "/notebook.mjs?v={{ readFile "static/notebook.mjs" | crypto.SHA256 }}",
     "/contours.mjs": "/contours.mjs?v={{ readFile "static/contours.mjs" | crypto.SHA256 }}"
   }}
 </script>
@@ -35,7 +36,8 @@
       </svg></em> and <em>pushes<svg viewBox="0 0 70 8" preserveAspectRatio="none" aria-hidden="true">
         <path pathLength="1" d="M1 5Q34 1 68 3Q53 4 35 7"/>
       </svg></em>.</span></p>
-      <p>Mount a Git branch as a folder. Work in <code>current/</code> and browse past versions in <code>history/</code>.</p>
+      <p>Mount a Git branch as a folder.</p>
+      {{ partial "trail.html" . }}
       <nav class="actions">
         <a href="/docs/usage/#installation">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>

@@ -21,6 +21,10 @@ const newer = find('#newer');
 const status = find('[role=status]');
 const diff = find('#diff');
 const archive = find('#archive');
+const currentBranch = document.querySelector('.to-current');
+const historyBranch = document.querySelector('.to-history');
+const versionCount = historyBranch.querySelector('small');
+let requestedBranch;
 let book, file, saver, historyPath, confirmation;
 
 function updateEditorState() {
@@ -89,6 +93,7 @@ function renderFiles() {
 }
 
 function show(snapshot, compare = true) {
+  if (!demo.hidden) markBranch(snapshot ? historyBranch : currentBranch);
   if (!snapshot) historyPath = file;
   const folder = isFolder(file);
   for (const button of files.querySelectorAll('[data-path]')) {
@@ -139,6 +144,7 @@ function show(snapshot, compare = true) {
   }
   if (snapshot) {
     const position = book.positionOf(snapshot);
+    versionCount.textContent = 'Version ' + position + ' of ' + book.log.length;
     slider.max = book.log.length;
     slider.value = position;
     slider.setAttribute('aria-valuetext', position + ' of ' + slider.max + ', ' + snapshot.id.slice(0, 7));
@@ -168,6 +174,8 @@ function show(snapshot, compare = true) {
     find('#compare').onclick = () => snapshotView(snapshot, true);
     snapshotView(snapshot, compare);
     selected.scrollIntoView({ block: 'nearest' });
+  } else {
+    versionCount.textContent = book.log.length + ' versions';
   }
 }
 
@@ -262,6 +270,7 @@ snapshots.onpointerdown = () => {
 
 function saved(head, message = 'Saved to history/') {
   updateEditorState();
+  versionCount.textContent = book.log.length + ' versions';
   snapshots.firstChild?.classList.remove('fresh');
   addSnapshot(head);
   snapshots.scrollTop = 0;
@@ -486,6 +495,39 @@ function stopCountdown() {
   cancelAutoMount();
   mount.classList.remove('countdown');
 }
+
+function markBranch(selected) {
+  for (const button of [currentBranch, historyBranch]) {
+    if (button === selected) button.setAttribute('aria-current', 'location');
+    else button.removeAttribute('aria-current');
+  }
+}
+
+function visitBranch(button) {
+  saver.flush();
+  if (button === historyBranch) {
+    show(book.previous(historyPath, timeline.hidden ? undefined : slider.valueAsNumber));
+  } else {
+    const exists = entry(book.log[0].tree, historyPath) !== undefined;
+    openPath(exists ? historyPath : file);
+  }
+  const target = button === historyBranch ? diff : editor.hidden ? find('#current') : editor;
+  if (target !== editor || matchMedia('(pointer: fine)').matches) target.focus({ preventScroll: true });
+  demo.scrollIntoView({ block: 'nearest' });
+}
+
+for (const button of [currentBranch, historyBranch]) {
+  button.disabled = false;
+  button.onclick = () => {
+    if (!demo.hidden) return visitBranch(button);
+    // Keep the command sequence intact and use the latest choice when it ends.
+    requestedBranch = button;
+    markBranch(button);
+    mountDemo();
+    mount.scrollIntoView({ block: 'nearest' });
+  };
+}
+
 function mountDemo(event) {
   if (run.disabled || mount.hidden) return;
   stopCountdown();
@@ -501,6 +543,12 @@ function mountDemo(event) {
     output.hidden = true;
     run.querySelector('span').textContent = 'Mount & edit';
     run.disabled = false;
+    if (requestedBranch) {
+      const target = requestedBranch;
+      requestedBranch = null;
+      return visitBranch(target);
+    }
+    markBranch(currentBranch);
     // Only explicit mounts should move focus or scroll the page.
     if (!event || (document.activeElement !== document.body && document.activeElement !== run)) return;
     const focus = keyboard || matchMedia('(pointer: fine)').matches ? editor : find('#current');
@@ -555,6 +603,8 @@ find('#reset').onclick = () => {
   saver.cancel();
   clearTimeout(confirmation);
   camp.setAttribute('aria-pressed', 'false');
+  markBranch(null);
+  versionCount.textContent = 'Browse versions';
   demo.hidden = true;
   mount.hidden = false;
   run.focus();

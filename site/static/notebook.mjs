@@ -75,7 +75,9 @@ Meet at **5:30 AM** by the lake.
     version(position) {
       if (Number.isInteger(position) && position > 0) return log.at(-position);
     },
-    previous(file) {
+    previous(file, position) {
+      // Enter at the last change for this file, then step through the entire tree.
+      if (position !== undefined) return this.version(position - 1) ?? log[0];
       return log.find(snapshot => entry(snapshot.tree, file) !== entry(log[0].tree, file)) ?? log[1];
     },
     create(path, folder = false) {

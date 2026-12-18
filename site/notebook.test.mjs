@@ -26,6 +26,18 @@ test('each snapshot preserves the other file and previous skips unrelated edits'
   assert.equal(book.previous('notes.md'), gear);
 });
 
+test('the history shortcut finds a change, then cycles through every version', () => {
+  const book = notebook();
+  const [head, middle, oldest] = book.log;
+  assert.equal(book.previous('gear.md'), oldest);
+  assert.equal(book.previous('gear.md', 1), head);
+  assert.equal(book.previous('gear.md', 3), middle);
+  assert.equal(book.previous('gear.md', 2), oldest);
+  const saved = book.save('gear.md', 'Raincoat');
+  assert.equal(book.previous('gear.md'), head);
+  assert.equal(book.previous('gear.md', 1), saved);
+});
+
 test('unchanged saves create no commit and a fresh notebook resets the demo', () => {
   const book = notebook();
   const initial = structuredClone(book.log[0].tree);

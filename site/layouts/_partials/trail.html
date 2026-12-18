@@ -1,0 +1,27 @@
+<div class="trail" role="group" aria-label="Explore the mounted folder">
+  <div class="volume">
+    <svg viewBox="0 0 48 40" aria-hidden="true">
+      <path d="M3 25 9 7q1-3 4-3h22q3 0 4 3l6 18" fill="#343934" stroke="#a2aaa3"/>
+      <rect x="3" y="23" width="42" height="13" rx="4" fill="#232723" stroke="#b3bab4"/>
+      <path d="M10 29.5h15" stroke="#8a938c"/>
+      <circle cx="37" cy="29.5" r="2" fill="#94df9c" stroke="none"/>
+    </svg>
+    <code>trail/</code>
+  </div>
+  <svg class="fork" viewBox="0 0 72 100" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0 50h17"/>
+    <path class="live" d="M17 50C41 50 25 25 48 25h23"/>
+    <path class="past" d="M17 50C41 50 25 75 48 75h23"/>
+    <path class="transfer" pathLength="1" d="M71 25H48C25 25 41 50 17 50C41 50 25 75 48 75h23"/>
+  </svg>
+  {{ range slice "current" "history" }}
+    <button type="button" class="to-{{ . }}" aria-controls="demo" disabled>
+      <svg viewBox="0 0 36 32" aria-hidden="true">
+        <path d="M3 26V6q0-2 2-2h9l4 4h13q2 0 2 2v16Z" fill="currentColor" fill-opacity=".12"/>
+        <path d="M9 10h18v13H9z" fill="#fff" fill-opacity=".85" stroke="none"/>
+        <path class="lid" d="M2 14q0-2 2-2h28q2 0 2 2l-2 12q0 2-2 2H6q-2 0-2-2Z" fill="currentColor"/>
+      </svg>
+      <span><code>{{ . }}/</code><small>{{ if eq . "current" }}Edit files{{ else }}Browse versions{{ end }}</small></span>
+    </button>
+  {{ end }}
+</div>
