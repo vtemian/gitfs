@@ -4,20 +4,20 @@
 
 <p align="center">
   <a href="#install">Install</a> ·
-  <a href="#try-it-on-wordpress">WordPress example</a> ·
+  <a href="#try-it-on-the-linux-kernel">Linux kernel example</a> ·
   <a href="#releases">Releases</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
   <a href="docs/arguments.md">Mount options</a>
 </p>
 
-https://github.com/user-attachments/assets/d50ac1a8-24a5-4aac-9c6b-efe48933a269
+https://github.com/user-attachments/assets/1137c5f0-b07c-4571-83d1-2c2d2fd97d8c
 
-<p align="center">Two Codex sessions compare 16 years of WordPress themes, write a report and read a deleted file from history.</p>
+<p align="center">Two agent sessions trace Rust through four Linux releases, share notes and read a deleted task from history.</p>
 
 <p align="center">
-  <a href="recordings/GitFS-2.4.0.mp4?raw=true">GitFS 2.4.0 (90s MP4)</a> ·
-  <a href="recordings/wordpress-240.cast">Terminal recording</a> ·
-  <a href="docs/usage.md#wordpress-for-a-coding-agent">Replay both sessions</a> ·
+  <a href="recordings/GitFS-Linux.mp4?raw=true">GitFS 2.4.0 (90s MP4)</a> ·
+  <a href="recordings/linux-240.cast">Terminal recording</a> ·
+  <a href="docs/usage.md#replay-the-linux-kernel-demo">Replay both sessions</a> ·
   <a href="https://www.youtube.com/watch?v=LEJb1VZxRoE">Building a filesystem in Python (EuroPython 2015)</a>
 </p>
 
@@ -41,24 +41,24 @@ sudo apt-get install gitfs
 
 Linux requires FUSE 3 and OpenSSL 3. macOS requires macFUSE. [Installation guide](docs/usage.md#installation) · [Package checksums](https://github.com/vtemian/gitfs-builder/releases/download/v2.4.0-ppa83/SHA256SUMS) · [Archive checksums](https://github.com/vtemian/gitfs/releases/download/v2.4.0/SHA256SUMS)
 
-## Try it on WordPress
+## Try it on the Linux kernel
 
-How has WordPress’s minimum PHP version changed since EuroPython 2015? Compare a July 2015 snapshot with the current branch without switching commits.
+Which driver directories contain Rust code? Mount the latest kernel source and count `.rs` files in each directory.
 
 ```sh
-mkdir wp
-sudo mount -t fuse.gitfs -o ro,allow_other,cache=true,branch=gitfs-demo-search \
-  https://github.com/vtemian/WordPress.git wp
+mkdir linux
+sudo mount -t fuse.gitfs -o ro,allow_other,branch=master,depth=1 \
+  https://github.com/torvalds/linux.git linux
 
-grep '^\$required_php_version =' wp/history/2015-07-*/*-3248497cf3/wp-includes/version.php
-grep '^\$required_php_version =' wp/current/wp-includes/version.php
+head -n 4 linux/current/Makefile
+find linux/current/drivers -name '*.rs' | cut -d/ -f4 | sort | uniq -c
 
-sudo umount wp
+sudo umount linux
 ```
 
-The snapshot requires PHP **5.2.4**. The demo branch requires **7.4**. The first mount downloads the full history. `cache=true` keeps the checkout for the next mount.
+`depth=1` downloads the current source tree with one commit of history. `allow_other` gives all local users read access. The counts change as Linux evolves.
 
-This public example gives all local users read access. To edit files in `current/` and push changes with your own SSH key, [mount a writable fork](docs/usage.md#wordpress-on-github).
+[Replay the video’s four releases](docs/usage.md#replay-the-linux-kernel-demo) to compare Linux 6.0, 6.1, 6.12 and 6.18.
 
 ## Releases
 

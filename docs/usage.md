@@ -123,6 +123,23 @@ Since GitFS 2.3.0, `status` also shows the checkout path, whether storage persis
 
 Use `./sync` or `./status` as the remote argument when mounting a local repository named after one of the commands.
 
+## Replay the Linux kernel demo
+
+The [video](../recordings/GitFS-Linux.mp4?raw=true) and [terminal recording](../recordings/linux-240.cast) follow two scripted shell sessions on Bastion. Both use ordinary file commands and `tree`. Neither shell has Git, GitFS tools, credentials or network access.
+
+1. The [first session](../script/linux/first.sh) looks for Rust in Linux 6.0, reads the 6.1 sample and compares lists of `.rs` files under `drivers/` in 6.1 and 6.12. It leaves the lists and a question in `/notes`.
+2. After a fresh checkout, the [second session](../script/linux/second.sh) adds 6.18 and finds two more directories containing Rust files, `android` and `cpufreq`. It writes a report, deletes the task and reads it again from `/history/handoff`.
+
+The report counts **files**. A driver can span several files. The totals under `drivers/` were 0 in 6.1, 4 in 6.12 and 63 in 6.18.
+
+To replay from the GitFS repository root on Ubuntu 24.04 with GitFS 2.4.0, Git, FUSE 3, tree, diffutils and util-linux, run
+
+```sh
+sudo bash script/linux/demo.sh </dev/null
+```
+
+The [host script](../script/linux/demo.sh) needs mount and network namespace privileges and space for five kernel checkouts. It fetches four pinned tags from [torvalds/linux](https://github.com/torvalds/linux), mounts each release read-only and lets GitFS push notes to a disposable local branch based on 6.18. It checks the lists against the Git trees and verifies the handoff, report and deletion before cleaning up.
+
 ## WordPress for a coding agent
 
 How did the theme directories in [this WordPress fork](https://github.com/vtemian/WordPress/tree/gitfs-demo-search) change over 16 years? The [Bastion recording](../recordings/wordpress-240.cast) follows two shell sessions. Neither shell has Git, GitFS commands, credentials or external network access.
