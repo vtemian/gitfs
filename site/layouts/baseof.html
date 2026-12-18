@@ -16,7 +16,7 @@
   <meta property="og:description" content="{{ $description }}">
   <link rel="canonical" href="{{ .Permalink }}">
   <link rel="icon" href="/gitfs.svg">
-  <link rel="stylesheet" href="/site.css">
+  <link rel="stylesheet" href="/site.css?v={{ readFile "static/site.css" | crypto.SHA256 }}">
   {{ block "head" . }}{{ end }}
 </head>
 <body>

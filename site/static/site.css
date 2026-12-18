@@ -25,44 +25,153 @@ header a:first-child { gap: .6rem; font-size: 1.25rem; font-weight: 600; color: 
 footer span { margin-right: auto }
 header a:last-child { margin: 0 0 0 auto }
 
-.home { display: grid; align-content: center; gap: 2.5rem; padding-block: 3rem }
+.home {
+  --section-space: clamp(3rem, min(6vw, 7.5svh), 5rem);
+  display: grid; align-content: center; gap: var(--section-space); padding-block: var(--section-space);
+}
 .hero { display: grid; grid-template-columns: 1fr 2fr; align-items: center; gap: 3.2rem }
 .brand { gap: .8rem }
+#sunrise {
+  position: relative; padding: 0; border: 0; border-radius: 50%; overflow: hidden;
+  flex: none; background: transparent; display: grid;
+}
+#sunrise:enabled { cursor: pointer }
+#sunrise svg { position: absolute; inset: 0; width: 100%; stroke: none; opacity: 0 }
+#sunrise[aria-pressed=true] svg { opacity: 1 }
 .brand h1 { margin: 0; font-size: 4.5rem; font-weight: 550; line-height: 1; letter-spacing: -.06em }
 .brand a { align-self: flex-start; background: #212220; padding: .18rem .6rem; border-radius: 2rem; font-size: .8125rem; color: #c6c7c3 }
 .brand a:hover { background: #333 }
 .intro p { color: #c1c2bf; text-wrap: pretty; margin: 1.1rem 0 }
 .intro .tagline { color: var(--text); font-size: 1.32rem; font-weight: 500; letter-spacing: -.025em; margin-top: 1.75rem }
 .tagline span { display: inline-block }
-.actions { margin: 1.75rem 0 1rem; gap: .8rem }
+.tagline em { position: relative; font-style: normal }
+.tagline svg {
+  position: absolute; left: -3%; bottom: -.28em; width: 106%; height: .36em;
+  stroke: #ff6c60; stroke-width: 2; overflow: visible; pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tagline path { stroke-dasharray: 1; animation: underline .32s ease-out .15s backwards }
+  .tagline span em:first-child path { animation-delay: .5s }
+  .tagline span em:last-child path { animation-delay: .85s }
+  @keyframes underline { from { stroke-dashoffset: 1 } }
+}
+.actions { margin-top: 1.75rem; gap: .8rem }
 .actions a { padding: .7rem 1.3rem; gap: .55rem; border-radius: 3rem; border: 1px solid #393a38; font-size: .94rem; font-weight: 500 }
 .actions a:first-child { color: #111; background: var(--text); border-color: transparent }
 .actions a:first-child:hover { background: #d7eeda }
-.intro small, .guides { color: var(--muted); font-size: .925rem }
+.guides { color: var(--muted); font-size: .925rem }
 .desktop {
-  background: #223b30 url(/alpine.webp) center / cover;
+  position: relative; isolation: isolate;
+  background:
+    radial-gradient(ellipse at 94% 4%, #315c4d, transparent 53%),
+    radial-gradient(ellipse at 4% 94%, #344d32, transparent 49%),
+    #101e1a;
+  box-shadow: inset 0 0 0 1px #b1f5ca24;
   border-radius: 1rem; min-width: 0; padding: 8% 4% 4%; aspect-ratio: 1.52;
   display: grid; align-items: center; grid-template-columns: minmax(0, 1fr);
+}
+.contours {
+  position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%;
+  overflow: hidden; border-radius: inherit; pointer-events: none;
+  stroke: #9be2b1; stroke-width: 1; stroke-opacity: .22;
+}
+.contours > * { vector-effect: non-scaling-stroke }
+.desktop::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; opacity: 0; pointer-events: none;
+  background: radial-gradient(ellipse at 87% 1%, #bc7348, transparent 56%),
+              radial-gradient(ellipse at 2% 94%, #694357, transparent 57%), #262336;
+}
+.hero:has(#sunrise[aria-pressed=true]) .desktop::before { opacity: 1 }
+.hero:has(#sunrise[aria-pressed=true]) .contours { stroke: #ffe4ab; stroke-opacity: .3 }
+@media (prefers-reduced-motion: no-preference) {
+  .desktop::before, #sunrise svg { transition: opacity .45s }
+  .contours { transition: stroke .45s, stroke-opacity .45s }
+  #sunrise:enabled:hover img { transform: rotate(-8deg) }
+  #sunrise img { transition: transform .2s }
+  #sunrise[aria-pressed=true] circle { animation: rise .75s ease-out }
+  @keyframes rise { from { transform: translateY(36px) } }
 }
 .example { margin: 0; background: #161818; border-radius: .65rem; padding: 2rem; overflow: auto }
 .example code { color: #dfdfde }
 .example b { color: var(--green) }
-.guides { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2rem; padding-top: 1.7rem; border-top: 1px solid var(--line) }
+.guides {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 2rem;
+  padding-block: calc(var(--section-space) * .75); border-block: 1px solid var(--line);
+}
 .guides svg { color: var(--green); margin-right: .55rem; vertical-align: -.28rem }
 .guides b { color: var(--text); font-size: 1rem; font-weight: 550 }
-.guides b::after { content: ""; display: block; height: .3rem }
+.guides b::after { content: ""; display: block; height: .45rem }
 .guides a:hover { color: #ccc }
 .guides a:hover b { color: var(--green) }
 .benchmarks {
-  display: grid; grid-template-columns: 1fr 2fr; column-gap: 2rem;
-  padding-top: 1.7rem; border-top: 1px solid var(--line); font-size: .925rem; color: var(--muted)
+  --python: #e6be83;
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2rem;
+  font-size: .9rem; color: var(--muted); font-variant-numeric: tabular-nums;
 }
-.benchmarks h2, .benchmarks p { margin: 0 }
-.benchmarks h2 { font-size: 1rem; font-weight: 550; color: var(--text) }
-.benchmarks div { grid-column: 2; grid-row: 1 / 3; max-width: 46rem }
-.benchmarks strong { color: var(--text); font-weight: 550 }
-.benchmarks a { color: var(--green); width: fit-content }
-.benchmarks a:hover { text-decoration: underline }
+.benchmarks h2 { margin: 0 0 .5rem; font-size: 1.65rem; line-height: 1.25; font-weight: 550; letter-spacing: -.035em; color: var(--text) }
+.benchmarks p { margin: 0 }
+.bench-links, .bench-key { display: flex; flex-wrap: wrap; gap: .4rem 1.35rem }
+.bench-links a { color: var(--green) }
+.bench-links a:hover { text-decoration: underline }
+.bench-key { grid-column: 1 / -1; font-size: .85rem }
+.bench-compare { grid-column: 1 / -1; display: flex; gap: 3%; align-items: center; min-width: 0 }
+.benchmarks button { color: inherit; background: none; border: 0; font: inherit; padding: 0; text-align: left }
+.benchmarks button:enabled { cursor: pointer }
+.benchmarks table { flex: 1; border-collapse: collapse; line-height: 1.4 }
+.benchmarks :is(th,td) {
+  min-width: 0; padding: .8rem .55rem; border-width: 0 0 1px;
+  vertical-align: middle; text-align: right; white-space: nowrap;
+}
+.benchmarks th { font-size: .86rem; font-weight: 500 }
+.benchmarks th:first-child { text-align: left; white-space: normal; padding-left: .85rem }
+.benchmarks tbody th { color: #d7dad6; font-weight: 400; font-size: .9rem }
+.benchmarks td:nth-child(3) { color: var(--text) }
+.benchmarks td:last-child { min-width: 0; color: var(--green); font-weight: 550 }
+.benchmarks tbody tr { position: relative }
+.benchmarks tbody button:enabled::after { content: ''; position: absolute; inset: 0 }
+.benchmarks tbody tr:has(:enabled:hover) { background: #ffffff08 }
+.benchmarks tbody tr:has([aria-pressed=true]) { background: #94df9c0e; box-shadow: inset 2px 0 var(--green) }
+.benchmarks [aria-pressed=true] { color: var(--green) }
+.benchmarks :is(.python,.rust)::before {
+  content: ''; display: inline-block; vertical-align: .04em; width: .56rem; height: .56rem;
+  border-radius: 2px; margin-right: .4rem; background: var(--python);
+}
+.benchmarks .rust::before { background: var(--green) }
+.benchmarks figure {
+  position: relative; flex: none; width: 38%; margin: 0; padding: 1.4rem 1.5rem 1rem;
+  background: #141714; border: 1px solid #2c332d; border-radius: 1rem;
+}
+.benchmarks figcaption { color: var(--text); font-weight: 500; font-size: 1rem }
+.benchmarks .workload { display: block; padding-right: 4.5rem }
+.benchmarks strong { display: block; font-size: 2.5rem; font-weight: 550; letter-spacing: -.045em; color: var(--green); line-height: 1.3 }
+.bench-step { position: absolute; top: 1.15rem; right: 1.25rem; display: flex; gap: .25rem }
+.bench-step button { display: grid; place-items: center; width: 2rem; height: 2rem; border: 1px solid #373d37; border-radius: 50% }
+.bench-step button:first-child { transform: rotate(180deg) }
+.bench-step button:hover { color: var(--text); background: #ffffff0d }
+.bench-step svg { width: 1rem }
+.plot {
+  position: relative; margin: 1.75rem 0 2.5rem 3.8rem; height: 8rem; display: flex;
+  color: #a3a9a4; font-size: .75rem; line-height: 1; border-bottom: 1px solid #404540;
+}
+.plot > :is(.ceiling,.midpoint,.zero) { position: absolute; right: calc(100% + .55rem); transform: translateY(-50%); white-space: nowrap }
+.midpoint { top: 50% }
+.zero { top: 100% }
+.plot::before { content: ''; position: absolute; inset: 0 0 50%; border-block: 1px dashed #343c35 }
+.pair { position: relative; display: flex; align-items: end; justify-content: center; gap: 2px; flex: 1 }
+.pair i { width: 31%; background: var(--python); border-radius: 2px 2px 0 0 }
+.pair i + i { background: var(--green) }
+.pair small { position: absolute; top: calc(100% + .55rem); font: inherit }
+.plot input { position: absolute; inset: 0; width: 100%; height: 118%; opacity: 0; margin: 0; cursor: crosshair; touch-action: pan-y }
+.plot:has(:focus-visible) { outline: 2px solid var(--green); outline-offset: 3px }
+.plot:has(.inspected) .pair:not(.inspected) { opacity: .48 }
+.inspected small { color: var(--text) }
+.readout { border-top: 1px solid var(--line); padding-top: .7rem; display: flex; align-items: center; justify-content: space-between; font-size: .85rem }
+.readout b { display: block; font-weight: 500 }
+.readout span b { color: var(--text) }
+@media (prefers-reduced-motion: no-preference) {
+  .pair i { transition: height .25s ease-out }
+  .pair { transition: opacity .12s }
+}
 .results table { font-size: .9rem; font-variant-numeric: tabular-nums; overflow-wrap: normal }
 .results table :is(th,td) { min-width: 0; border-width: 0 0 1px }
 .results :is(th,td):first-child { width: 100%; min-width: 10rem }
@@ -87,15 +196,17 @@ article table { display: block; overflow: auto; border-collapse: collapse; text-
 th, td { padding: .7rem; border: 1px solid var(--line); vertical-align: top; min-width: 7rem }
 td:last-child { min-width: 16rem }
 @media (min-width: 62.01rem) and (max-height: 49rem) {
-  .home { padding-block: 1.65rem; gap: 1.65rem }
   .desktop { aspect-ratio: 1.62 }
-  .guides { padding-top: 1.25rem }
   footer { padding-block: 1rem }
 }
 @media (max-width: 62rem) {
-  .home { width: min(100%, 44rem); margin: auto; gap: 2rem }
+  .home { width: min(100%, 44rem); margin: auto }
   .hero { grid-template-columns: 100%; gap: 2rem }
   .intro { max-width: 30rem }
+  .benchmarks { grid-template-columns: minmax(0, 1fr); gap: 1.5rem }
+  .bench-links { order: 1 }
+  .bench-compare { flex-direction: column; align-items: stretch; gap: 1.5rem }
+  .benchmarks figure { width: 100% }
   .brand h1 { font-size: 3.6rem }
   .brand img { width: 3.5rem; height: auto }
   .docs { display: block; margin-block: 2rem }
@@ -104,16 +215,38 @@ td:last-child { min-width: 16rem }
   #TableOfContents { display: none }
 }
 @media (max-width: 42rem) {
-  .benchmarks { display: flex; flex-direction: column; gap: .6rem }
+  .benchmarks figure { padding: 1.1rem .95rem .85rem }
+  .benchmarks strong { font-size: 2rem }
+  .bench-step { top: .8rem; right: .85rem }
+  .benchmarks .workload { font-size: .9rem; min-height: 2.8em; line-height: 1.4 }
+  .benchmarks .plot { margin-left: 3.5rem; font-size: .7rem }
+  .benchmarks .readout, .benchmarks table, .benchmarks th, .benchmarks tbody th { font-size: .8rem }
+  .benchmarks :is(th,td) { padding: .7rem .25rem }
+  .benchmarks th:first-child { padding-left: .55rem }
   .results :is(thead,tbody) { display: block }
   .results tr { display: grid; grid-template-columns: 1fr 1fr .73fr; column-gap: .85rem; border-bottom: 1px solid var(--line) }
   .results table tr :is(th,td) { border: 0; padding: .5rem 0; font-size: .8rem }
   .results table tr > :first-child { grid-column: 1 / -1; color: var(--text); font-weight: 550; padding-bottom: 0; font-size: .9rem }
   .results table tr > :not(:first-child) { white-space: normal; text-align: left }
   .results table tr > :last-child { text-align: right }
-  .home { padding-block: 2rem }
+  .home { padding-top: 2rem }
   .desktop { padding: 6% 2.5% 3%; aspect-ratio: auto }
   .example { padding: 1rem; font-size: .75rem }
-  .guides { grid-template-columns: 1fr; gap: 1.3rem }
+  .guides { grid-template-columns: 1fr; gap: 1.75rem }
   footer { flex-wrap: wrap; gap: .7rem; font-size: .8125rem }
+}
+@media (max-width: 30rem) {
+  .benchmarks tr { display: grid; grid-template-columns: 1fr 1fr .8fr; border-bottom: 1px solid var(--line) }
+  .benchmarks table :is(th,td) { padding: .2rem .55rem .65rem; border: none; text-align: left }
+  .benchmarks table th:first-child { grid-column: 1 / -1; padding-block: .6rem 0; font-size: .9rem }
+  .benchmarks table tr > :last-child { text-align: right }
+}
+@media (max-width: 24rem) {
+  .home { padding-top: 1.5rem }
+  .brand h1 { font-size: 3rem }
+  .brand img { width: 3rem }
+  .intro p { margin-block: .75rem }
+  .intro .tagline { margin-top: 1rem; font-size: 1.15rem }
+  .actions { margin-top: 1rem; gap: .6rem }
+  .actions a { padding: .65rem 1rem }
 }

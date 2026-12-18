@@ -1,10 +1,13 @@
-import { autosave, children, entry, notebook, parentOf, readPath, remap, within } from './notebook.mjs';
+import { autosave, children, entry, notebook, parentOf, readPath, remap, treeRows, within } from './notebook.mjs';
 import { lineDiff } from './diff.mjs';
 import { autoMount, previewMount } from './mount.mjs';
+import { animateContours } from './contours.mjs';
 
 const demo = document.querySelector('#demo');
 const find = selector => demo.querySelector(selector);
 const files = find('#files');
+const trailFiles = document.querySelector('#trail-files');
+const currentRows = () => document.querySelectorAll(':is(#files, #trail-files) [data-path]');
 let expanded = new Set();
 const folderView = find('#folder-view');
 const entryDialog = find('#entry-dialog');
@@ -13,6 +16,8 @@ const deletion = find('#deletion');
 const editor = find('#editor');
 const save = find('#save');
 const snapshots = find('#snapshots');
+const trailSnapshots = document.querySelector('#trail-snapshots');
+const historyLists = [snapshots, trailSnapshots];
 const timeline = find('#timeline');
 const slider = find('#version');
 const older = find('#older');
@@ -20,12 +25,16 @@ const newer = find('#newer');
 const status = find('[role=status]');
 const diff = find('#diff');
 const archive = find('#archive');
+const currentBranch = document.querySelector('.to-current');
+const historyBranch = document.querySelector('.to-history');
+const versionCount = historyBranch.querySelector('small');
+let requestedBranch;
 let book, file, saver, historyPath, confirmation;
 
 function updateEditorState() {
   clearTimeout(confirmation);
   save.classList.remove('confirmed');
-  for (const button of files.querySelectorAll('[data-path]')) {
+  for (const button of currentRows()) {
     button.toggleAttribute('data-dirty', saver.dirty && button.dataset.path === file);
   }
   save.disabled = !saver.dirty;
@@ -46,55 +55,80 @@ function openPath(path, expand = true) {
   }
   renderFiles();
   show();
-  files.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
+  revealSelection(files);
+  revealSelection(trailFiles);
+}
+
+// Keep the matching row in view without scrolling the whole page to the other tree.
+function revealSelection(list, button = list.querySelector('[aria-pressed=true]')) {
+  if (!button || !list.clientHeight) return;
+  const row = button.getBoundingClientRect();
+  const bounds = list.getBoundingClientRect();
+  if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
+  else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
+}
+
+function treeButton(item, prefix) {
+  const button = document.createElement('button');
+  button.dataset.path = item.path;
+  button.className = item.folder ? 'directory' : 'file';
+  button.style.setProperty('--depth', Math.min(3, item.depth));
+  button.title = prefix + item.path;
+  const name = document.createElement('span');
+  name.textContent = item.name;
+  button.append(name);
+  if (item.folder) button.setAttribute('aria-expanded', item.open);
+  return button;
+}
+
+function updateCurrentLabel() {
+  currentBranch.querySelector('small').textContent = file ? file.split('/').at(-1) + (isFolder(file) ? '/' : '') : 'All files';
 }
 
 function renderFiles() {
-  const tree = book.log[0].tree;
-  files.replaceChildren();
-  function append(parent, depth) {
-    for (const path of children(tree, parent)) {
-      const folder = isFolder(path);
+  const rows = treeRows(book.log[0].tree, expanded);
+  updateCurrentLabel();
+  for (const list of [files, trailFiles]) {
+    list.replaceChildren();
+    for (const item of rows) {
       const row = document.createElement('div');
       row.className = 'node';
-      row.style.setProperty('--depth', Math.min(3, depth));
-      const button = document.createElement('button');
-      button.dataset.path = path;
-      button.className = folder ? 'directory' : 'file';
-      button.title = 'current/' + path;
-      const name = document.createElement('span');
-      name.textContent = path.split('/').at(-1) + (folder ? '/' : '');
-      button.append(name);
-      if (folder) {
-        row.dataset.folder = path;
-        button.setAttribute('aria-expanded', expanded.has(path));
-      } else {
-        button.draggable = true;
-      }
+      const button = treeButton(item, 'current/');
       button.onclick = () => {
-        openPath(path, !expanded.has(path));
-        files.querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
+        openPath(item.path, !item.open);
+        list.querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
+        if (list === trailFiles && !item.folder) demo.scrollIntoView({ block: 'nearest' });
       };
-      const remove = find('#trash').content.firstElementChild.cloneNode(true);
-      remove.title = 'Delete ' + path;
-      remove.setAttribute('aria-label', remove.title);
-      remove.onclick = () => confirmRemoval(path);
-      row.append(button, remove);
-      files.append(row);
-      if (folder && expanded.has(path)) append(path, depth + 1);
+      row.append(button);
+      if (list === files) {
+        if (item.folder) row.dataset.folder = item.path;
+        else button.draggable = true;
+        const remove = find('#trash').content.firstElementChild.cloneNode(true);
+        remove.title = 'Delete ' + item.path;
+        remove.setAttribute('aria-label', remove.title);
+        remove.onclick = () => confirmRemoval(item.path);
+        row.append(remove);
+      }
+      list.append(row);
     }
+    if (!rows.length) list.textContent = 'Empty folder';
   }
-  append('', 0);
 }
 
 function show(snapshot, compare = true) {
+  if (!demo.hidden) markBranch(snapshot ? historyBranch : currentBranch);
   if (!snapshot) historyPath = file;
   const folder = isFolder(file);
-  for (const button of files.querySelectorAll('[data-path]')) {
+  for (const button of currentRows()) {
     button.setAttribute('aria-pressed', !snapshot && button.dataset.path === file);
   }
-  for (const button of snapshots.children) {
-    button.setAttribute('aria-pressed', snapshot?.id === button.dataset.id);
+  for (const list of historyLists) {
+    list.querySelector('.snapshot-files')?.remove();
+    for (const button of list.children) {
+      const active = snapshot?.id === button.dataset.id;
+      button.setAttribute('aria-pressed', active);
+      button.setAttribute('aria-expanded', active);
+    }
   }
   const path = find('#path');
   path.hidden = !!snapshot;
@@ -102,7 +136,6 @@ function show(snapshot, compare = true) {
   const parent = parentOf(file);
   find('#path span').textContent = file ? 'current/' + (parent ? parent + '/' : '') : '';
   find('#path b').textContent = file ? file.split('/').at(-1) + (folder ? '/' : '') : 'current/';
-  const selected = snapshots.querySelector('[aria-pressed=true]');
   path.title = path.textContent;
   editor.setAttribute('aria-label', path.textContent);
   editor.readOnly = !!snapshot || folder;
@@ -138,35 +171,16 @@ function show(snapshot, compare = true) {
   }
   if (snapshot) {
     const position = book.positionOf(snapshot);
+    versionCount.textContent = 'Version ' + position + ' of ' + book.log.length;
     slider.max = book.log.length;
     slider.value = position;
     slider.setAttribute('aria-valuetext', position + ' of ' + slider.max + ', ' + snapshot.id.slice(0, 7));
     find('#position').textContent = String(position).padStart(slider.max.length) + ' / ' + slider.max;
     older.disabled = position === 1;
     newer.disabled = position === book.log.length;
-    const now = book.log[0].tree;
-    // Keep the current path as the selection while showing each version's original name.
-    const paths = new Map(['', ...Object.keys(now), historyPath].map(name => [name, book.pathAt(snapshot, name)]));
-    const originals = new Set(paths.values());
-    for (const name of Object.keys(snapshot.tree)) {
-      if (!originals.has(name)) paths.set(name, name);
-    }
-    archive.replaceChildren();
-    for (const [key, name] of paths) {
-      const source = Object.hasOwn(snapshot.tree, name) ? snapshot.tree : now;
-      const leaf = name ? name.split('/').at(-1) + (source[name] === null ? '/' : '') : './';
-      const directory = parentOf(name);
-      archive.add(new Option(directory ? leaf + ' (' + directory + '/)' : leaf, key));
-    }
-    archive.value = historyPath;
-    archive.onchange = () => {
-      historyPath = archive.value;
-      snapshotView(snapshot, !diff.hidden);
-    };
-    find('#original').onclick = () => snapshotView(snapshot, false);
-    find('#compare').onclick = () => snapshotView(snapshot, true);
-    snapshotView(snapshot, compare);
-    selected.scrollIntoView({ block: 'nearest' });
+    openSnapshot(snapshot, compare);
+  } else {
+    versionCount.textContent = book.log.length + ' versions';
   }
 }
 
@@ -178,10 +192,76 @@ slider.oninput = () => seek(slider.valueAsNumber);
 older.onclick = () => seek(slider.valueAsNumber - 1);
 newer.onclick = () => seek(slider.valueAsNumber + 1);
 
-function snapshotView(snapshot, compare) {
-  const original = book.pathAt(snapshot, historyPath);
-  const before = readPath(snapshot.tree, original);
-  const after = readPath(book.log[0].tree, historyPath);
+function openSnapshot(snapshot, compare) {
+  const paths = book.pathsAt(snapshot);
+  const expanded = new Set(Object.keys(snapshot.tree));
+  let index = paths.findIndex(pair => pair.current === historyPath);
+  if (index < 0) index = paths.findIndex(pair => pair.original === historyPath);
+  if (index < 0) index = 0;
+
+  archive.replaceChildren();
+  for (const { original, current } of paths) {
+    const name = original ?? current;
+    const source = original === undefined ? book.log[0].tree : snapshot.tree;
+    const leaf = name ? name.split('/').at(-1) + (source[name] === null ? '/' : '') : './';
+    const dir = parentOf(name);
+    archive.add(new Option(dir ? leaf + ' (' + dir + '/)' : leaf, current ?? original));
+  }
+
+  function setView(showDiff) {
+    compare = showDiff;
+    snapshotView(snapshot, paths[archive.selectedIndex], compare);
+  }
+
+  function select(next) {
+    archive.selectedIndex = next;
+    const pair = paths[next];
+    historyPath = pair.current ?? pair.original;
+    // Both current/ buttons return to the live counterpart, or the root after deletion.
+    file = pair.current ?? '';
+    updateCurrentLabel();
+    for (let dir = parentOf(pair.original ?? ''); dir; dir = parentOf(dir)) expanded.add(dir);
+    setView(compare);
+    const rows = treeRows(snapshot.tree, expanded);
+    for (const list of historyLists) {
+      const version = list.querySelector('.version[aria-pressed=true]');
+      const subtree = document.createElement('div');
+      subtree.className = 'snapshot-files';
+      for (const item of rows) {
+        const button = treeButton(item, version.title);
+        button.setAttribute('aria-pressed', item.path === pair.original);
+        button.onclick = () => {
+          if (item.folder) {
+            if (item.open) expanded.delete(item.path);
+            else expanded.add(item.path);
+          }
+          select(paths.findIndex(path => path.original === item.path));
+          list.querySelector('.snapshot-files [aria-pressed=true]').focus({ preventScroll: true });
+          if (list === trailSnapshots && !item.folder) demo.scrollIntoView({ block: 'nearest' });
+        };
+        subtree.append(button);
+      }
+      if (!rows.length) subtree.textContent = 'Empty folder';
+      list.querySelector('.snapshot-files')?.remove();
+      version.after(subtree);
+      if (version.offsetHeight + subtree.offsetHeight <= list.clientHeight) {
+        revealSelection(list, version);
+        revealSelection(list, subtree);
+      } else {
+        revealSelection(list, subtree.querySelector('[aria-pressed=true]') ?? version);
+      }
+    }
+  }
+  archive.onchange = () => select(archive.selectedIndex);
+  find('#original').onclick = () => setView(false);
+  find('#compare').onclick = () => setView(true);
+  select(index);
+}
+
+function snapshotView(snapshot, pair, compare) {
+  const original = pair.original ?? pair.current;
+  const before = pair.original === undefined ? undefined : readPath(snapshot.tree, original);
+  const after = pair.current === undefined ? undefined : readPath(book.log[0].tree, pair.current);
   archive.title = 'history/…/' + original;
   editor.setAttribute('aria-label', archive.title);
   editor.value = before ?? '';
@@ -222,7 +302,9 @@ function addSnapshot(snapshot) {
   const day = [time.getFullYear(), time.getMonth() + 1, time.getDate()].map(n => String(n).padStart(2, '0')).join('-');
   const clock = time.toTimeString().slice(0, 8);
   const button = document.createElement('button');
+  button.className = 'version';
   button.dataset.id = id;
+  button.setAttribute('aria-expanded', false);
   button.setAttribute('aria-pressed', false);
   button.title = 'history/' + day + '/' + clock.replaceAll(':', '-') + '-' + id + '/';
   const timestamp = document.createElement('span');
@@ -233,6 +315,9 @@ function addSnapshot(snapshot) {
     saver.flush();
     show(snapshot);
   };
+  const copy = button.cloneNode(true);
+  copy.onclick = button.onclick;
+  trailSnapshots.prepend(copy);
   snapshots.prepend(button);
 }
 
@@ -261,10 +346,11 @@ snapshots.onpointerdown = () => {
 
 function saved(head, message = 'Saved to history/') {
   updateEditorState();
+  versionCount.textContent = book.log.length + ' versions';
   snapshots.firstChild?.classList.remove('fresh');
   addSnapshot(head);
   snapshots.scrollTop = 0;
-  snapshots.firstChild.className = 'fresh';
+  snapshots.firstChild.classList.add('fresh');
   status.textContent = message + ' · ' + head.id.slice(0, 7);
 }
 
@@ -298,7 +384,7 @@ demo.onkeydown = event => {
   if (timeline.hidden || event.ctrlKey || event.metaKey) return;
   if (event.key === 'Escape') {
     event.preventDefault();
-    show();
+    openPath(file);
     (editor.hidden ? find('#current') : editor).focus();
   } else if (snapshots.contains(event.target) || event.target === find('#history')) {
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
@@ -457,18 +543,19 @@ function confirmRemoval(path) {
 }
 find('#cancel-delete').onclick = () => deletion.close();
 
-find('#current').onclick = () => openPath(timeline.hidden ? '' : file);
-find('#history').onclick = () => {
+function browseHistory() {
   saver.flush();
-  show(book.previous(historyPath));
-};
+  show(book.previous(historyPath, timeline.hidden ? undefined : slider.valueAsNumber));
+}
+find('#current').onclick = () => openPath(timeline.hidden ? '' : file);
+find('#history').onclick = browseHistory;
 function startNotebook() {
   book = notebook();
   saver = autosave(book, fileSaved);
   file = 'notes.md';
   expanded.clear();
   renderFiles();
-  snapshots.replaceChildren();
+  for (const list of historyLists) list.replaceChildren();
   book.log.slice().reverse().forEach(addSnapshot);
   show();
 }
@@ -485,6 +572,43 @@ function stopCountdown() {
   cancelAutoMount();
   mount.classList.remove('countdown');
 }
+
+function markBranch(selected) {
+  trailFiles.hidden = selected !== currentBranch || demo.hidden;
+  trailSnapshots.hidden = selected !== historyBranch || demo.hidden;
+  for (const button of [currentBranch, historyBranch]) {
+    if (button === selected) button.setAttribute('aria-current', 'location');
+    else button.removeAttribute('aria-current');
+  }
+}
+
+function visitBranch(button) {
+  if (button === historyBranch) {
+    browseHistory();
+    if (matchMedia('(max-width: 62rem)').matches) {
+      historyBranch.scrollIntoView({ block: 'start' });
+      return;
+    }
+  } else {
+    openPath(file);
+  }
+  const target = button === historyBranch ? diff : editor.hidden ? find('#current') : editor;
+  if (target !== editor || matchMedia('(pointer: fine)').matches) target.focus({ preventScroll: true });
+  demo.scrollIntoView({ block: 'nearest' });
+}
+
+for (const button of [currentBranch, historyBranch]) {
+  button.disabled = false;
+  button.onclick = () => {
+    if (!demo.hidden) return visitBranch(button);
+    // Keep the command sequence intact and use the latest choice when it ends.
+    requestedBranch = button;
+    markBranch(button);
+    mountDemo();
+    mount.scrollIntoView({ block: 'nearest' });
+  };
+}
+
 function mountDemo(event) {
   if (run.disabled || mount.hidden) return;
   stopCountdown();
@@ -500,6 +624,12 @@ function mountDemo(event) {
     output.hidden = true;
     run.querySelector('span').textContent = 'Mount & edit';
     run.disabled = false;
+    if (requestedBranch) {
+      const target = requestedBranch;
+      requestedBranch = null;
+      return visitBranch(target);
+    }
+    markBranch(currentBranch);
     // Only explicit mounts should move focus or scroll the page.
     if (!event || (document.activeElement !== document.body && document.activeElement !== run)) return;
     const focus = keyboard || matchMedia('(pointer: fine)').matches ? editor : find('#current');
@@ -542,9 +672,21 @@ folder.ondrop = event => {
   endRepoDrag();
   mountDemo(event);
 };
+
+const camp = find('#camp');
+const sunrise = document.querySelector('#sunrise');
+sunrise.disabled = false;
+for (const button of [sunrise, camp]) {
+  button.onclick = () => button.setAttribute('aria-pressed', button.getAttribute('aria-pressed') !== 'true');
+}
+
 find('#reset').onclick = () => {
   saver.cancel();
   clearTimeout(confirmation);
+  camp.setAttribute('aria-pressed', 'false');
+  markBranch(null);
+  currentBranch.querySelector('small').textContent = 'Edit files';
+  versionCount.textContent = 'Browse versions';
   demo.hidden = true;
   mount.hidden = false;
   run.focus();
@@ -553,3 +695,4 @@ document.querySelector('.example').hidden = true;
 mount.hidden = false;
 // Reset leaves the commands available to read and replay at the visitor's pace.
 const cancelAutoMount = autoMount(window, mountDemo);
+animateContours(document.querySelector('.contours'));

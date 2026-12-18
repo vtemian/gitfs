@@ -8,6 +8,19 @@ export function children(tree, parent = '') {
   return Object.keys(tree).filter(path => path.startsWith(prefix) && !path.includes('/', prefix.length));
 }
 
+// Use the same row order and expansion state for both views of a tree.
+export function treeRows(tree, expanded, parent = '', depth = 0) {
+  const rows = [];
+  for (const path of children(tree, parent)) {
+    const folder = entry(tree, path) === null;
+    const open = folder && expanded.has(path);
+    const name = path.split('/').at(-1) + (folder ? '/' : '');
+    rows.push({ path, name, depth, folder, open });
+    if (open) rows.push(...treeRows(tree, expanded, path, depth + 1));
+  }
+  return rows;
+}
+
 export function parentOf(path) {
   return path.slice(0, Math.max(0, path.lastIndexOf('/')));
 }
@@ -75,7 +88,9 @@ Meet at **5:30 AM** by the lake.
     version(position) {
       if (Number.isInteger(position) && position > 0) return log.at(-position);
     },
-    previous(file) {
+    previous(file, position) {
+      // Enter at the last change for this file, then step through the entire tree.
+      if (position !== undefined) return this.version(position - 1) ?? log[0];
       return log.find(snapshot => entry(snapshot.tree, file) !== entry(log[0].tree, file)) ?? log[1];
     },
     create(path, folder = false) {
@@ -100,6 +115,27 @@ Meet at **5:30 AM** by the lake.
         if (move) path = remap(path, move.to, move.from);
       }
       return path;
+    },
+    pathsAt(snapshot) {
+      const pairs = [{ original: '', current: '' }];
+      const added = new Set(Object.keys(log[0].tree));
+      const index = log.indexOf(snapshot);
+      for (const original of Object.keys(snapshot.tree)) {
+        let current = original;
+        // Follow each rename forward. Once deleted, a reused name is a new item.
+        for (let i = index - 1; i >= 0; i--) {
+          const { tree, move } = log[i];
+          if (move) current = remap(current, move.from, move.to);
+          if (!Object.hasOwn(tree, current)) {
+            current = undefined;
+            break;
+          }
+        }
+        pairs.push({ original, current });
+        added.delete(current);
+      }
+      for (const current of added) pairs.push({ original: undefined, current });
+      return pairs;
     },
     remove(path) {
       const tree = { ...log[0].tree };

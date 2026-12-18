@@ -1,9 +1,14 @@
 {{ define "head" }}
 <link rel="stylesheet" href="/demo.css?v={{ readFile "static/demo.css" | crypto.SHA256 }}">
 <script type="importmap">
-  {"imports": {"/mount.mjs": "/mount.mjs?v={{ readFile "static/mount.mjs" | crypto.SHA256 }}"}}
+  {"imports": {
+    "/mount.mjs": "/mount.mjs?v={{ readFile "static/mount.mjs" | crypto.SHA256 }}",
+    "/notebook.mjs": "/notebook.mjs?v={{ readFile "static/notebook.mjs" | crypto.SHA256 }}",
+    "/contours.mjs": "/contours.mjs?v={{ readFile "static/contours.mjs" | crypto.SHA256 }}"
+  }}
 </script>
 <script type="module" src="/demo.mjs?v={{ readFile "static/demo.mjs" | crypto.SHA256 }}"></script>
+<script type="module" src="/benchmarks.mjs?v={{ readFile "static/benchmarks.mjs" | crypto.SHA256 }}"></script>
 {{ end }}
 
 {{ define "main" }}
@@ -12,12 +17,27 @@
   <div class="hero">
     <div class="intro">
       <div class="brand">
-        <img src="/gitfs.svg" alt="" width="68" height="68">
+        <button id="sunrise" type="button" aria-label="Sunrise on the trail" aria-pressed="false" disabled>
+          <img src="/gitfs.svg" alt="" width="68" height="68">
+          <svg viewBox="0 0 88 88" aria-hidden="true">
+            <path fill="#ffc083" d="M0 0h88v88H0z"/>
+            <circle cx="55" cy="31" r="15" fill="#fffae1"/>
+            <path fill="#b95d50" d="M0 58 26 26 47 49 69 36 88 53V88H0Z"/>
+            <path fill="#633e54" d="M0 48 19 41 52 65 88 39V88H0Z"/>
+            <path fill="#2d263e" d="M0 78 35 55 88 77V88H0Z"/>
+          </svg>
+        </button>
         <h1>GitFS</h1>
         <a href="{{ site.Params.repo }}/releases/tag/{{ $version }}">{{ $version }}</a>
       </div>
-      <p class="tagline">You save. <span>GitFS commits and pushes.</span></p>
-      <p>Mount a Git branch as a folder. Work in <code>current/</code> and browse past versions in <code>history/</code>.</p>
+      <p class="tagline">You <em>save<svg viewBox="0 0 46 8" preserveAspectRatio="none" aria-hidden="true">
+        <path pathLength="1" d="M1 6Q23 1 45 3"/>
+      </svg></em>. <span>GitFS <em>commits<svg viewBox="0 0 80 8" preserveAspectRatio="none" aria-hidden="true">
+        <path pathLength="1" d="M1 5Q19 2 38 3T79 2"/>
+      </svg></em> and <em>pushes<svg viewBox="0 0 70 8" preserveAspectRatio="none" aria-hidden="true">
+        <path pathLength="1" d="M1 5Q34 1 68 3Q53 4 35 7"/>
+      </svg></em>.</span></p>
+      {{ partial "trail.html" . }}
       <nav class="actions">
         <a href="/docs/usage/#installation">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
@@ -28,9 +48,9 @@
           Docs
         </a>
       </nav>
-      <small>Available for Linux and macOS</small>
     </div>
     <div class="desktop">
+      {{ partial "contours.html" . }}
       {{ $mount := "sudo mount -t fuse.gitfs" }}
       {{ $source := "/srv/hike.git" }}
       <pre class="example"><code>$ mkdir trail
@@ -66,8 +86,8 @@ trail
             </svg>
             <span>hike.git</span>
           </div>
-          <svg class="route" viewBox="0 0 100 20">
-            <path d="M4 10h88" stroke-dasharray="3 7"/><path d="m88 3 8 7-8 7"/>
+          <svg class="route" viewBox="0 0 128 40">
+            <path d="M4 29Q64 -12 122 29" stroke-dasharray="2 7"/><path d="m119 18 4 12-13 1"/>
           </svg>
           <div id="mount-folder">
             <svg viewBox="0 0 80 80">
@@ -176,10 +196,21 @@ trail
           </div>
         </div>
         <div class="statusbar">
-          <div class="branch">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 3v12m12-6c0 6-7 8-9 8"/></svg>
-            main
-          </div>
+          <button id="camp" type="button" aria-label="main · Campfire" aria-pressed="false">
+            <span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 3v12m12-6c0 6-7 8-9 8"/></svg>
+              main
+            </span>
+            <svg class="fire" viewBox="0 0 64 32" aria-hidden="true">
+              <path id="pine" fill="#94df9c" d="M9 5 3 16h3L1 24h7v4h2v-4h7l-5-8h3Z"/>
+              <use href="#pine" transform="translate(46 0)"/>
+              <path fill="#c48b63" d="M22 26h20v3H22z"/>
+              <g class="flame">
+                <path fill="#fd8645" d="M32 26Q22 26 26 13l3 4Q29 11 34 6q0 7 4 11 4 9-6 9"/>
+                <path fill="#ffdb7b" d="M32 26q-6 0 1-10 5 10-1 10"/>
+              </g>
+            </svg>
+          </button>
           <span role="status" id="hint"></span>
         </div>
         <dialog id="entry-dialog" aria-labelledby="entry-title">
@@ -230,11 +261,7 @@ trail
     </a>
   </nav>
   {{ with site.GetPage "/docs/benchmarks" }}
-    <section class="benchmarks" aria-labelledby="benchmarks">
-      <h2 id="benchmarks">{{ .Title }}</h2>
-      <div>{{ .Summary }}</div>
-      <a href="{{ .RelPermalink }}">Results and methodology <span aria-hidden="true">→</span></a>
-    </section>
+    {{ partial "benchmarks.html" . }}
   {{ end }}
 </main>
 {{ end }}
