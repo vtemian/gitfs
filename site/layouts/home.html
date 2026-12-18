@@ -80,6 +80,9 @@ trail
           <div class="note">
             <div class="toolbar">
               <label id="path" for="editor"><span>current/</span><b></b></label>
+              <button id="rename" title="Rename or move (F2)" aria-label="Rename or move" aria-keyshortcuts="F2">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L21 7a2.8 2.8 0 0 0-4-4L5 15Z"/></svg>
+              </button>
               <div id="history-path" hidden>
                 <span>history/…/</span>
                 <select id="archive" aria-label="Path in history"></select>
@@ -110,9 +113,9 @@ trail
           </div>
           <span role="status" id="hint"></span>
         </div>
-        <dialog id="creation" aria-labelledby="create-title">
+        <dialog id="entry-dialog" aria-labelledby="entry-title">
           <form>
-            <h2 id="create-title">New file or folder</h2>
+            <h2 id="entry-title">New file or folder</h2>
             <div class="kinds">
               <label><input id="file-type" type="radio" name="kind" checked>File</label>
               <label><input id="folder-type" type="radio" name="kind">Folder</label>
@@ -121,7 +124,7 @@ trail
             <label>Location<select id="destination"></select></label>
             <div id="entry-error" role="alert"></div>
             <div class="dialog-actions">
-              <button id="cancel-create" type="button">Cancel</button>
+              <button id="cancel-entry" type="button">Cancel</button>
               <button type="submit">Create</button>
             </div>
           </form>

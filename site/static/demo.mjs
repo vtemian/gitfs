@@ -1,12 +1,13 @@
-import { autosave, children, entry, notebook, parentOf, readPath } from './notebook.mjs';
+import { autosave, children, entry, notebook, parentOf, readPath, remap, within } from './notebook.mjs';
 import { lineDiff } from './diff.mjs';
 
 const demo = document.querySelector('#demo');
 const find = selector => demo.querySelector(selector);
 const files = find('#files');
-const expanded = new Set();
+let expanded = new Set();
 const folderView = find('#folder-view');
-const creation = find('#creation');
+const entryDialog = find('#entry-dialog');
+const rename = find('#rename');
 const deletion = find('#deletion');
 const editor = find('#editor');
 const save = find('#save');
@@ -103,6 +104,7 @@ function show(snapshot, compare = true) {
   editor.value = readPath(book.log[0].tree, file) ?? '';
   editor.scrollTop = 0;
   save.hidden = !!snapshot || folder;
+  rename.hidden = !!snapshot || !file;
   timeline.hidden = !snapshot;
   find('#caption').hidden = !!snapshot;
   find('#views').hidden = !snapshot;
@@ -131,13 +133,18 @@ function show(snapshot, compare = true) {
     older.disabled = position === 1;
     newer.disabled = position === book.log.length;
     const now = book.log[0].tree;
-    const paths = new Set(['', ...Object.keys(snapshot.tree), ...Object.keys(now), historyPath]);
+    // Keep the current path as the selection while showing each version's original name.
+    const paths = new Map(['', ...Object.keys(now), historyPath].map(name => [name, book.pathAt(snapshot, name)]));
+    const originals = new Set(paths.values());
+    for (const name of Object.keys(snapshot.tree)) {
+      if (!originals.has(name)) paths.set(name, name);
+    }
     archive.replaceChildren();
-    for (const name of paths) {
+    for (const [key, name] of paths) {
       const source = Object.hasOwn(snapshot.tree, name) ? snapshot.tree : now;
       const leaf = name ? name.split('/').at(-1) + (source[name] === null ? '/' : '') : './';
       const directory = parentOf(name);
-      archive.add(new Option(directory ? leaf + ' (' + directory + '/)' : leaf, name));
+      archive.add(new Option(directory ? leaf + ' (' + directory + '/)' : leaf, key));
     }
     archive.value = historyPath;
     archive.onchange = () => {
@@ -160,9 +167,10 @@ older.onclick = () => seek(slider.valueAsNumber - 1);
 newer.onclick = () => seek(slider.valueAsNumber + 1);
 
 function snapshotView(snapshot, compare) {
-  const before = readPath(snapshot.tree, historyPath);
+  const original = book.pathAt(snapshot, historyPath);
+  const before = readPath(snapshot.tree, original);
   const after = readPath(book.log[0].tree, historyPath);
-  archive.title = 'history/…/' + historyPath;
+  archive.title = 'history/…/' + original;
   editor.setAttribute('aria-label', archive.title);
   editor.value = before ?? '';
   editor.placeholder = before === undefined ? 'Not in this version' : 'Empty';
@@ -177,6 +185,9 @@ function snapshotView(snapshot, compare) {
   }
 
   const rows = lineDiff(before ?? '', after ?? '');
+  if (original !== historyPath && before !== undefined) {
+    rows.unshift({ type: 'remove', text: original }, { type: 'add', text: historyPath });
+  }
   if (!rows.length && before !== after) {
     rows.push(before === undefined ? { type: 'add', text: 'Created' } : { type: 'remove', text: 'Deleted' });
   }
@@ -259,7 +270,15 @@ save.onclick = () => {
   editor.focus({ preventScroll: true });
 };
 demo.onkeydown = event => {
-  if (creation.open || deletion.open || event.isComposing || event.altKey || event.shiftKey) return;
+  if (entryDialog.open || deletion.open || event.isComposing || event.altKey || event.shiftKey) return;
+  if (event.key === 'F2' && timeline.hidden) {
+    const path = event.target.dataset.path ?? file;
+    if (path) {
+      event.preventDefault();
+      editEntry(isFolder(path), path);
+    }
+    return;
+  }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
     event.preventDefault();
     saver.flush();
@@ -276,41 +295,68 @@ demo.onkeydown = event => {
     snapshots.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
   }
 };
+function movePath(from, to) {
+  saver.flush();
+  const head = book.move(from, to);
+  if (!head) return;
+  expanded = new Set([...expanded].map(dir => remap(dir, from, to)));
+  openPath(within(file, from) ? remap(file, from, to) : to);
+  const verb = parentOf(from) === parentOf(to) ? 'Renamed' : 'Moved';
+  saved(head, verb + (isFolder(to) ? ' folder' : ' file'));
+}
+
 const input = find('#entry-name');
 const destination = find('#destination');
 const folderType = find('#folder-type');
 const error = find('#entry-error');
-function createInFolder(folder) {
+const submit = find('#entry-dialog button[type=submit]');
+let source;
+function editEntry(folder, from = '') {
   saver.flush();
+  source = from;
+  find('#entry-title').textContent = from ? 'Rename or move' : 'New file or folder';
+  find('.kinds').hidden = !!from;
+  submit.textContent = from ? 'Rename' : 'Create';
   destination.replaceChildren(new Option('current/', ''));
   for (const path of Object.keys(book.log[0].tree)) {
-    if (isFolder(path)) destination.add(new Option('current/' + path + '/', path));
+    if (isFolder(path) && !within(path, from)) destination.add(new Option('current/' + path + '/', path));
   }
-  destination.value = isFolder(file) ? file : parentOf(file);
+  destination.value = from ? parentOf(from) : isFolder(file) ? file : parentOf(file);
   find('#file-type').checked = !folder;
   folderType.checked = folder;
-  input.value = '';
+  input.value = from.split('/').at(-1);
   error.textContent = '';
-  creation.showModal();
+  entryDialog.showModal();
   input.focus();
+  const dot = input.value.lastIndexOf('.');
+  input.setSelectionRange(0, !folder && dot > 0 ? dot : input.value.length);
 }
-find('#create').onclick = find('#new-file').onclick = () => createInFolder(false);
-find('#new-folder').onclick = () => createInFolder(true);
-find('#cancel-create').onclick = () => creation.close();
-find('#creation form').onsubmit = event => {
+destination.onchange = () => {
+  if (source) submit.textContent = parentOf(source) === destination.value ? 'Rename' : 'Move';
+};
+rename.onclick = () => editEntry(isFolder(file), file);
+find('#create').onclick = find('#new-file').onclick = () => editEntry(false);
+find('#new-folder').onclick = () => editEntry(true);
+find('#cancel-entry').onclick = () => entryDialog.close();
+find('#entry-dialog form').onsubmit = event => {
   event.preventDefault();
   const name = input.value.trim();
   const path = destination.value ? destination.value + '/' + name : name;
   let head;
   try {
     if (name.includes('/')) throw new Error('Choose a location below and enter a single name.');
-    head = book.create(path, folderType.checked);
+    if (source) movePath(source, path);
+    else head = book.create(path, folderType.checked);
   } catch (e) {
     error.textContent = e.message;
     input.focus();
     return;
   }
-  creation.close();
+  entryDialog.close();
+  if (source) {
+    files.querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
+    return;
+  }
   openPath(path);
   saved(head, folderType.checked ? 'Created folder' : 'Created file');
   (folderType.checked ? find('#new-file') : editor).focus({ preventScroll: true });
@@ -319,7 +365,7 @@ find('#creation form').onsubmit = event => {
 function confirmRemoval(path) {
   saver.flush();
   const folder = isFolder(path);
-  const contains = candidate => candidate === path || candidate.startsWith(path + '/');
+  const contains = candidate => within(candidate, path);
   const count = Object.keys(book.log[0].tree).filter(contains).length - 1;
   find('#delete-title').textContent = folder ? 'Delete folder?' : 'Delete file?';
   find('#delete-path').textContent = 'current/' + path + (folder ? '/' : '');

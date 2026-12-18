@@ -74,6 +74,8 @@
 #demo .toolbar button { font: 550 .875rem/1.4 system-ui, sans-serif; padding: .35rem .85rem; background: var(--green); color: #102115; white-space: pre }
 #demo .toolbar button:enabled:hover { background: #b1f1b9 }
 #demo .toolbar button:active { transform: translateY(1px) }
+#demo #rename { padding: .45rem; color: #b7bfbb; background: none; margin-right: auto }
+#demo #rename:hover { background: #ffffff10; color: white }
 #save { position: relative; justify-content: center }
 #demo #save:disabled { background: #24352b; color: #9dc9aa; cursor: default }
 #save svg { position: absolute; opacity: 0; stroke-width: 3 }
