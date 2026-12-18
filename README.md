@@ -77,15 +77,17 @@ sudo umount linux
 
 ### WordPress on a local Git remote
 
-Medians from 10 paired Linux FUSE trials with 55,162 commits and 5,359 files.
+The development build (`351d1c5`) enables [one second of metadata caching](docs/arguments.md#kernel-cache-behavior) on supported writable Linux mounts. Checking 1,024 files took **75.94 ms**, down from **459.81 ms** on GitFS 2.4.0 (**6.06× faster**).
 
-| Workload | Python 1.0.0 | Rust 2.0.1 | Rust vs. Python |
+A separate comparison with Python used the same WordPress checkout with 55,162 commits and 5,359 files. Both comparisons report medians from 10 paired Linux FUSE trials.
+
+| Workload | Python 1.0.0 | Rust (development) | Speedup |
 |---|---:|---:|---:|
-| Read 12 historical versions | 333.22 ms | 10.39 ms | **32.07× faster** |
-| Read 32 MiB sequentially, warm cache | 336.52 ms | 93.48 ms | 3.60× faster |
-| Edit two theme files, commit and push | 2,831.62 ms | 480.98 ms | 5.89× faster |
-| Look up metadata for 1,024 files | 215.49 ms | 389.87 ms | 1.81× as long |
+| Read 12 historical versions | 331.99 ms | 6.86 ms | 48.41× |
+| Read 32 MiB sequentially, warm cache | 336.10 ms | 56.58 ms | 5.94× |
+| Edit two theme files, commit and push | 2,809.53 ms | 509.74 ms | 5.51× |
+| Look up metadata for 1,024 files | 226.98 ms | 80.07 ms | 2.83× |
 
-[Full results and methodology](BENCHMARKS.md) · [Chart](benchmarks/WordPress.png) · [Raw data](benchmarks/wordpress.csv)
+[Full results and methodology](benchmarks/writable/index.md) · [2.4.0 comparison (CSV)](benchmarks/writable/stable.csv) · [Python comparison (CSV)](benchmarks/writable/python.csv)
 
 Originally developed by [Presslabs](https://www.presslabs.com/). [Recovery](docs/usage.md#shutdown-and-recovery) · [Contributing](CONTRIBUTING.md) · [Apache 2.0](LICENSE)
