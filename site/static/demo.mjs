@@ -10,6 +10,10 @@ const roll = find('#roll');
 const restore = find('#restore');
 const undo = find('#undo');
 const snapshots = find('#snapshots');
+const timeline = find('#timeline');
+const slider = find('#version');
+const older = find('#older');
+const newer = find('#newer');
 const status = find('[role=status]');
 const diff = find('#diff');
 let book, file, saver;
@@ -23,7 +27,7 @@ function updateEditorState() {
   status.textContent = saver.dirty ? 'Saving…' : 'Edit or roll the dice · Autosave on';
 }
 
-function show(snapshot) {
+function show(snapshot, compare = true) {
   const view = snapshot ?? book.log[0];
   for (const button of files) {
     button.setAttribute('aria-pressed', !snapshot && button.textContent === file);
@@ -43,21 +47,38 @@ function show(snapshot) {
   save.hidden = !!snapshot;
   roll.hidden = !!snapshot;
   restore.hidden = !snapshot;
+  timeline.hidden = !snapshot;
+  find('#caption').hidden = !!snapshot;
   find('#views').hidden = !snapshot;
   find('#back').hidden = !snapshot;
   diff.hidden = true;
   editor.hidden = false;
   updateEditorState();
   if (snapshot) {
+    const position = book.positionOf(snapshot);
+    slider.max = book.log.length;
+    slider.value = position;
+    slider.setAttribute('aria-valuetext', position + ' of ' + slider.max + ', ' + snapshot.id.slice(0, 7));
+    find('#position').textContent = String(position).padStart(slider.max.length) + ' / ' + slider.max;
+    older.disabled = position === 1;
+    newer.disabled = position === book.log.length;
     restore.disabled = snapshot.tree[file] === book.log[0].tree[file];
     restore.title = restore.disabled ? file + ' already matches current/' : 'Restore current/' + file + ' as a new version';
     restore.onclick = () => restoreFile(snapshot);
     find('#original').onclick = () => snapshotView(snapshot, false);
     find('#compare').onclick = () => snapshotView(snapshot, true);
-    snapshotView(snapshot, true);
+    snapshotView(snapshot, compare);
     selected.scrollIntoView({ block: 'nearest' });
   }
 }
+
+function seek(position) {
+  const snapshot = book.version(position);
+  if (snapshot) show(snapshot, !diff.hidden);
+}
+slider.oninput = () => seek(slider.valueAsNumber);
+older.onclick = () => seek(slider.valueAsNumber - 1);
+newer.onclick = () => seek(slider.valueAsNumber + 1);
 
 function snapshotView(snapshot, compare) {
   find('#compare').setAttribute('aria-pressed', compare);
@@ -190,9 +211,20 @@ save.onclick = () => {
   editor.focus({ preventScroll: true });
 };
 demo.onkeydown = event => {
-  if (!event.isComposing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && !event.altKey && !event.shiftKey) {
+  if (event.isComposing || event.altKey || event.shiftKey) return;
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
     event.preventDefault();
     saver.flush();
+  }
+  if (timeline.hidden || event.ctrlKey || event.metaKey) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    find('#back').click();
+  } else if (snapshots.contains(event.target) || event.target === find('#history')) {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    seek(slider.valueAsNumber + (event.key === 'ArrowUp' ? 1 : -1));
+    snapshots.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
   }
 };
 for (const button of files) {

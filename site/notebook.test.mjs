@@ -39,6 +39,20 @@ test('unchanged saves create no commit and a fresh notebook resets the demo', ()
   assert.deepEqual(reset.log[0].tree, initial);
 });
 
+test('the timeline runs oldest to newest without renumbering history on restore', () => {
+  const book = notebook();
+  const [latest, middle, oldest] = book.log;
+  assert.equal(book.positionOf(latest), 3);
+  assert.equal(book.version(1), oldest);
+  const restored = book.restore('notes.md', oldest);
+  assert.equal(book.positionOf(middle), 2);
+  assert.equal(book.version(3), latest);
+  assert.equal(book.version(4), restored);
+  assert.equal(book.version(5), undefined);
+  assert.equal(book.version(0), undefined);
+  assert.equal(book.positionOf({}), undefined);
+});
+
 test('restore and undo each save only the selected file as a new snapshot', () => {
   const book = notebook();
   const source = book.log.at(-1);

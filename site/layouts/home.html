@@ -40,7 +40,18 @@ trail
       <section id="demo" aria-label="Interactive GitFS demo" hidden>
         <div class="titlebar">
           <span class="lights" aria-hidden="true"></span>
-          Interactive demo
+          <span id="caption">Interactive demo</span>
+          <div id="timeline" role="group" aria-label="Browse versions" hidden>
+            <button id="older" title="Older version" aria-label="Older version">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+            </button>
+            <input id="version" type="range" min="1" aria-label="History version"
+                   aria-controls="snapshots diff editor" title="Drag to browse history">
+            <button id="newer" title="Newer version" aria-label="Newer version">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+            </button>
+            <span id="position" aria-hidden="true"></span>
+          </div>
           <button id="reset" title="Reset demo" aria-label="Reset demo">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2.3 8"/></svg>
           </button>
@@ -52,7 +63,7 @@ trail
             </button>
             <button class="file" aria-pressed="true">notes.md</button>
             <button class="file" aria-pressed="false">gear.md</button>
-            <button id="history" class="folder" title="Open the previous version">
+            <button id="history" class="folder" title="Open the previous version · ↑↓ to browse">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z"/></svg>history/
             </button>
             <div id="snapshots"></div>
@@ -69,7 +80,7 @@ trail
                 <button id="compare" aria-pressed="true">Diff</button>
                 <button id="original" aria-pressed="false">File</button>
               </div>
-              <button id="back" title="Back to current/" hidden>Back</button>
+              <button id="back" title="Back to current/ (Esc)" aria-keyshortcuts="Escape" hidden>Back</button>
             </div>
             <textarea id="editor" spellcheck="false" autocapitalize="off" autocomplete="off"
                       autocorrect="off" aria-describedby="hint"></textarea>

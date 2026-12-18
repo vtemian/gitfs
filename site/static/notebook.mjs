@@ -26,6 +26,14 @@ Meet at **5:30 AM** by the lake.
 
   return {
     log,
+    // Keep version numbers stable when a new entry goes to the front of the log.
+    positionOf(snapshot) {
+      const index = log.indexOf(snapshot);
+      return index < 0 ? undefined : log.length - index;
+    },
+    version(position) {
+      if (Number.isInteger(position) && position > 0) return log.at(-position);
+    },
     previous(file) {
       return log.find(entry => entry.tree[file] !== log[0].tree[file]);
     },
