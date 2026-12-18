@@ -176,18 +176,36 @@ header a:last-child { margin: 0 0 0 auto }
 .results :is(th,td):not(:first-child) { white-space: nowrap; text-align: right }
 .results th { color: var(--text) }
 
-.docs { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: 5%; margin-block: 3rem }
+header a:nth-child(2) { gap: .55rem }
+header a span { font: .78rem var(--mono); color: var(--green) }
+.docs { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: 5%; margin-block: 3rem 6rem }
 aside { position: sticky; top: 2rem; align-self: start; max-height: 90svh; overflow: auto; font-size: .93rem }
-aside a { display: block; padding-block: .3rem }
-aside ul { padding: 0; list-style: none }
-aside ul ul { padding-left: 1rem }
-#TableOfContents { border-top: 1px solid var(--line); margin-top: 1rem; color: var(--muted) }
-article { color: #cbcbc9; max-width: 50rem; overflow-wrap: anywhere }
+aside button { display: none }
+aside a { display: block; padding: .45rem .8rem; border-radius: .45rem; line-height: 1.45 }
+aside a:focus-visible { outline-offset: -2px }
+aside a:hover { background: #ffffff08 }
+aside a[aria-current] { background: #94df9c12; font-weight: 550 }
+aside ul { margin: 0; padding: 0; list-style: none }
+aside ul ul { padding-left: .85rem }
+#TableOfContents { border-left: 1px solid var(--line); margin: .4rem 0 .7rem .85rem; color: var(--muted); font-size: .88rem }
+#TableOfContents a { padding-block: .35rem }
+article { color: #d0d1cf; max-width: 46rem; overflow-wrap: anywhere; line-height: 1.7 }
+article.results { max-width: 50rem }
+article :is(p,li) { text-wrap: pretty }
+article :is(ul,ol) { padding-left: 1.4rem }
+article li + li { margin-top: .5rem }
+article blockquote { margin: 1rem 0; border-left: 2px solid var(--green); padding-left: 1rem; color: var(--text) }
 article :is(h1,h2,h3) { color: var(--text); letter-spacing: -.035em; line-height: 1.25; scroll-margin-top: 1.5rem }
-article h1 { margin: 0 0 1.5rem; font-size: 2.4rem }
-article h2 { margin-top: 2.5rem }
-article a { text-decoration: underline; text-underline-offset: .2em; color: var(--green) }
-article pre { overflow: auto; background: #161917; padding: 1rem; border-radius: .55rem }
+article h1 { margin: 0 0 1.25rem; font-size: clamp(2rem, 5vw, 2.4rem) }
+article h2 { margin: 2.75rem 0 1rem }
+article h1 + h2 { margin-top: 1.75rem }
+article a { text-decoration: underline; text-decoration-color: #94df9c70; text-underline-offset: .2em; color: var(--green) }
+article a:hover { text-decoration-color: currentColor }
+article pre { overflow: auto; background: #151817; padding: 1rem; border: 1px solid var(--line); border-radius: .55rem; line-height: 1.55 }
+article .highlight pre { background: #151817 !important; white-space: pre-wrap }
+article .highlight pre > code > span { display: block !important }
+article .language-sh > span { padding-left: 2ch; text-indent: -2ch }
+article .highlight code { color: inherit }
 article code { font-size: .9rem }
 article table { display: block; overflow: auto; border-collapse: collapse; text-align: left }
 th, td { padding: .7rem; border: 1px solid var(--line); vertical-align: top; min-width: 7rem }
@@ -219,12 +237,26 @@ aside:has(+ article .install-methods) #TableOfContents ul ul { display: none }
   .benchmarks figure { width: 100% }
   .brand h1 { font-size: 3.6rem }
   .brand img { width: 3.5rem; height: auto }
-  .docs { display: block; margin-block: 2rem }
-  aside { position: static; margin-bottom: 2rem }
-  aside nav:first-child { display: flex; flex-wrap: wrap; gap: 0 1.2rem }
-  #TableOfContents { display: none }
+  .docs { display: block; width: min(100%, 46rem); margin: 0 auto 3rem }
+  aside { position: static; margin-bottom: 1.75rem; background: #0c0d0c; border-bottom: 1px solid var(--line) }
+  aside:has(button:not([hidden])) { top: 0; position: sticky; z-index: 1; overflow: visible }
+  aside button:not([hidden]) {
+    display: flex; align-items: center; justify-content: space-between; width: 100%; padding: .75rem 0;
+    background: none; border: none; color: var(--text); font: inherit; cursor: pointer;
+  }
+  aside button[aria-expanded=true] svg { transform: rotate(180deg) }
+  aside button:not([hidden])[aria-expanded=false] + nav { display: none }
+  aside button:not([hidden]) + nav {
+    position: absolute; width: 100%; top: 100%; max-height: 72svh; overflow: auto; padding-bottom: .75rem;
+    background: inherit; box-shadow: 0 1rem 1rem #0005; border-bottom: 1px solid var(--line);
+  }
+  article :is(h1,h2,h3) { scroll-margin-top: 4.5rem }
 }
 @media (max-width: 42rem) {
+  header { gap: .85rem; padding-block: 1rem }
+  article pre { padding: .85rem .75rem; font-size: .81rem }
+  article pre code { font-size: inherit }
+  article h2 { font-size: 1.35rem }
   .benchmarks figure { padding: 1.1rem .95rem .85rem }
   .benchmarks strong { font-size: 2rem }
   .bench-step { top: .8rem; right: .85rem }
