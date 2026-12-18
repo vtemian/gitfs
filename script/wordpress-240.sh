@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run as root on Linux with gitfs 2.4.0, Git, FUSE 3, tree and util-linux.
-# A private mount namespace isolates the recording from existing checkouts.
+# The read-only tool shell runs as nobody with no external network, credentials
+# or Git checkout. Run this script interactively or supply commands on stdin.
+# Use the recorded commands from the included agent-queries.sh with bash.
 set -euo pipefail
 export LC_ALL=C.UTF-8 TZ=UTC GIT_TERMINAL_PROMPT=0
 unset SENTRY_DSN SSH_AUTH_SOCK GIT_DIR GIT_WORK_TREE XDG_CACHE_HOME
@@ -12,6 +14,7 @@ root=$(mktemp -d)
 cd "$root"
 cleanup() {
     cd "$root"
+    if mountpoint -q jail/src; then umount jail/src || return 1; fi
     if mountpoint -q wp; then umount wp || return 1; fi
     if mountpoint -q /root/.cache/gitfs; then umount /root/.cache/gitfs || return 1; fi
     cd /
@@ -22,6 +25,17 @@ mkdir -m 700 empty
 mount --bind "$root/empty" /root/.cache/gitfs
 trap cleanup EXIT
 export HOME=/root
+# Stage only the tool binaries and their dynamic libraries in the private root.
+mkdir -p jail/{bin,src}
+for name in bash gitfs id ls grep sed cut head wc; do
+    binary=$(type -P "$name")
+    cp -L "$binary" "jail/bin/$name"
+    ldd "$binary" | awk '/=> \// {print $3} $1 ~ /^\// {print $1}'
+done | sort -u | while read -r lib; do
+    install -D -m 755 "$lib" "jail$lib"
+done
+test "$(id -u nobody)" = 65534
+chmod 755 jail jail/bin jail/src
 TIMEFORMAT='%3R seconds'
 run() {
     local cmd=$1 i
@@ -38,7 +52,8 @@ run 'gitfs --version'
 test "$(gitfs --version)" = 'gitfs 2.4.0'
 run 'mkdir wp'
 run 'repo=https://github.com/vtemian/WordPress.git'
-run 'opts=ro,depth=1,cache=true,search_index=wp-admin/includes'
+run 'opts=ro,depth=1,cache=true,allow_other,user=nobody'
+run 'opts=$opts,search_index=wp-admin/includes'
 run 'mount_wp() {
   mount -t fuse.gitfs -o "$opts",branch=gitfs-demo-search \
     "$repo" wp
@@ -70,20 +85,23 @@ verify
 test "$first" = "$(stat -c '%d:%i' "$cache/.git")"
 test "$tip" = "$(git -C "$cache" rev-parse HEAD)"
 run 'gitfs status wp | grep "^Local"'
-run 'cd wp/current/wp-admin/includes'
-run 'ls -1 *.php | wc -l'
-run "gitfs search . 'function wp_handle_upload('"
-run "gitfs search --stdin . <<'END'
-function wp_ajax_upload_attachment(
-function media_handle_upload(
-function wp_read_image_metadata(
-END"
-run "grep -A3 '^function wp_read_image_metadata' image.php"
+run 'mount --bind wp/current/wp-admin/includes jail/src'
+# Verify the view against the independent checkout before launching the agent.
 for q in wp_handle_upload wp_ajax_upload_attachment media_handle_upload wp_read_image_metadata; do
-    expected=$(grep -Fl "function $q(" -- *.php)
-    test "$(gitfs search . "function $q(")" = "[\"$expected\"]"
-    cmp "$expected" "$root/$cache/wp-admin/includes/$expected"
+    expected=$(cd "$cache/wp-admin/includes" && grep -Fl "function $q(" -- *.php)
+    test "$(gitfs search jail/src "function $q(")" = "[\"$expected\"]"
+    cmp "jail/src/$expected" "$cache/wp-admin/includes/$expected"
 done
-run 'cd ../../../..'
+# Only the shell and tools run in the namespace. The model stays outside.
+agent_shell() {
+    local interactive=()
+    if [[ -t 0 ]]; then interactive=(-i); fi
+    unshare --net env -i PATH=/usr/sbin:/usr/bin:/bin LC_ALL=C TERM=dumb \
+        HOME=/ PS1='agent$ ' PS2='> ' HISTFILE=/nonexistent \
+        chroot --userspec=65534:65534 --groups=65534 jail \
+        /bin/bash --noprofile --norc "${interactive[@]}"
+}
+run 'agent_shell'
+run 'umount jail/src'
 run 'umount wp'
-! mountpoint -q wp
+test ! -e wp/current

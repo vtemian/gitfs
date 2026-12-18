@@ -123,6 +123,20 @@ Since GitFS 2.3.0, `status` also shows the checkout path, whether storage persis
 
 Use `./sync` or `./status` as the remote argument when mounting a local repository named after one of the commands.
 
+## WordPress for a coding agent
+
+Where does WordPress move an uploaded file? In the [GitFS 2.4.0 recording](../recordings/wordpress-240.cast), Codex uses one `gitfs search --stdin` process to locate three handlers, then reads the [call to `move_uploaded_file()`](https://github.com/vtemian/WordPress/blob/ad42111f180802c05ffee672a1ed335b01e2da23/wp-admin/includes/file.php#L1018).
+
+The [host script](../script/wordpress-240.sh) mounts a public fork read-only with `depth=1,cache=true`. It reuses the checkout on the second mount and exposes only `wp-admin/includes` from the repository at `/src`. The host handles GitHub access. Codex selected commands over SSH. Its unprivileged shell ran in a separate network namespace with no external network, Git executable or credentials.
+
+Replay the [recorded queries](../script/agent-queries.sh) from the GitFS repository root on Ubuntu 24.04 with GitFS 2.4.0, Git, FUSE 3, tree and util-linux. The replay runs the commands without a model.
+
+```sh
+sudo bash script/wordpress-240.sh < script/agent-queries.sh
+```
+
+The script needs mount and network namespace privileges. It removes the temporary checkout on exit. The video shows the investigation first, then the host setup. Its mount times come from one session on Bastion.
+
 ## WordPress on GitHub
 
 The [recorded session](../recordings/wordpress.cast) installs the published Ubuntu package, mounts [the WordPress fork](https://github.com/vtemian/WordPress/tree/gitfs-demo-search) and adds a search block to Twenty Twenty-Five. The full SSH mount command appears at 1m34s. It requires a GitHub SSH identity with access to the fork.
