@@ -125,17 +125,20 @@ Use `./sync` or `./status` as the remote argument when mounting a local reposito
 
 ## WordPress for a coding agent
 
-Where does WordPress move an uploaded file? In the [GitFS 2.4.0 recording](../recordings/wordpress-240.cast), Codex uses one `gitfs search --stdin` process to locate three handlers, then reads the [call to `move_uploaded_file()`](https://github.com/vtemian/WordPress/blob/ad42111f180802c05ffee672a1ed335b01e2da23/wp-admin/includes/file.php#L1018).
+When did WordPress add the `pre_move_uploaded_file` hook? The [Bastion recording](../recordings/wordpress-240.cast) shows two Codex shell sessions working on the same question.
 
-The [host script](../script/wordpress-240.sh) mounts a public fork read-only with `depth=1,cache=true`. It reuses the checkout on the second mount and exposes only `wp-admin/includes` from the repository at `/src`. The host handles GitHub access. Codex selected commands over SSH. Its unprivileged shell ran in a separate network namespace with no external network, Git executable or credentials.
+1. The [first session](../script/agent-queries.sh) searches the indexed `wp-admin/includes` directory on a shallow, read-only [WordPress fork](https://github.com/vtemian/WordPress/tree/gitfs-demo-search). It saves the hook name, line number and question in `/notes/upload.md`. GitFS commits the note and pushes it to a disposable local copy of the fork.
+2. The host unmounts both filesystems. The [second session](../script/history-queries.sh) reads the note from a fresh checkout, checks January snapshots from 2010 through 2026 and finds [the commit that introduced the hook](https://github.com/vtemian/WordPress/commit/d5e3ea444d055005943f0bc2077a9162322f9953) on August 16, 2017. It appends the answer to the same note.
 
-Replay the [recorded queries](../script/agent-queries.sh) from the GitFS repository root on Ubuntu 24.04 with GitFS 2.4.0, Git, FUSE 3, tree and util-linux. The replay runs the commands without a model.
+Both sessions ran on the same day. Codex selected commands over SSH. Each shell ran without Git credentials or external network access. The [host script](../script/wordpress-240.sh) uses `depth=1,cache=true` for current source and a separate full-history mount for notes and past revisions. Only the local copy receives writes. The video shows the host setup last. Its two mount times are from one run.
+
+To replay the commands without a model, run this from the GitFS repository root on Ubuntu 24.04 with GitFS 2.4.0, Git, FUSE 3, tree and util-linux.
 
 ```sh
-sudo bash script/wordpress-240.sh < script/agent-queries.sh
+sudo bash script/wordpress-240.sh </dev/null
 ```
 
-The script needs mount and network namespace privileges. It removes the temporary checkout on exit. The video shows the investigation first, then the host setup. Its mount times come from one session on Bastion.
+The script needs mount and network namespace privileges. It verifies both pushes and removes the temporary repositories on exit.
 
 ## WordPress on GitHub
 

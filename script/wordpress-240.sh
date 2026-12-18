@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
 # Run as root on Linux with gitfs 2.4.0, Git, FUSE 3, tree and util-linux.
-# The read-only tool shell runs as nobody with no external network, credentials
-# or Git checkout. Run this script interactively or supply commands on stdin.
-# Use the recorded commands from the included agent-queries.sh with bash.
+# The tool shell runs as nobody with no external network, credentials
+# or Git checkout. Run interactively or redirect stdin from /dev/null for replay.
+# For a noninteractive replay use the two command files in script/.
+# GITFS_DEMO_SOURCE can name a verified full local WordPress clone.
 set -euo pipefail
-export LC_ALL=C.UTF-8 TZ=UTC GIT_TERMINAL_PROMPT=0
+export GIT_PAGER=cat LC_ALL=C.UTF-8 TZ=UTC GIT_TERMINAL_PROMPT=0
 unset SENTRY_DSN SSH_AUTH_SOCK GIT_DIR GIT_WORK_TREE XDG_CACHE_HOME
 [[ $EUID -eq 0 ]] || { echo "Run with sudo on Linux." >&2; exit 1; }
 if [[ ${1:-} != --private ]]; then
     exec unshare -m --propagation private bash "$0" --private
 fi
+scripts=$(cd "$(dirname "$0")" && pwd)
 root=$(mktemp -d)
 cd "$root"
 cleanup() {
     cd "$root"
+    for dir in jail/history jail/notes notebook; do
+        if mountpoint -q "$dir"; then umount "$dir" || return 1; fi
+    done
     if mountpoint -q jail/src; then umount jail/src || return 1; fi
     if mountpoint -q wp; then umount wp || return 1; fi
     if mountpoint -q /root/.cache/gitfs; then umount /root/.cache/gitfs || return 1; fi
@@ -26,8 +31,8 @@ mount --bind "$root/empty" /root/.cache/gitfs
 trap cleanup EXIT
 export HOME=/root
 # Stage only the tool binaries and their dynamic libraries in the private root.
-mkdir -p jail/{bin,src}
-for name in bash gitfs id ls grep sed cut head wc; do
+mkdir -p jail/{bin,src,notes,history}
+for name in bash cat gitfs id ls grep sed cut head wc; do
     binary=$(type -P "$name")
     cp -L "$binary" "jail/bin/$name"
     ldd "$binary" | awk '/=> \// {print $3} $1 ~ /^\// {print $1}'
@@ -35,7 +40,7 @@ done | sort -u | while read -r lib; do
     install -D -m 755 "$lib" "jail$lib"
 done
 test "$(id -u nobody)" = 65534
-chmod 755 jail jail/bin jail/src
+chmod 755 jail jail/bin jail/src jail/history jail/notes
 TIMEFORMAT='%3R seconds'
 run() {
     local cmd=$1 i
@@ -92,16 +97,67 @@ for q in wp_handle_upload wp_ajax_upload_attachment media_handle_upload wp_read_
     test "$(gitfs search jail/src "function $q(")" = "[\"$expected\"]"
     cmp "jail/src/$expected" "$cache/wp-admin/includes/$expected"
 done
+
+# Make an independent bare copy. All writes stay in this temporary repository.
+source=${GITFS_DEMO_SOURCE:-"$repo"}
+git clone -q --bare --no-hardlinks --single-branch -b gitfs-demo-search "$source" WordPress.git
+test "$(git -C WordPress.git rev-parse HEAD)" = "$tip"
+test "$(git -C WordPress.git rev-parse --is-shallow-repository)" = false
+git -C WordPress.git remote remove origin
+git -C WordPress.git branch -m agent-notes
+mkdir notebook
+journal() {
+    mount -t fuse.gitfs -o branch=agent-notes,user=nobody,allow_other,merge_timeout=2 \
+        "$PWD/WordPress.git" notebook
+    test -f notebook/current/wp-admin/includes/file.php
+}
+journal
+mkdir notebook/current/notes
+mount --bind notebook/current/notes jail/notes
 # Only the shell and tools run in the namespace. The model stays outside.
-agent_shell() {
+agent_shell() (
     local interactive=()
     if [[ -t 0 ]]; then interactive=(-i); fi
+    if [[ ! -t 0 ]]; then
+        exec 0< "$scripts/$session"
+    fi
     unshare --net env -i PATH=/usr/sbin:/usr/bin:/bin LC_ALL=C TERM=dumb \
         HOME=/ PS1='agent$ ' PS2='> ' HISTFILE=/nonexistent \
         chroot --userspec=65534:65534 --groups=65534 jail \
         /bin/bash --noprofile --norc "${interactive[@]}"
-}
+)
+
+session=agent-queries.sh
 run 'agent_shell'
-run 'umount jail/src'
+test -s notebook/current/notes/upload.md
+run 'gitfs sync --wait notebook'
+run 'git -C WordPress.git log -1 --oneline -- notes/upload.md'
+git -C WordPress.git show HEAD:notes/upload.md | cmp - notebook/current/notes/upload.md
+first_note=$(git -C WordPress.git rev-parse HEAD)
+test "$first_note" != "$tip"
+umount jail/notes
+umount jail/src
 run 'umount wp'
-test ! -e wp/current
+run 'umount notebook'
+
+# A new checkout and tool shell have only the committed note and historical snapshots.
+run 'journal'
+mount --bind notebook/current/notes jail/notes
+run 'mount --bind notebook/history jail/history'
+test -f jail/notes/upload.md
+git -C WordPress.git show HEAD:notes/upload.md | cmp - jail/notes/upload.md
+session=history-queries.sh
+run 'agent_shell'
+run 'gitfs sync --wait notebook'
+run 'git -C WordPress.git log -2 --oneline -- notes/upload.md'
+run 'git -C WordPress.git show HEAD:notes/upload.md'
+git -C WordPress.git show HEAD:notes/upload.md | cmp - jail/notes/upload.md
+test "$(git -C WordPress.git rev-parse HEAD^)" = "$first_note"
+git -C WordPress.git diff --name-only "$tip" HEAD
+test "$(git -C WordPress.git diff --name-only "$tip" HEAD | grep -v '^notes/\.keep$')" = notes/upload.md
+test "$(git -C WordPress.git log -1 --abbrev=10 --format=%h -Spre_move_uploaded_file -- wp-admin/includes/file.php)" = d5e3ea444d
+grep -q 'd5e3ea444d' jail/notes/upload.md
+umount jail/history
+umount jail/notes
+run 'umount notebook'
+test ! -e notebook/current

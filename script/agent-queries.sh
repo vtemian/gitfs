@@ -1,19 +1,13 @@
-#!/usr/bin/env bash
-# Replay the tool calls inside the read-only agent shell.
-# From the repository root, sudo bash script/wordpress-240.sh < script/agent-queries.sh
+# Run inside the first shell by wordpress-240.sh.
 set -eu
-id -u
-ls /
 cd /src
-ls -1 *.php | wc -l
 gitfs search --stdin . <<'END'
-function wp_ajax_upload_attachment(
-function media_handle_upload(
 function wp_handle_upload(
+pre_move_uploaded_file
 END
-grep -nH -o 'media_handle_upload(' ajax-actions.php
-grep -nH -o '= wp_handle_upload(' media.php
-gitfs search . 'move_uploaded_file('
-grep -nH -o 'move_uploaded_file(' file.php
-sed -n '1016,1018p' file.php
+grep -no 'pre_move_uploaded_file' file.php
+grep -no 'move_uploaded_file(' file.php
+echo 'file.php:1014 pre_move_uploaded_file' > /notes/upload.md
+echo 'When did this hook land?' >> /notes/upload.md
+cat /notes/upload.md
 exit
