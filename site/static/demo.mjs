@@ -632,13 +632,13 @@ function startSession() {
   handoff.scrollTop = 0;
   let active;
   stopSession = playSession({
-    count: notes.length,
+    files: notes,
     reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
-    onRead(index) {
+    onRead(index, position) {
       active?.classList.remove('reading');
       active = memoryFiles.children[index];
       active.className = 'reading';
-      summary.textContent = 'Agent ' + agent + ' is reading · ' + (index + 1) + '/' + notes.length;
+      summary.textContent = 'Agent ' + agent + ' is reading · ' + position + '/' + notes.length;
       revealSelection(handoff, active.firstChild);
     },
     onFinish() {

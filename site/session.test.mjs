@@ -7,7 +7,7 @@ function replay(t, count, reducedMotion = false) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const events = [];
   const stop = playSession({
-    count, reducedMotion,
+    files: Array.from({ length: count }, (_, i) => [i + '.md', '']), reducedMotion,
     onRead: index => events.push(index),
     onFinish: () => events.push('done'),
   });
@@ -17,7 +17,7 @@ function replay(t, count, reducedMotion = false) {
 for (const reducedMotion of [false, true]) {
   test('files appear one by one before the session finishes, reduced motion = ' + reducedMotion, t => {
     const { events, tick } = replay(t, 3, reducedMotion);
-    const delay = reducedMotion ? 400 : 800;
+    const delay = reducedMotion ? 750 : 1500;
     assert.deepEqual(events, [0]);
     tick(delay);
     assert.deepEqual(events, [0, 1]);
@@ -30,7 +30,7 @@ for (const reducedMotion of [false, true]) {
 
 test('leaving a session prevents later reads and completion', t => {
   const { events, tick, stop } = replay(t, 3);
-  tick(800);
+  tick(1500);
   stop();
   tick(5000);
   assert.deepEqual(events, [0, 1]);
@@ -72,15 +72,15 @@ test('the agent checks one task after all reads and autosaves a separate snapsho
   const events = [];
   const task = nextTask(files);
   playSession({
-    count: files.length, reducedMotion: false,
-    onRead: index => events.push(files[index][0]),
+    files, reducedMotion: false,
+    onRead: (index, position) => events.push([position, files[index][0]]),
     onFinish: () => events.push('highlight'),
     onCheck: () => saver.edit('next.md', task.text),
   });
-  for (const file of files) t.mock.timers.tick(800);
-  assert.deepEqual(events, ['prefs.md', 'next.md', 'project/tests.md', 'highlight']);
+  for (const file of files) t.mock.timers.tick(1500);
+  assert.deepEqual(events, [[1, 'prefs.md'], [2, 'project/tests.md'], [3, 'next.md'], 'highlight']);
   assert.equal(saver.dirty, false);
-  t.mock.timers.tick(650);
+  t.mock.timers.tick(1500);
   assert.equal(saver.dirty, true);
   assert.equal(book.log[0].id, id);
   t.mock.timers.tick(1000);
@@ -92,10 +92,10 @@ test('the agent checks one task after all reads and autosaves a separate snapsho
 test('opening the editor during the highlight cancels the agent edit', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const stop = playSession({
-    count: 1, reducedMotion: true,
+    files: [['next.md', '- [ ] Test']], reducedMotion: true,
     onRead() {}, onFinish() {}, onCheck: () => assert.fail('Late edit'),
   });
-  t.mock.timers.tick(400);
+  t.mock.timers.tick(750);
   stop();
   t.mock.timers.tick(5000);
 });

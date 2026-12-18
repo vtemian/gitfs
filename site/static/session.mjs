@@ -23,18 +23,21 @@ export function nextTask(notes) {
   }
 }
 
-// Pace small handoffs for readability and keep larger trees quick to replay.
-export function playSession({ count, reducedMotion, onRead, onFinish, onCheck }) {
-  const delay = Math.min(reducedMotion ? 400 : 800, 4000 / count);
+// Finish on the handoff note so the reader can watch the same line change.
+export function playSession({ files, reducedMotion, onRead, onFinish, onCheck }) {
+  const order = files.map((_, index) => index);
+  const next = files.findIndex(([path]) => path === 'next.md');
+  if (next >= 0) order.push(...order.splice(next, 1));
+  const delay = Math.min(reducedMotion ? 750 : 1500, 7500 / Math.max(1, files.length));
   let timer;
-  function read(index) {
-    if (index === count) {
+  function read(step) {
+    if (step === order.length) {
       onFinish();
-      if (onCheck) timer = setTimeout(onCheck, reducedMotion ? 350 : 650);
+      if (onCheck) timer = setTimeout(onCheck, reducedMotion ? 700 : 1500);
       return;
     }
-    onRead(index);
-    timer = setTimeout(() => read(index + 1), delay);
+    onRead(order[step], step + 1);
+    timer = setTimeout(() => read(step + 1), delay);
   }
   read(0);
   return () => clearTimeout(timer);
