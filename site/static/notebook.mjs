@@ -37,9 +37,6 @@ Meet at **5:30 AM** by the lake.
     previous(file) {
       return log.find(entry => entry.tree[file] !== log[0].tree[file]);
     },
-    restore(file, snapshot) {
-      return this.save(file, snapshot.tree[file]);
-    },
     roll(file) {
       const current = log[0].tree[file];
       const choices = examples[file].filter(item => !current.endsWith('- ' + item));

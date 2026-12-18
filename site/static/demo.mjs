@@ -7,8 +7,6 @@ const files = demo.querySelectorAll('.file');
 const editor = find('#editor');
 const save = find('#save');
 const roll = find('#roll');
-const restore = find('#restore');
-const undo = find('#undo');
 const snapshots = find('#snapshots');
 const timeline = find('#timeline');
 const slider = find('#version');
@@ -19,7 +17,6 @@ const diff = find('#diff');
 let book, file, saver;
 
 function updateEditorState() {
-  undo.hidden = true;
   for (const button of files) {
     button.toggleAttribute('data-dirty', saver.dirty && button.textContent === file);
   }
@@ -46,11 +43,9 @@ function show(snapshot, compare = true) {
   editor.scrollTop = 0;
   save.hidden = !!snapshot;
   roll.hidden = !!snapshot;
-  restore.hidden = !snapshot;
   timeline.hidden = !snapshot;
   find('#caption').hidden = !!snapshot;
   find('#views').hidden = !snapshot;
-  find('#back').hidden = !snapshot;
   diff.hidden = true;
   editor.hidden = false;
   updateEditorState();
@@ -62,9 +57,6 @@ function show(snapshot, compare = true) {
     find('#position').textContent = String(position).padStart(slider.max.length) + ' / ' + slider.max;
     older.disabled = position === 1;
     newer.disabled = position === book.log.length;
-    restore.disabled = snapshot.tree[file] === book.log[0].tree[file];
-    restore.title = restore.disabled ? file + ' already matches current/' : 'Restore current/' + file + ' as a new version';
-    restore.onclick = () => restoreFile(snapshot);
     find('#original').onclick = () => snapshotView(snapshot, false);
     find('#compare').onclick = () => snapshotView(snapshot, true);
     snapshotView(snapshot, compare);
@@ -93,29 +85,16 @@ function snapshotView(snapshot, compare) {
   const rows = lineDiff(snapshot.tree[file], book.log[0].tree[file]);
   const fragment = document.createDocumentFragment();
   const signs = { same: ' ', remove: '-', add: '+' };
-  let added = 0, removed = 0;
   for (const { type, text } of rows) {
     const row = document.createElement('div');
     row.className = type;
     row.textContent = signs[type] + ' ' + text;
     fragment.append(row);
-    if (type === 'add') added++;
-    if (type === 'remove') removed++;
   }
   diff.replaceChildren(fragment);
   const first = diff.querySelector('.add, .remove');
   diff.scrollTop = first ? first.offsetTop - parseFloat(getComputedStyle(diff).lineHeight) : 0;
-  if (!first) {
-    status.textContent = file + ' matches current/';
-    return;
-  }
-  const count = (type, text) => {
-    const label = document.createElement('b');
-    label.className = type;
-    label.textContent = text;
-    return label;
-  };
-  status.replaceChildren(file + ' vs current/ ', count('add', '+' + added), ' ', count('remove', '−' + removed));
+  status.textContent = first ? '' : 'No changes';
 }
 
 function addSnapshot(snapshot) {
@@ -159,13 +138,13 @@ snapshots.onpointerdown = () => {
   window.addEventListener('pointercancel', release);
 };
 
-function saved(head, message = 'Saved to history/') {
+function saved(head) {
   updateEditorState();
   snapshots.firstChild?.classList.remove('fresh');
   addSnapshot(head);
   snapshots.scrollTop = 0;
   snapshots.firstChild.className = 'fresh';
-  status.textContent = message + ' · ' + head.id.slice(0, 7);
+  status.textContent = 'Saved to history/ · ' + head.id.slice(0, 7);
 }
 
 function drawDie(face) {
@@ -193,19 +172,6 @@ roll.onclick = () => {
   }
 };
 
-function restoreFile(snapshot, isUndo = false) {
-  const previous = book.log[0];
-  const head = book.restore(file, snapshot);
-  if (!head) return;
-  show();
-  saved(head, isUndo ? 'Undid restore' : 'Restored ' + file);
-  if (!isUndo) {
-    undo.hidden = false;
-    undo.onclick = () => restoreFile(previous, true);
-  }
-  editor.focus({ preventScroll: true });
-}
-
 save.onclick = () => {
   saver.flush();
   editor.focus({ preventScroll: true });
@@ -219,7 +185,8 @@ demo.onkeydown = event => {
   if (timeline.hidden || event.ctrlKey || event.metaKey) return;
   if (event.key === 'Escape') {
     event.preventDefault();
-    find('#back').click();
+    show();
+    editor.focus();
   } else if (snapshots.contains(event.target) || event.target === find('#history')) {
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     event.preventDefault();
@@ -235,7 +202,6 @@ for (const button of files) {
   };
 }
 find('#current').onclick = () => { saver.flush(); show(); };
-find('#back').onclick = () => { show(); editor.focus(); };
 find('#history').onclick = () => {
   saver.flush();
   show(book.previous(file));

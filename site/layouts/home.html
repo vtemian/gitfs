@@ -58,7 +58,7 @@ trail
         </div>
         <div class="panes">
           <nav class="tree" aria-label="Demo files and snapshots">
-            <button id="current" class="folder">
+            <button id="current" class="folder" title="Open current/ (Esc)" aria-keyshortcuts="Escape">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z"/></svg>current/
             </button>
             <button class="file" aria-pressed="true">notes.md</button>
@@ -80,7 +80,6 @@ trail
                 <button id="compare" aria-pressed="true">Diff</button>
                 <button id="original" aria-pressed="false">File</button>
               </div>
-              <button id="back" title="Back to current/ (Esc)" aria-keyshortcuts="Escape" hidden>Back</button>
             </div>
             <textarea id="editor" spellcheck="false" autocapitalize="off" autocomplete="off"
                       autocorrect="off" aria-describedby="hint"></textarea>
@@ -94,10 +93,6 @@ trail
             main
           </div>
           <span role="status" id="hint"></span>
-          <button id="restore" hidden>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v6h6M3 11a9 9 0 1 1 2.4 7M12 7v5l3 2"/></svg>Restore
-          </button>
-          <button id="undo" title="Undo restore as a new version" hidden>Undo</button>
         </div>
       </section>
     </div>
