@@ -30,9 +30,10 @@ On Ubuntu 22.04, 24.04 or 26.04 (x86-64), use the [GitFS PPA](https://launchpad.
 sudo add-apt-repository ppa:vladtemian/gitfs
 sudo apt-get update
 sudo apt-get install gitfs
+gitfs --version
 ```
 
-| GitFS 2.5.0 | x86-64 | ARM64 |
+| [GitFS 2.5.0](https://github.com/vtemian/gitfs/releases/tag/v2.5.0) | x86-64 | ARM64 |
 |---|---|---|
 | Ubuntu 26.04 | [amd64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.5.0-ppa84/gitfs_2.5.0-1.ppa84.ubuntu26.04_amd64.deb) | [arm64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.5.0-ppa84/gitfs_2.5.0-1.ppa84.ubuntu26.04_arm64.deb) |
 | Ubuntu 24.04 | [amd64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.5.0-ppa84/gitfs_2.5.0-1.ppa84.ubuntu24.04_amd64.deb) | [arm64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.5.0-ppa84/gitfs_2.5.0-1.ppa84.ubuntu24.04_arm64.deb) |
@@ -78,7 +79,7 @@ sudo umount linux
 
 ### WordPress on a local Git remote
 
-GitFS 2.5.0 enables [one second of metadata caching](docs/arguments.md#kernel-cache-behavior) on supported writable Linux mounts. In a pre-release build (`351d1c5`), checking 1,024 files took **75.94 ms**, down from **459.81 ms** on GitFS 2.4.0 (**6.06× faster**).
+GitFS 2.5.0 enables [one second of metadata caching](docs/arguments.md#kernel-cache-behavior) on supported writable Linux mounts. In the [2.5.0 pre-release build](https://github.com/vtemian/gitfs/commit/351d1c56d210258eb4d4bb0d9e91f2305facbece), checking 1,024 files took **75.94 ms**, down from **459.81 ms** on GitFS 2.4.0 (**6.06× faster**).
 
 A separate comparison with Python used the same WordPress checkout with 55,162 commits and 5,359 files. Both comparisons report medians from 10 paired Linux FUSE trials.
 

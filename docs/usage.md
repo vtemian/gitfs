@@ -8,9 +8,9 @@ menu:
 
 ## Installation
 
-Download the archive for your CPU and OS from [GitHub Releases](https://github.com/vtemian/gitfs/releases) and verify it against `SHA256SUMS`. Linux builds require FUSE 3 and OpenSSL 3. macOS builds require macFUSE and are not notarized. Extract the archive and install `gitfs` on your PATH.
+Download the [GitFS 2.5.0 archive](https://github.com/vtemian/gitfs/releases/tag/v2.5.0) for your CPU and OS and verify it against `SHA256SUMS`. Linux builds require FUSE 3 and OpenSSL 3. macOS builds require macFUSE and are not notarized. Extract the archive and install `gitfs` on your PATH.
 
-On Ubuntu 22.04, 24.04 or 26.04, install from the [GitFS PPA](https://launchpad.net/~vladtemian/+archive/ubuntu/gitfs).
+On x86-64 Ubuntu 22.04, 24.04 or 26.04, install from the [GitFS PPA](https://launchpad.net/~vladtemian/+archive/ubuntu/gitfs).
 
 ```sh
 sudo add-apt-repository ppa:vladtemian/gitfs
@@ -19,7 +19,7 @@ sudo apt-get install gitfs
 gitfs --version
 ```
 
-If `add-apt-repository` is missing, install `software-properties-common` first. Standalone Ubuntu packages and checksums are available from [gitfs-builder](https://github.com/vtemian/gitfs-builder/releases).
+If `add-apt-repository` is missing, install `software-properties-common` first. For ARM64 or a manual x86-64 install, download the [GitFS 2.5.0 Ubuntu packages and checksums](https://github.com/vtemian/gitfs-builder/releases/tag/v2.5.0-ppa84).
 
 ### Build from source
 
