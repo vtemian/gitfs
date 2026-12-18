@@ -85,21 +85,30 @@ ls "$work/mount/history"
 
 Snapshots have names like `history/2026-01-15/12-33-26-b6758e0c38/`. Dates and times use the mounting machine's local time. Each snapshot contains the tree at the named commit, including Git's executable bits and symlinks. Following an absolute symlink can lead outside a mount. Only mount repositories you trust.
 
-### Agent memory
+## Agent memory
 
-Use one Markdown file for project decisions, preferences and progress. After [installing GitFS](#installation), start the [local example](#local-example) above. In the second shell, create `memory.md` and check its contents in Git.
+Keep `memory.md` in a private GitHub repository. After [installing GitFS](#installation), replace `OWNER/agent` with a repository where your SSH key can push to an existing `main` branch.
+
+The homepage shows [`mount -t fuse.gitfs`](#linux-mount) in a simulated Linux root shell. To use your own SSH credentials, run GitFS as your regular user and keep this terminal open.
 
 ```sh
-printf '%s\n' '# Project memory' '' '- Use pnpm for this repo' '- Keep replies short' > "$work/mount/current/memory.md"
-gitfs sync --wait "$work/mount"
-git -C "$work/remote.git" show HEAD:memory.md
+mkdir memory
+gitfs git@github.com:OWNER/agent.git memory -o foreground=true,allow_root=false
 ```
 
-Give your coding agent access to the mounted `current/` directory and include this instruction in its startup prompt.
+In a second terminal in the same directory, add a project preference and save the file. GitFS commits and pushes the change to GitHub automatically. Use [`sync --wait`](#checking-and-requesting-sync) to confirm the push.
+
+```sh
+ls memory/
+vim memory/current/memory.md
+gitfs sync --wait memory
+```
+
+Give your coding agent access to `memory/current/` and include this instruction in its startup prompt.
 
 > Read memory.md at the start of each session. Before you finish, update it with important decisions and what changed.
 
-GitFS automatically commits and pushes edits after the file closes. Use [`gitfs sync --wait`](#checking-and-requesting-sync) to confirm the push before unmounting. Earlier versions of `memory.md` are available in `history/`.
+Check `memory.md` on GitHub or browse earlier versions in `memory/history/`. Press Ctrl-C in the first terminal to unmount.
 
 ## Shallow clones and persistent checkouts
 
