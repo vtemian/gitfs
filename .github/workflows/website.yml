@@ -1,0 +1,76 @@
+name: Deploy website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - docs/**
+      - benchmarks/writable/**
+      - Cargo.toml
+      - .github/workflows/website.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitfs-pages-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'vtemian/gitfs' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: gitfs-pages
+      url: ${{ steps.domain.outputs.url }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            site
+            docs
+            benchmarks/writable
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install Hugo and Wrangler
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o hugo.tar.gz \
+            https://github.com/gohugoio/hugo/releases/download/v0.157.0/hugo_0.157.0_linux-amd64.tar.gz
+          echo '78e0a49ec4fb32bfac70a06028297f79b3273fb7e2475eb7ffa1bc208f4c2552  hugo.tar.gz' | sha256sum -c -
+          tar xzf hugo.tar.gz hugo
+          npm install --prefix "$RUNNER_TEMP" --no-audit --no-fund --ignore-scripts wrangler@4.176.0
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Test the demo and check documentation links
+        run: |
+          node --test site/*.test.mjs
+          python3 site/check.py
+      - name: Choose the canonical URL from active Pages domains
+        id: domain
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          : "${CLOUDFLARE_API_TOKEN:?Missing gitfs-pages deployment token}"
+          url=https://gitfs.pages.dev
+          domains=$(curl -fsS --retry 3 -H @- <<< "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/gitfs/domains")
+          jq -e '.success == true' <<< "$domains" >/dev/null
+          if jq -e '.result[] | select(.name == "gitfs.md" and .status == "active")' <<< "$domains" >/dev/null; then
+            url=https://gitfs.md
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Build production site
+        run: hugo -s site --panicOnWarning --baseURL "${{ steps.domain.outputs.url }}/"
+      - name: Publish to Cloudflare Pages
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: wrangler pages deploy build/site --project-name gitfs --branch main --commit-hash "$GITHUB_SHA"
