@@ -13,10 +13,11 @@
   display: grid; grid-template-columns: 5rem calc(var(--distance) - 5rem) 5rem;
   justify-items: center; align-items: center; user-select: none;
 }
-.mount-icons > div { display: grid; justify-items: center; gap: .3rem; color: white; font: 550 .9rem/1.5 system-ui, sans-serif }
+.mount-icons > div { display: grid; justify-items: center; gap: .3rem; font: 500 .9rem/1.5 var(--mono) }
 .mount-icons svg { width: clamp(3.75rem, 15cqi, 5rem); filter: drop-shadow(0 3px 4px #07170980); pointer-events: none }
-.mount-icons span { padding: .08rem .5rem; border-radius: .35rem; background: #111518b8; text-shadow: 0 1px 3px black; pointer-events: none }
-.mount-icons .route { width: 85%; margin-bottom: 1.8rem; stroke: white; stroke-width: 3; filter: drop-shadow(0 1px 2px #000) }
+.mount-icons span { padding: .08rem .5rem; border-radius: .35rem; pointer-events: none }
+.mount-icons .route { width: 85%; margin-bottom: 1.8rem; stroke: #9fbfae; stroke-width: 2.5; filter: none }
+#mount:has(#repo:hover, .drop-target, #run:is(:hover, :focus-visible)) .route { stroke: var(--green) }
 #repo { cursor: grab; z-index: 1 }
 #repo:active { cursor: grabbing }
 #mount-folder .cover { transform-origin: 50% 85% }
@@ -80,6 +81,10 @@
   #mount:not(.countdown, .mounting) .commands span::after { animation: blink 1.2s steps(2, jump-none) 4 }
   @keyframes blink { 50% { opacity: 0 } }
   #repo:hover { transform: translateY(-4px) rotate(-5deg) }
+  #mount:has(#repo:hover, .drop-target, #run:is(:hover, :focus-visible)) .route path:first-child {
+    animation: trace-route .6s linear 3;
+  }
+  @keyframes trace-route { to { stroke-dashoffset: -9 } }
   #repo, #mount-folder .cover { transition: transform .18s }
   .mounting #repo { animation: mount-repo .52s ease-in both }
   @keyframes mount-repo {
