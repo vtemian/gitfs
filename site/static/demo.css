@@ -1,23 +1,39 @@
 .trail {
-  display: grid; grid-template-columns: 3.5rem minmax(2rem, 1fr) minmax(0, 11rem);
-  grid-template-rows: repeat(2, 3.45rem); align-items: center; max-width: 20rem;
+  --row: 3.25rem;
+  display: grid; grid-template-columns: 3.5rem minmax(2rem, 1fr) minmax(0, 12.5rem);
+  grid-template-rows: var(--row) auto var(--row); align-items: center; max-width: 20rem;
 }
-.trail .volume { grid-row: span 2; display: grid; justify-items: center; gap: .22rem }
+.trail .volume { grid-area: 1 / 1 / 4; display: grid; justify-items: center; gap: .22rem }
 .volume svg { width: 3rem }
 .trail code { color: inherit; font-size: .96rem }
-.trail .fork { grid-row: span 2; height: 100%; width: 100%; stroke: #545a54 }
+.trail .links { grid-area: 1 / 2 / 4; position: relative; align-self: stretch; margin-block: calc(var(--row) / 2) }
+.trail .fork { position: absolute; inset: 0; height: 100%; width: 100%; stroke: #545a54; overflow: visible }
 .fork path { vector-effect: non-scaling-stroke; stroke-width: 1.5 }
 .fork .transfer { display: none }
 .trail button {
   display: flex; align-items: center; gap: .7rem; text-align: left; padding: .3rem .6rem;
   border: 0; border-radius: .55rem; background: transparent; font: inherit; line-height: 1.35;
 }
-.trail .to-current { color: var(--green) }
-.trail .to-history { color: #ecc381 }
+.trail .to-current { grid-area: 1 / 3; color: var(--green) }
+.trail .to-history { grid-area: 3 / 3; color: #ecc381 }
 .trail button:enabled { cursor: pointer }
 .trail button:is(:enabled:hover, :focus-visible) { background: #ffffff0a }
 .trail button svg { width: 2rem; flex: none; stroke-width: 1.3 }
-.trail small { display: block; color: #b6b9b6; font-size: .84rem }
+.trail button span { min-width: 0 }
+.trail small { display: block; color: #b6b9b6; font-size: .84rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.trail:has(#trail-files:not([hidden])) .to-current small { display: none }
+.trail-list {
+  --item-height: 1.8rem;
+  grid-area: 2 / 3; margin: -.25rem 0 .25rem 1.55rem; padding-left: .5rem;
+  border-left: 1px solid #343934; max-height: calc(5 * var(--item-height)); overflow: auto; scrollbar-width: thin;
+  font: .82rem/1.4 var(--mono); color: #b6b9b6;
+}
+.trail-list button {
+  width: 100%; min-width: 0; padding: 0 .4rem 0 calc(.45rem + var(--depth, 0) * .65rem);
+  height: var(--item-height); border-radius: .32rem; gap: .55rem; color: inherit;
+}
+.trail-list button[aria-pressed=true] { color: #acf5bd; background: #94df9c1a }
+.trail-list :focus-visible { outline-offset: -2px }
 .trail .lid { transform-origin: center 86% }
 .trail button:is(:enabled:hover, :focus-visible, [aria-current]) .lid { transform: scale(1.05, .72) }
 .trail:has(.to-current:is(:hover, :focus-visible, [aria-current])) .fork .live { stroke: var(--green) }
@@ -34,7 +50,8 @@
   }
 }
 @media (max-width: 42rem) {
-  .trail { grid-template-rows: repeat(2, 3rem) }
+  .trail { --row: 3rem }
+  .trail-list { --item-height: 2.2rem }
 }
 .window {
   --edge: 1px solid #ffffff14;
@@ -319,7 +336,7 @@
   #history { grid-area: 1 / 2; margin: 0 }
   #demo .tree button { gap: .35rem; padding-left: .3rem; height: 2.25rem }
   #demo #snapshots button { padding-left: .35rem; gap: .4rem; height: 2.25rem }
-  .file::before { display: none }
+  #demo .file::before { display: none }
   #demo .node button { padding-left: calc(.6rem + var(--depth) * .5rem) }
   #demo .node .trash { flex-basis: 1.6rem }
   #folder-view { padding: .5rem }

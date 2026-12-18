@@ -8,12 +8,14 @@
     </svg>
     <code>trail/</code>
   </div>
-  <svg class="fork" viewBox="0 0 72 100" preserveAspectRatio="none" aria-hidden="true">
-    <path d="M0 50h17"/>
-    <path class="live" d="M17 50C41 50 25 25 48 25h23"/>
-    <path class="past" d="M17 50C41 50 25 75 48 75h23"/>
-    <path class="transfer" pathLength="1" d="M71 25H48C25 25 41 50 17 50C41 50 25 75 48 75h23"/>
-  </svg>
+  <div class="links" aria-hidden="true">
+    <svg class="fork" viewBox="0 25 72 50" preserveAspectRatio="none">
+      <path d="M0 50h17"/>
+      <path class="live" d="M17 50C41 50 25 25 48 25h23"/>
+      <path class="past" d="M17 50C41 50 25 75 48 75h23"/>
+      <path class="transfer" pathLength="1" d="M71 25H48C25 25 41 50 17 50C41 50 25 75 48 75h23"/>
+    </svg>
+  </div>
   {{ range slice "current" "history" }}
     <button type="button" class="to-{{ . }}" aria-controls="demo" disabled>
       <svg viewBox="0 0 36 32" aria-hidden="true">
@@ -23,5 +25,8 @@
       </svg>
       <span><code>{{ . }}/</code><small>{{ if eq . "current" }}Edit files{{ else }}Browse versions{{ end }}</small></span>
     </button>
+    {{ if eq . "current" }}
+      <div id="trail-files" class="trail-list" role="group" aria-label="Current files" hidden></div>
+    {{ end }}
   {{ end }}
 </div>

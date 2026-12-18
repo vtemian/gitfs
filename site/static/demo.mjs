@@ -1,4 +1,4 @@
-import { autosave, children, entry, notebook, parentOf, readPath, remap, within } from './notebook.mjs';
+import { autosave, children, entry, notebook, parentOf, readPath, remap, treeRows, within } from './notebook.mjs';
 import { lineDiff } from './diff.mjs';
 import { autoMount, previewMount } from './mount.mjs';
 import { animateContours } from './contours.mjs';
@@ -6,6 +6,8 @@ import { animateContours } from './contours.mjs';
 const demo = document.querySelector('#demo');
 const find = selector => demo.querySelector(selector);
 const files = find('#files');
+const trailFiles = document.querySelector('#trail-files');
+const currentRows = () => document.querySelectorAll(':is(#files, #trail-files) [data-path]');
 let expanded = new Set();
 const folderView = find('#folder-view');
 const entryDialog = find('#entry-dialog');
@@ -30,7 +32,7 @@ let book, file, saver, historyPath, confirmation;
 function updateEditorState() {
   clearTimeout(confirmation);
   save.classList.remove('confirmed');
-  for (const button of files.querySelectorAll('[data-path]')) {
+  for (const button of currentRows()) {
     button.toggleAttribute('data-dirty', saver.dirty && button.dataset.path === file);
   }
   save.disabled = !saver.dirty;
@@ -51,52 +53,68 @@ function openPath(path, expand = true) {
   }
   renderFiles();
   show();
-  files.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
+  revealSelection(files);
+  revealSelection(trailFiles);
+}
+
+// Keep the matching row in view without scrolling the whole page to the other tree.
+function revealSelection(list) {
+  const button = list.querySelector('[aria-pressed=true]');
+  if (!button || !list.clientHeight) return;
+  const row = button.getBoundingClientRect();
+  const bounds = list.getBoundingClientRect();
+  if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
+  else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
+}
+
+function treeButton(item, prefix) {
+  const button = document.createElement('button');
+  button.dataset.path = item.path;
+  button.className = item.folder ? 'directory' : 'file';
+  button.style.setProperty('--depth', Math.min(3, item.depth));
+  button.title = prefix + item.path;
+  const name = document.createElement('span');
+  name.textContent = item.name;
+  button.append(name);
+  if (item.folder) button.setAttribute('aria-expanded', item.open);
+  return button;
 }
 
 function renderFiles() {
-  const tree = book.log[0].tree;
-  files.replaceChildren();
-  function append(parent, depth) {
-    for (const path of children(tree, parent)) {
-      const folder = isFolder(path);
+  const rows = treeRows(book.log[0].tree, expanded);
+  currentBranch.querySelector('small').textContent = file ? file.split('/').at(-1) + (isFolder(file) ? '/' : '') : 'All files';
+  for (const list of [files, trailFiles]) {
+    list.replaceChildren();
+    for (const item of rows) {
       const row = document.createElement('div');
       row.className = 'node';
-      row.style.setProperty('--depth', Math.min(3, depth));
-      const button = document.createElement('button');
-      button.dataset.path = path;
-      button.className = folder ? 'directory' : 'file';
-      button.title = 'current/' + path;
-      const name = document.createElement('span');
-      name.textContent = path.split('/').at(-1) + (folder ? '/' : '');
-      button.append(name);
-      if (folder) {
-        row.dataset.folder = path;
-        button.setAttribute('aria-expanded', expanded.has(path));
-      } else {
-        button.draggable = true;
-      }
+      const button = treeButton(item, 'current/');
       button.onclick = () => {
-        openPath(path, !expanded.has(path));
-        files.querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
+        openPath(item.path, !item.open);
+        list.querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
+        if (list === trailFiles && !item.folder) demo.scrollIntoView({ block: 'nearest' });
       };
-      const remove = find('#trash').content.firstElementChild.cloneNode(true);
-      remove.title = 'Delete ' + path;
-      remove.setAttribute('aria-label', remove.title);
-      remove.onclick = () => confirmRemoval(path);
-      row.append(button, remove);
-      files.append(row);
-      if (folder && expanded.has(path)) append(path, depth + 1);
+      row.append(button);
+      if (list === files) {
+        if (item.folder) row.dataset.folder = item.path;
+        else button.draggable = true;
+        const remove = find('#trash').content.firstElementChild.cloneNode(true);
+        remove.title = 'Delete ' + item.path;
+        remove.setAttribute('aria-label', remove.title);
+        remove.onclick = () => confirmRemoval(item.path);
+        row.append(remove);
+      }
+      list.append(row);
     }
+    if (!rows.length) list.textContent = 'Empty folder';
   }
-  append('', 0);
 }
 
 function show(snapshot, compare = true) {
   if (!demo.hidden) markBranch(snapshot ? historyBranch : currentBranch);
   if (!snapshot) historyPath = file;
   const folder = isFolder(file);
-  for (const button of files.querySelectorAll('[data-path]')) {
+  for (const button of currentRows()) {
     button.setAttribute('aria-pressed', !snapshot && button.dataset.path === file);
   }
   for (const button of snapshots.children) {
@@ -497,6 +515,7 @@ function stopCountdown() {
 }
 
 function markBranch(selected) {
+  trailFiles.hidden = selected !== currentBranch || demo.hidden;
   for (const button of [currentBranch, historyBranch]) {
     if (button === selected) button.setAttribute('aria-current', 'location');
     else button.removeAttribute('aria-current');
@@ -604,6 +623,7 @@ find('#reset').onclick = () => {
   clearTimeout(confirmation);
   camp.setAttribute('aria-pressed', 'false');
   markBranch(null);
+  currentBranch.querySelector('small').textContent = 'Edit files';
   versionCount.textContent = 'Browse versions';
   demo.hidden = true;
   mount.hidden = false;

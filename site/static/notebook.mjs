@@ -8,6 +8,19 @@ export function children(tree, parent = '') {
   return Object.keys(tree).filter(path => path.startsWith(prefix) && !path.includes('/', prefix.length));
 }
 
+// Use the same row order and expansion state for both views of a tree.
+export function treeRows(tree, expanded, parent = '', depth = 0) {
+  const rows = [];
+  for (const path of children(tree, parent)) {
+    const folder = entry(tree, path) === null;
+    const open = folder && expanded.has(path);
+    const name = path.split('/').at(-1) + (folder ? '/' : '');
+    rows.push({ path, name, depth, folder, open });
+    if (open) rows.push(...treeRows(tree, expanded, path, depth + 1));
+  }
+  return rows;
+}
+
 export function parentOf(path) {
   return path.slice(0, Math.max(0, path.lastIndexOf('/')));
 }
