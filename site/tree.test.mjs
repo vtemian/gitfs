@@ -4,55 +4,55 @@ import { autosave, children, entry, notebook, readPath, treeRows } from './stati
 
 test('both current trees use the same visible rows after edits, moves and removals', () => {
   const book = notebook();
-  const open = new Set(['routes', 'routes/maps']);
+  const open = new Set(['project', 'project/maps']);
   const rows = () => treeRows(book.log[0].tree, open);
-  assert.deepEqual(rows().map(row => row.name), ['notes.md', 'gear.md', 'routes/', 'ridge.md']);
-  book.create('routes/maps', true);
-  book.move('gear.md', 'routes/maps/gear.md');
+  assert.deepEqual(rows().map(row => row.name), ['next.md', 'prefs.md', 'project/', 'tests.md']);
+  book.create('project/maps', true);
+  book.move('prefs.md', 'project/maps/prefs.md');
   assert.deepEqual(rows().at(-1), {
-    path: 'routes/maps/gear.md', name: 'gear.md', depth: 2, folder: false, open: false,
+    path: 'project/maps/prefs.md', name: 'prefs.md', depth: 2, folder: false, open: false,
   });
-  open.delete('routes');
+  open.delete('project');
   assert.equal(rows().at(-1).open, false);
-  assert.deepEqual(rows().map(row => row.path), ['notes.md', 'routes']);
-  book.remove('routes');
-  book.remove('notes.md');
+  assert.deepEqual(rows().map(row => row.path), ['next.md', 'project']);
+  book.remove('project');
+  book.remove('next.md');
   assert.deepEqual(rows(), []);
 });
 
 test('snapshot rows retain their names while paths follow nested moves to current', () => {
   const book = notebook();
   const snapshot = book.log[0];
-  book.move('routes', 'trails');
-  book.move('trails/ridge.md', 'trails/lake.md');
+  book.move('project', 'trails');
+  book.move('trails/tests.md', 'trails/lake.md');
   book.create('trails/map.md');
   assert.deepEqual(book.pathsAt(snapshot), [
     { original: '', current: '' },
-    { original: 'notes.md', current: 'notes.md' },
-    { original: 'gear.md', current: 'gear.md' },
-    { original: 'routes', current: 'trails' },
-    { original: 'routes/ridge.md', current: 'trails/lake.md' },
+    { original: 'next.md', current: 'next.md' },
+    { original: 'prefs.md', current: 'prefs.md' },
+    { original: 'project', current: 'trails' },
+    { original: 'project/tests.md', current: 'trails/lake.md' },
     { original: undefined, current: 'trails/map.md' },
   ]);
-  const rows = treeRows(snapshot.tree, new Set(['routes']));
-  assert.deepEqual(rows.map(row => row.name), ['notes.md', 'gear.md', 'routes/', 'ridge.md']);
+  const rows = treeRows(snapshot.tree, new Set(['project']));
+  assert.deepEqual(rows.map(row => row.name), ['next.md', 'prefs.md', 'project/', 'tests.md']);
 });
 
 test('deleted paths stay separate from moved or created items reusing their names', () => {
   const book = notebook();
   const snapshot = book.log[0];
-  book.remove('gear.md');
-  book.move('notes.md', 'gear.md');
-  book.remove('routes');
-  book.create('routes', true);
-  book.create('routes/ridge.md');
+  book.remove('prefs.md');
+  book.move('next.md', 'prefs.md');
+  book.remove('project');
+  book.create('project', true);
+  book.create('project/tests.md');
   assert.deepEqual(book.pathsAt(snapshot).slice(1), [
-    { original: 'notes.md', current: 'gear.md' },
-    { original: 'gear.md', current: undefined },
-    { original: 'routes', current: undefined },
-    { original: 'routes/ridge.md', current: undefined },
-    { original: undefined, current: 'routes' },
-    { original: undefined, current: 'routes/ridge.md' },
+    { original: 'next.md', current: 'prefs.md' },
+    { original: 'prefs.md', current: undefined },
+    { original: 'project', current: undefined },
+    { original: 'project/tests.md', current: undefined },
+    { original: undefined, current: 'project' },
+    { original: undefined, current: 'project/tests.md' },
   ]);
 });
 
@@ -68,8 +68,8 @@ test('history can read a removed folder and compare paths that changed type', ()
   assert.equal(readPath(before.tree, 'trip/list.md'), '');
   assert.equal(readPath(after.tree, 'trip/list.md'), undefined);
   assert.equal(readPath(after.tree, 'trip'), undefined);
-  assert.equal(readPath(after.tree, ''), 'notes.md\ngear.md\nroutes/');
-  assert.equal(readPath(after.tree, 'routes'), 'ridge.md');
+  assert.equal(readPath(after.tree, ''), 'next.md\nprefs.md\nproject/');
+  assert.equal(readPath(after.tree, 'project'), 'tests.md');
   book.create('trip');
   assert.equal(readPath(book.save('trip', 'Plans').tree, 'trip'), 'Plans');
 });
@@ -80,17 +80,17 @@ test('children lists only direct paths and distinguishes folders from empty file
   const folder = book.create('trip', true);
   book.create('trip/maps', true);
   book.create('trip/maps/lake.md');
-  const file = book.create('trip/notes.md');
+  const file = book.create('trip/next.md');
   assert.equal(entry(original.tree, 'trip'), undefined);
   assert.equal(entry(folder.tree, 'trip'), null);
   assert.deepEqual(children(folder.tree, 'trip'), []);
-  assert.equal(entry(file.tree, 'trip/notes.md'), '');
+  assert.equal(entry(file.tree, 'trip/next.md'), '');
   assert.deepEqual(children(file.tree).sort(), [...children(original.tree), 'trip'].sort());
-  assert.deepEqual(children(file.tree, 'trip').sort(), ['trip/maps', 'trip/notes.md']);
+  assert.deepEqual(children(file.tree, 'trip').sort(), ['trip/maps', 'trip/next.md']);
   assert.deepEqual(children(file.tree, 'trip/maps'), ['trip/maps/lake.md']);
-  const head = book.save('trip/notes.md', 'Lake');
-  assert.equal(entry(head.tree, 'trip/notes.md'), 'Lake');
-  assert.equal(entry(file.tree, 'trip/notes.md'), '');
+  const head = book.save('trip/next.md', 'Lake');
+  assert.equal(entry(head.tree, 'trip/next.md'), 'Lake');
+  assert.equal(entry(file.tree, 'trip/next.md'), '');
 });
 
 test('removing a directory commits once, keeping siblings and earlier snapshots intact', () => {
@@ -116,10 +116,10 @@ test('invalid operations leave the log unchanged', () => {
   const book = notebook();
   book.create('trip', true);
   const before = structuredClone(book.log);
-  for (const path of ['', '.', '..', 'trip/.', 'trip/..', 'trip', 'notes.md', 'missing/a', 'notes.md/a']) {
+  for (const path of ['', '.', '..', 'trip/.', 'trip/..', 'trip', 'next.md', 'missing/a', 'next.md/a']) {
     assert.throws(() => book.create(path));
   }
-  assert.throws(() => book.create('notes.md', true));
+  assert.throws(() => book.create('next.md', true));
   for (const path of ['', 'missing']) assert.throws(() => book.remove(path));
   for (const path of ['trip', 'missing']) assert.throws(() => book.save(path, 'text'));
   assert.deepEqual(book.log, before);
@@ -139,11 +139,11 @@ test('flushing an edit before deletion preserves it without recreating the file 
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const book = notebook();
   const saver = autosave(book, () => {});
-  saver.edit('notes.md', 'Last edit');
+  saver.edit('next.md', 'Last edit');
   saver.flush();
-  const removed = book.remove('notes.md');
+  const removed = book.remove('next.md');
   t.mock.timers.tick(2000);
   assert.equal(book.log[0], removed);
-  assert.equal(entry(removed.tree, 'notes.md'), undefined);
-  assert.equal(entry(book.log[1].tree, 'notes.md'), 'Last edit');
+  assert.equal(entry(removed.tree, 'next.md'), undefined);
+  assert.equal(entry(book.log[1].tree, 'next.md'), 'Last edit');
 });

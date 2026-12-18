@@ -1,6 +1,6 @@
 .trail {
   --row: 3.25rem;
-  display: grid; grid-template-columns: 3.5rem minmax(2rem, 1fr) minmax(0, 12.5rem);
+  display: grid; grid-template-columns: 4.25rem minmax(2rem, 1fr) minmax(0, 12.5rem);
   grid-template-rows: var(--row) auto var(--row); align-items: center; max-width: 20rem;
 }
 .trail .volume { grid-area: 1 / 1 / 4; display: grid; justify-items: center; gap: .22rem }
@@ -86,7 +86,7 @@
 #mount-folder.drop-target .cover, .mounting .cover { transform: scaleY(.78) scaleX(1.05) }
 #mount-folder.drop-target span { background: #245738 }
 .terminal {
-  --surface: #141618; position: relative; width: min(100%, 32rem); background: var(--surface); overflow: hidden;
+  --surface: #141618; position: relative; width: min(100%, 34rem); background: var(--surface); overflow: hidden;
   display: grid; grid-template-columns: minmax(0, 1fr);
 }
 .terminal .titlebar { background: #212325 }

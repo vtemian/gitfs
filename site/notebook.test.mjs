@@ -6,45 +6,45 @@ test('saving preserves raw Markdown and clearing a file leaves earlier snapshots
   const book = notebook();
   const before = structuredClone(book.log);
   const markdown = '  # Răsărit 🏔️\n\n- **Start** at 5 AM  \n';
-  const saved = book.save('notes.md', markdown);
+  const saved = book.save('next.md', markdown);
   assert.equal(saved, book.log[0]);
   assert.match(saved.id, /^[0-9a-f]{10}$/);
-  assert.equal(book.save('notes.md', ''), book.log[0]);
-  assert.equal(book.log[0].tree['notes.md'], '');
-  assert.equal(book.log[1].tree['notes.md'], markdown);
+  assert.equal(book.save('next.md', ''), book.log[0]);
+  assert.equal(book.log[0].tree['next.md'], '');
+  assert.equal(book.log[1].tree['next.md'], markdown);
   assert.deepEqual(book.log.slice(2), before);
 });
 
 test('each snapshot preserves the other file and previous skips unrelated edits', () => {
   const book = notebook();
   const original = book.log[0];
-  const gear = book.save('gear.md', '- Compass');
-  book.save('notes.md', 'Meet at dawn.');
-  assert.equal(gear.tree['notes.md'], original.tree['notes.md']);
-  assert.equal(book.log[0].tree['gear.md'], '- Compass');
-  assert.equal(book.previous('gear.md'), original);
-  assert.equal(book.previous('notes.md'), gear);
+  const prefs = book.save('prefs.md', 'Keep it short.');
+  book.save('next.md', 'Reproduce the error.');
+  assert.equal(prefs.tree['next.md'], original.tree['next.md']);
+  assert.equal(book.log[0].tree['prefs.md'], 'Keep it short.');
+  assert.equal(book.previous('prefs.md'), original);
+  assert.equal(book.previous('next.md'), prefs);
 });
 
 test('the history shortcut finds a change, then cycles through every version', () => {
   const book = notebook();
   const [head, middle, oldest] = book.log;
-  assert.equal(book.previous('gear.md'), oldest);
-  assert.equal(book.previous('gear.md', 1), head);
-  assert.equal(book.previous('gear.md', 3), middle);
-  assert.equal(book.previous('gear.md', 2), oldest);
-  const saved = book.save('gear.md', 'Raincoat');
-  assert.equal(book.previous('gear.md'), head);
-  assert.equal(book.previous('gear.md', 1), saved);
+  assert.equal(book.previous('prefs.md'), oldest);
+  assert.equal(book.previous('prefs.md', 1), head);
+  assert.equal(book.previous('prefs.md', 3), middle);
+  assert.equal(book.previous('prefs.md', 2), oldest);
+  const saved = book.save('prefs.md', 'Show the test.');
+  assert.equal(book.previous('prefs.md'), head);
+  assert.equal(book.previous('prefs.md', 1), saved);
 });
 
 test('unchanged saves create no commit and a fresh notebook resets the demo', () => {
   const book = notebook();
   const initial = structuredClone(book.log[0].tree);
   const count = book.log.length;
-  assert.equal(book.save('gear.md', initial['gear.md']), undefined);
-  book.save('gear.md', '');
-  assert.equal(book.save('gear.md', ''), undefined);
+  assert.equal(book.save('prefs.md', initial['prefs.md']), undefined);
+  book.save('prefs.md', '');
+  assert.equal(book.save('prefs.md', ''), undefined);
   assert.equal(book.log.length, count + 1);
   const reset = notebook();
   assert.equal(reset.log.length, count);
@@ -56,7 +56,7 @@ test('the timeline runs oldest to newest without renumbering earlier snapshots',
   const [latest, middle, oldest] = book.log;
   assert.equal(book.positionOf(latest), 3);
   assert.equal(book.version(1), oldest);
-  const saved = book.save('notes.md', 'Updated plan');
+  const saved = book.save('next.md', 'Updated plan');
   assert.equal(book.positionOf(middle), 2);
   assert.equal(book.version(3), latest);
   assert.equal(book.version(4), saved);
@@ -70,15 +70,15 @@ test('autosave waits for a second of inactivity and groups consecutive edits', t
   const book = notebook();
   const saved = [];
   const saver = autosave(book, entry => saved.push(entry));
-  saver.edit('notes.md', 'a');
+  saver.edit('next.md', 'a');
   t.mock.timers.tick(850);
-  saver.edit('notes.md', 'ab');
+  saver.edit('next.md', 'ab');
   t.mock.timers.tick(999);
   assert.equal(saver.dirty, true);
   assert.equal(saved.length, 0);
   t.mock.timers.tick(1);
   assert.deepEqual(saved, [book.log[0]]);
-  assert.equal(saved[0].tree['notes.md'], 'ab');
+  assert.equal(saved[0].tree['next.md'], 'ab');
   assert.equal(saver.dirty, false);
 });
 
@@ -87,19 +87,19 @@ test('manual save and navigation flush once, reset and undo cancel pending work'
   const book = notebook();
   const saved = [];
   const saver = autosave(book, entry => saved.push(entry));
-  saver.edit('notes.md', 'new');
+  saver.edit('next.md', 'new');
   saver.pause();
   t.mock.timers.tick(1200);
   assert.equal(saved.length, 0);
   saver.resume();
   saver.flush();
   saver.flush();
-  saver.edit('gear.md', '');
+  saver.edit('prefs.md', '');
   saver.cancel();
-  saver.edit('notes.md', 'undo me');
-  saver.edit('notes.md', 'new');
+  saver.edit('next.md', 'undo me');
+  saver.edit('next.md', 'new');
   t.mock.timers.tick(2000);
   assert.equal(saved.length, 1);
-  assert.equal(saved[0].tree['notes.md'], 'new');
+  assert.equal(saved[0].tree['next.md'], 'new');
   assert.equal(saver.dirty, false);
 });
