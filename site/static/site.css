@@ -25,7 +25,10 @@ header a:first-child { gap: .6rem; font-size: 1.25rem; font-weight: 600; color: 
 footer span { margin-right: auto }
 header a:last-child { margin: 0 0 0 auto }
 
-.home { display: grid; align-content: center; gap: 2.5rem; padding-block: 3rem }
+.home {
+  --section-space: clamp(3rem, min(6vw, 7.5svh), 5rem);
+  display: grid; align-content: center; gap: var(--section-space); padding-block: var(--section-space);
+}
 .hero { display: grid; grid-template-columns: 1fr 2fr; align-items: center; gap: 3.2rem }
 .brand { gap: .8rem }
 #sunrise {
@@ -91,19 +94,21 @@ header a:last-child { margin: 0 0 0 auto }
 .example { margin: 0; background: #161818; border-radius: .65rem; padding: 2rem; overflow: auto }
 .example code { color: #dfdfde }
 .example b { color: var(--green) }
-.guides { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2rem; padding-top: 1.7rem; border-top: 1px solid var(--line) }
+.guides {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 2rem;
+  padding-block: calc(var(--section-space) * .75); border-block: 1px solid var(--line);
+}
 .guides svg { color: var(--green); margin-right: .55rem; vertical-align: -.28rem }
 .guides b { color: var(--text); font-size: 1rem; font-weight: 550 }
-.guides b::after { content: ""; display: block; height: .3rem }
+.guides b::after { content: ""; display: block; height: .45rem }
 .guides a:hover { color: #ccc }
 .guides a:hover b { color: var(--green) }
 .benchmarks {
   --python: #e6be83;
-  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 1.65rem;
-  padding-top: 2rem; border-top: 1px solid var(--line); font-size: .9rem; color: var(--muted);
-  font-variant-numeric: tabular-nums;
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2rem;
+  font-size: .9rem; color: var(--muted); font-variant-numeric: tabular-nums;
 }
-.benchmarks h2 { margin: 0 0 .25rem; font-size: 1.65rem; line-height: 1.25; font-weight: 550; letter-spacing: -.035em; color: var(--text) }
+.benchmarks h2 { margin: 0 0 .5rem; font-size: 1.65rem; line-height: 1.25; font-weight: 550; letter-spacing: -.035em; color: var(--text) }
 .benchmarks p { margin: 0 }
 .bench-links, .bench-key { display: flex; flex-wrap: wrap; gap: .4rem 1.35rem }
 .bench-links a { color: var(--green) }
@@ -191,18 +196,16 @@ article table { display: block; overflow: auto; border-collapse: collapse; text-
 th, td { padding: .7rem; border: 1px solid var(--line); vertical-align: top; min-width: 7rem }
 td:last-child { min-width: 16rem }
 @media (min-width: 62.01rem) and (max-height: 49rem) {
-  .home { padding-block: 1.65rem; gap: 1.65rem }
   .desktop { aspect-ratio: 1.62 }
-  .guides { padding-top: 1.25rem }
   footer { padding-block: 1rem }
 }
 @media (max-width: 62rem) {
-  .home { width: min(100%, 44rem); margin: auto; gap: 2rem }
+  .home { width: min(100%, 44rem); margin: auto }
   .hero { grid-template-columns: 100%; gap: 2rem }
   .intro { max-width: 30rem }
-  .benchmarks { grid-template-columns: minmax(0, 1fr); gap: 1.15rem }
+  .benchmarks { grid-template-columns: minmax(0, 1fr); gap: 1.5rem }
   .bench-links { order: 1 }
-  .bench-compare { flex-direction: column; align-items: stretch; gap: 1rem }
+  .bench-compare { flex-direction: column; align-items: stretch; gap: 1.5rem }
   .benchmarks figure { width: 100% }
   .brand h1 { font-size: 3.6rem }
   .brand img { width: 3.5rem; height: auto }
@@ -226,10 +229,10 @@ td:last-child { min-width: 16rem }
   .results table tr > :first-child { grid-column: 1 / -1; color: var(--text); font-weight: 550; padding-bottom: 0; font-size: .9rem }
   .results table tr > :not(:first-child) { white-space: normal; text-align: left }
   .results table tr > :last-child { text-align: right }
-  .home { padding-block: 2rem }
+  .home { padding-top: 2rem }
   .desktop { padding: 6% 2.5% 3%; aspect-ratio: auto }
   .example { padding: 1rem; font-size: .75rem }
-  .guides { grid-template-columns: 1fr; gap: 1.3rem }
+  .guides { grid-template-columns: 1fr; gap: 1.75rem }
   footer { flex-wrap: wrap; gap: .7rem; font-size: .8125rem }
 }
 @media (max-width: 30rem) {
@@ -239,8 +242,7 @@ td:last-child { min-width: 16rem }
   .benchmarks table tr > :last-child { text-align: right }
 }
 @media (max-width: 24rem) {
-  .home { padding-block: 1.25rem }
-  .hero { gap: 1.25rem }
+  .home { padding-top: 1.5rem }
   .brand h1 { font-size: 3rem }
   .brand img { width: 3rem }
   .intro p { margin-block: .75rem }
