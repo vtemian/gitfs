@@ -1,3 +1,8 @@
+{{ define "head" }}
+<link rel="stylesheet" href="/demo.css">
+<script type="module" src="/demo.mjs"></script>
+{{ end }}
+
 {{ define "main" }}
 {{ $version := printf "v%s" site.Data.cargo.package.version }}
 <main class="home">
@@ -27,11 +32,50 @@
 trail
 ├── <b>current/</b>
 │   ├── notes.md
-│   └── gear.txt
+│   └── gear.md
 └── <b>history/</b>
     └── 2026-06-14/
         ├── 08-15-00-b6758e0c38/
         └── 09-26-00-9c2f78b731/</code></pre>
+      <section id="demo" aria-label="Interactive GitFS demo" hidden>
+        <div class="titlebar">
+          <span class="lights" aria-hidden="true"></span>
+          Interactive demo
+          <button id="reset" title="Reset demo" aria-label="Reset demo">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2.3 8"/></svg>
+          </button>
+        </div>
+        <div class="panes">
+          <nav class="tree" aria-label="Demo files and snapshots">
+            <button id="current" class="folder">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z"/></svg>current/
+            </button>
+            <button class="file" aria-pressed="true">notes.md</button>
+            <button class="file" aria-pressed="false">gear.md</button>
+            <button id="history" class="folder" title="Open the previous version">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z"/></svg>history/
+            </button>
+            <div id="snapshots"></div>
+          </nav>
+          <div class="note">
+            <div id="path"></div>
+            <div class="sheet">
+              <h2></h2>
+              <div id="tasks"></div>
+              <form id="add">
+                <input aria-label="New task" placeholder="Add a task…" maxlength="80" autocomplete="off">
+                <button aria-label="Add task" title="Add task">+</button>
+              </form>
+              <button id="back" hidden>Back to current/</button>
+            </div>
+          </div>
+        </div>
+        <div class="statusbar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 3v12m12-6c0 6-7 8-9 8"/></svg>
+          main
+          <span role="status"></span>
+        </div>
+      </section>
     </div>
   </div>
   <nav class="guides" aria-label="Guides">

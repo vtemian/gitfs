@@ -1,0 +1,71 @@
+#demo {
+  --edge: 1px solid #ffffff14;
+  background: #191b1d; border: 1px solid #ffffff42; border-radius: .8rem;
+  box-shadow: 0 1rem 2rem #05120866, 0 2px 6px #0005;
+  font: .9rem/1.45 var(--mono); container-type: inline-size;
+}
+#demo button, #add input { font: inherit; color: inherit; border: 0; background: none; padding: 0 }
+#demo button { cursor: pointer; border-radius: .35rem; display: flex; align-items: center }
+#demo [hidden] { display: none }
+#demo button:hover { background: #ffffff10; color: white }
+#demo :focus-visible { outline-offset: -2px }
+#demo svg { width: 1rem; flex-shrink: 0 }
+.titlebar, .statusbar { display: flex; align-items: center; padding-inline: 1rem; font-size: .82rem }
+.titlebar { height: 2.6rem; justify-content: space-between; background: #ffffff08; border-bottom: var(--edge); font-family: system-ui, sans-serif; color: #c9caca }
+.lights { width: .68rem; height: .68rem; border-radius: 50%; background: #ff7468; box-shadow: 1.1rem 0 #f7c156, 2.2rem 0 #62cb71; margin-right: 1.3rem }
+#demo #reset { padding: .5rem; margin-right: -.5rem }
+.statusbar { color: #c1c6c3; height: 2.55rem; gap: .45rem; border-top: var(--edge) }
+.statusbar span { margin-left: auto; font-family: system-ui, sans-serif; color: var(--green) }
+.panes { display: grid; grid-template: minmax(0, 1fr) / 35% minmax(0, 1fr); height: 15.7rem }
+.tree { padding: .6rem; border-right: var(--edge); display: flex; flex-direction: column; color: #c9ccce }
+#demo .tree button { gap: .55rem; padding-left: .6rem; width: 100%; height: 2rem; flex-shrink: 0 }
+.tree .folder { font-weight: 600; color: white }
+.folder svg { stroke: none; fill: #93dca5 }
+#history { margin-top: .5rem }
+#history svg { fill: #ecc381 }
+#demo .tree .file { padding-left: 2.15rem }
+.file::before { content: ''; width: .62rem; height: .8rem; border-radius: 2px; border: 1px solid; opacity: .8; background: linear-gradient(45deg, transparent 70%, currentColor 70%) }
+#demo button[aria-pressed=true] { color: #acf5bd; background: #94df9c1a }
+#snapshots { min-height: 0; overflow-y: auto; scrollbar-width: thin; font-size: .8125rem; color: #aaaeb2 }
+#demo #snapshots button { padding-left: 1rem; gap: .65rem; height: 1.95rem }
+#snapshots button::before { content: ''; border: 1.5px solid; border-radius: 50%; width: .38rem; height: .38rem }
+@media (prefers-reduced-motion: no-preference) {
+  .fresh { animation: highlight 2s ease-out }
+  @keyframes highlight { from { background: #94df9c4a; color: white } }
+}
+.note { display: flex; flex-direction: column; min-height: 0; background: #111315 }
+#path { color: #afb4b6; padding: .75rem 1.4rem; border-bottom: var(--edge); font-size: .82rem }
+.sheet { padding: .8rem 1.4rem; display: flex; flex-direction: column; min-height: 0; font: 1rem/1.4 system-ui, sans-serif }
+#tasks { overflow-y: auto; scrollbar-width: thin }
+.sheet h2 { font-size: 1.25rem; letter-spacing: -.025em; margin: 0 0 .55rem }
+.sheet label, #add { display: flex; align-items: center; gap: .7rem; min-height: 2.1rem; overflow-wrap: anywhere }
+.sheet label:has(:enabled) { cursor: pointer }
+.sheet label:has(:checked) { color: #939a99; text-decoration: line-through }
+.sheet input[type=checkbox] { margin: 0; width: 1rem; height: 1rem; flex-shrink: 0; accent-color: var(--green); cursor: inherit }
+#add { margin-top: .3rem; color: #aaaeb0 }
+#add input { min-width: 0; flex: 1; order: 2 }
+#add input::placeholder { color: inherit }
+#demo #add button { font: 1.4rem/1 var(--mono); width: 2rem; height: 2rem; justify-content: center; margin-inline: -.5rem }
+#add:focus-within, #demo #back { color: var(--green) }
+#demo #back { margin-top: .6rem; font-size: .9rem }
+@container (max-width: 34rem) {
+  .panes { grid-template-columns: 7.3rem minmax(0, 1fr); height: 18rem }
+  .tree { padding: .6rem .25rem; font-size: .8rem }
+  #demo .tree button { gap: .35rem; padding-left: .3rem; height: 2.5rem }
+  #demo #snapshots button { padding-left: .5rem; gap: .4rem; height: 2.1rem }
+  #snapshots span, .file::before { display: none }
+  #demo .tree .file { padding-left: 1.6rem }
+  #path { padding: .75rem .6rem; overflow-wrap: anywhere }
+  .sheet { padding: .75rem .6rem; font-size: .9rem }
+  .sheet label { gap: .4rem; padding-block: .4rem }
+  .sheet h2 { font-size: 1.1rem }
+  .statusbar { padding-inline: .5rem; font-size: .75rem; height: 3rem }
+  .statusbar span { text-align: right }
+}
+@container (max-width: 20rem) {
+  .panes { grid-template-columns: 6.4rem minmax(0, 1fr); height: 19rem }
+  .tree { padding-inline: .1rem }
+  #demo .tree .file { padding-left: 1rem }
+  #demo svg { width: .875rem }
+  .sheet label { min-height: 2.3rem }
+}
