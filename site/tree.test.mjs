@@ -33,8 +33,8 @@ test('children lists only direct paths and distinguishes folders from empty file
   assert.deepEqual(children(file.tree).sort(), [...children(original.tree), 'trip'].sort());
   assert.deepEqual(children(file.tree, 'trip').sort(), ['trip/maps', 'trip/notes.md']);
   assert.deepEqual(children(file.tree, 'trip/maps'), ['trip/maps/lake.md']);
-  const { head } = book.roll('trip/notes.md');
-  assert.ok(entry(head.tree, 'trip/notes.md').length > 0);
+  const head = book.save('trip/notes.md', 'Lake');
+  assert.equal(entry(head.tree, 'trip/notes.md'), 'Lake');
   assert.equal(entry(file.tree, 'trip/notes.md'), '');
 });
 
@@ -76,7 +76,6 @@ test('prototype property names work as ordinary files', () => {
     assert.equal(entry(book.log[0].tree, name), undefined);
     assert.equal(entry(book.create(name).tree, name), '');
     assert.equal(entry(book.save(name, 'Hike').tree, name), 'Hike');
-    assert.ok(entry(book.roll(name).head.tree, name).startsWith('Hike'));
     assert.equal(entry(book.remove(name).tree, name), undefined);
   }
 });

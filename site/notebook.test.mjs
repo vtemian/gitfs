@@ -53,38 +53,6 @@ test('the timeline runs oldest to newest without renumbering earlier snapshots',
   assert.equal(book.positionOf({}), undefined);
 });
 
-test('rolling changes one example line and makes a distinct snapshot every time', () => {
-  const book = notebook();
-  for (const file of ['notes.md', 'gear.md']) {
-    const initial = book.log[0].tree[file].split('\n');
-    let face = 5;
-    for (let i = 0; i < 12; i++) {
-      const [previous] = book.log;
-      const roll = book.roll(file);
-      assert.equal(roll.head, book.log[0]);
-      assert.equal(previous, book.log[1]);
-      assert.ok(roll.face >= 1 && roll.face <= 6 && roll.face !== face);
-      assert.deepEqual(roll.head.tree[file].split('\n').slice(0, -1), initial.slice(0, -1));
-      face = roll.face;
-    }
-  }
-});
-
-test('rolling after typing keeps the entire draft, even if it ends in a list item', () => {
-  const book = notebook();
-  const first = book.log[0].tree['gear.md'];
-  book.save('gear.md', 'Rewriting...');
-  for (const text of [first, '# Răsărit\n- Compass', '  my note  \n', '']) {
-    book.save('gear.md', text);
-    for (let i = 0; i < 2; i++) {
-      const { head } = book.roll('gear.md');
-      const prefix = text && !text.endsWith('\n') ? text + '\n' : text;
-      assert.ok(head.tree['gear.md'].startsWith(prefix + '- '));
-      assert.ok(!head.tree['gear.md'].slice(prefix.length).includes('\n'));
-    }
-  }
-});
-
 test('autosave waits for a second of inactivity and groups consecutive edits', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const book = notebook();

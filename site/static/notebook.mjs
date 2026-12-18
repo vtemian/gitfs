@@ -1,8 +1,3 @@
-const examples = {
-  'notes.md': ['Watch for deer', 'Stop at the falls', 'Pack a picnic', 'Photograph the mist', 'Take the ridge trail', 'Swim in the lake'],
-  'gear.md': ['Folding map', 'Binoculars', 'Trail mix', 'Camera', 'Water bottle', 'Spare socks'],
-};
-
 // Paths are relative to current/. A string is a file, null is a directory.
 export function entry(tree, path) {
   return Object.hasOwn(tree, path) ? tree[path] : undefined;
@@ -36,7 +31,6 @@ Meet at **5:30 AM** by the lake.
 
 - Bring coffee
 - Take the ridge trail` };
-  const generated = new Set(Object.keys(latest));
   const ago = minutes => new Date(Date.now() - minutes * 60000);
   const log = [
     { id: '9c2f78b731', time: ago(12), tree: latest },
@@ -80,29 +74,13 @@ Meet at **5:30 AM** by the lake.
       for (const key of Object.keys(tree)) {
         if (key !== path && !key.startsWith(path + '/')) continue;
         delete tree[key];
-        generated.delete(key);
       }
       return commit(tree);
-    },
-    roll(file) {
-      const current = entry(log[0].tree, file);
-      if (typeof current !== 'string') throw new Error('Choose a file.');
-      const items = entry(examples, file) ?? examples['notes.md'];
-      const choices = items.filter(item => !current.endsWith('- ' + item));
-      const item = choices[Math.floor(Math.random() * choices.length)];
-      // Only replace the last line of a known example. Keep every manual edit.
-      let base = current;
-      if (generated.has(file)) base = current.slice(0, current.lastIndexOf('\n') + 1);
-      if (base && !base.endsWith('\n')) base += '\n';
-      const head = this.save(file, base + '- ' + item);
-      generated.add(file);
-      return { head, face: items.indexOf(item) + 1 };
     },
     save(file, text) {
       const current = entry(log[0].tree, file);
       if (typeof current !== 'string' || typeof text !== 'string') throw new Error('Choose a text file.');
       if (text === current) return;
-      generated.delete(file);
       return commit({ ...log[0].tree, [file]: text });
     },
   };

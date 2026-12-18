@@ -74,10 +74,6 @@
 #demo .toolbar button { font: 550 .875rem/1.4 system-ui, sans-serif; padding: .35rem .85rem; background: var(--green); color: #102115; white-space: pre }
 #demo .toolbar button:enabled:hover { background: #b1f1b9 }
 #demo .toolbar button:active { transform: translateY(1px) }
-#demo #roll { margin: 0 .45rem 0 auto; padding-inline: .65rem; gap: .45rem; color: #b7efc3; background: #94df9c17 }
-#demo #roll:hover { background: #94df9c30; color: white }
-#demo #roll svg { transform: rotate(-10deg); width: 1.15rem }
-#roll path { stroke-width: 3.2 }
 #demo #save:disabled { background: #24352b; color: #9dc9aa; cursor: default }
 #demo .toolbar :focus-visible { outline-offset: 2px }
 #editor {
@@ -141,8 +137,6 @@
   #folder-view { padding: .5rem }
   .toolbar { padding: .45rem .6rem }
   #demo .toolbar button { padding: .45rem .65rem }
-  #demo #roll { padding-inline: .5rem }
-  #roll span { display: none }
   #demo #views button { padding: .4rem .5rem }
   #history-path span { display: none }
   #editor { padding: .7rem; font-size: 1rem; line-height: 1.5 }
@@ -160,7 +154,6 @@
   #demo svg { width: .875rem }
   #demo .toolbar button { padding-inline: .5rem }
   #demo #views button { padding-inline: .4rem }
-  #demo #roll { padding-inline: .35rem; margin-right: .25rem }
   #position { display: none }
   .toolbar { padding-inline: .3rem }
 }
