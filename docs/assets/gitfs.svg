@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="88" height="88" viewBox="0 0 88 88">
+  <title>GitFS</title>
+  <desc>Presslabs Code, 2018. Presslabs Particles gitfs glyph uniE0C9.</desc>
+  <!-- https://web.archive.org/web/20180926094732id_/https://cdn.presslabs.com/code/fonts/particles.svg
+       https://web.archive.org/web/20180923211436id_/https://cdn.presslabs.com/code/css/internal.css -->
+  <circle cx="44" cy="44" r="44" fill="#F4FCF4"/>
+  <path fill="#47C944" transform="translate(20 68) scale(0.09375 -0.09375)" d="M47 127c0 6 1 15 3 21c0 0 60 209 57 209c7 24 33 44 58 44h134c9 0 16 -8 16 -17s-7 -17 -16 -17h-134c-11 0 -22 -9 -25 -19l-40 -144c7 3 20 5 28 5h256c8 0 21 -2 28 -5l-57 208c-3 10 -14 19 -25 19h-181c-9 0 -16 8 -16 17s7 17 16 17h181c25 0 51 -20 58 -44 l74 -272c2 -6 3 -15 3 -21c0 -45 -36 -81 -81 -81h-256h-1c-44 0 -80 36 -80 80zM384 81h-256c-26 0 -46 21 -46 47s20 47 46 47h256c26 0 46 -21 46 -47s-20 -47 -46 -47zM149 145h-21v0c-9 0 -17 -8 -17 -17s8 -17 17 -17v0h21h1c9 0 17 8 17 17s-8 17 -17 17h-1zM235 145 h-22c-9 0 -16 -8 -16 -17s7 -17 16 -17h22c9 0 16 8 16 17s-7 17 -16 17z"/>
+</svg>
