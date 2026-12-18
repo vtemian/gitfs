@@ -10,10 +10,14 @@
   <a href="docs/arguments.md">Mount options</a>
 </p>
 
-https://github.com/user-attachments/assets/4d01f062-d211-45b5-8cbc-db8157605dd3
+https://github.com/user-attachments/assets/2c40316e-38bc-474a-880c-78556b3de1c9
+
+<p align="center">Codex saves a question in GitFS. A fresh shell picks up the note and searches 16 years of WordPress history.</p>
 
 <p align="center">
-  <a href="recordings/GitFS-2.0.1.mp4?raw=true">Download the 90-second WordPress demo</a> ·
+  <a href="recordings/GitFS-2.4.0.mp4?raw=true">GitFS 2.4.0 (90s MP4)</a> ·
+  <a href="recordings/wordpress-240.cast">Terminal recording</a> ·
+  <a href="docs/usage.md#wordpress-for-a-coding-agent">Replay both sessions</a> ·
   <a href="https://www.youtube.com/watch?v=LEJb1VZxRoE">Building a filesystem in Python (EuroPython 2015)</a>
 </p>
 
