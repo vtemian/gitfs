@@ -166,6 +166,7 @@ fn schedule(
     loop {
         let mut fs = lock(state)?;
         let busy = fs.busy();
+        let mut committed = None;
         if busy && (force || !waiting.is_empty()) {
             respond(&mut waiting, "ERR close writable files before syncing");
             force = false;
@@ -182,7 +183,10 @@ fn schedule(
             );
             if force || delay.is_zero() {
                 match fs.commit() {
-                    Ok(()) => {
+                    Ok(paths) => {
+                        if !paths.is_empty() {
+                            committed = fs.invalidate.clone().map(|notify| (notify, paths));
+                        }
                         commit_backoff = Backoff::default();
                         // An in-flight poll can predate both this commit and a
                         // change of origin. Require a post-commit fetch before
@@ -209,6 +213,11 @@ fn schedule(
         let ready = !busy && fs.batch.is_empty();
         fs.progress.retry = commit_backoff.retry.into_iter().chain(backoff.retry).min();
         drop(fs);
+        // A local commit changes virtual history directories without a
+        // checkout. Notify outside the callback lock, before acknowledging sync.
+        if let Some((notify, paths)) = committed {
+            notify(paths)?;
+        }
         if !fetching {
             let delay = backoff.retry.map_or_else(
                 || interval.saturating_sub(last_fetch.elapsed()),

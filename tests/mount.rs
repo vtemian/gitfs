@@ -266,6 +266,52 @@ fn checkout_expires_raw_names_and_both_sides_of_directory_rename() {
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires permission to mount a FUSE filesystem"]
+fn local_commit_refreshes_cached_history_day_before_sync_returns() {
+    use std::os::unix::fs::MetadataExt;
+    let project = seeded_project();
+    let mut m = Mounted::start_with_options(
+        &project,
+        &[
+            "-o",
+            "metadata_timeout=1,history_path=versions,merge_timeout=10",
+        ],
+    );
+    let history = m.mount.join("versions");
+    m.until(|| history.is_dir());
+    let day = fs::read_dir(&history)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let held = fs::File::open(&day).unwrap();
+    let initial = held.metadata().unwrap().mtime();
+    // Git timestamps have one-second precision. Cross a tick before the edit.
+    m.until(|| chrono::Local::now().timestamp() > initial);
+    fs::write(m.mount.join("current/seed"), "local").unwrap();
+    assert_eq!(held.metadata().unwrap().mtime(), initial);
+    control(&project, &["sync", "--wait"], true);
+    let timestamp = git(&project.remote, &["log", "-1", "--format=%ct", "main"])
+        .parse::<i64>()
+        .unwrap();
+    assert!(timestamp > initial);
+    let date = chrono::DateTime::from_timestamp(timestamp, 0)
+        .unwrap()
+        .with_timezone(&chrono::Local)
+        .format("%Y-%m-%d")
+        .to_string();
+    let latest = history.join(date);
+    if latest == day {
+        assert_eq!(held.metadata().unwrap().mtime(), timestamp);
+    }
+    assert_eq!(fs::metadata(latest).unwrap().mtime(), timestamp);
+    drop(held);
+    m.finish();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount a FUSE filesystem"]
 fn checkout_expires_history_day_even_for_an_unchanged_tree() {
     use std::os::unix::fs::MetadataExt;
     let project = seeded_project();

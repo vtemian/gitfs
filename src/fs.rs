@@ -234,9 +234,11 @@ impl Filesystem {
         self.writers().next().is_some()
     }
 
-    pub fn commit(&mut self) -> anyhow::Result<()> {
+    pub fn commit(&mut self) -> anyhow::Result<CheckoutChanges> {
         self.batch.commit(&self.repo, &self.config)?;
-        self.history.refresh(&self.repo, None)
+        let mut paths = CheckoutChanges::default();
+        self.history.refresh(&self.repo, Some(&mut paths.days))?;
+        Ok(paths)
     }
 
     #[cfg(test)]
