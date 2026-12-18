@@ -44,6 +44,9 @@ function select(index) {
 rows.forEach((row, i) => {
   const button = row.querySelector('button');
   button.disabled = false;
+  row.onpointerenter = event => {
+    if (event.pointerType === 'mouse' && i !== current) select(i);
+  };
   button.onclick = () => {
     select(i);
     chart.scrollIntoView({ block: 'nearest' });
