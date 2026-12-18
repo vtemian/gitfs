@@ -16,39 +16,20 @@
   <a href="/docs/">Docs</a>
   <a href="{{ site.Params.repo }}">GitHub</a>
 </header>
-<main class="{{ if .IsSection }}overview{{ else }}docs{{ end }}">
-  {{ if not .IsSection }}
+<main class="docs">
   <aside>
     <nav aria-label="Documentation">
-      {{ range slice "/docs/usage" "/docs/mounts" "/docs/arguments" "/docs/how-it-works" "/docs/benchmarks" "/docs/recordings" }}
+      {{ range slice "/docs" "/docs/usage" "/docs/mounts" "/docs/arguments" "/docs/how-it-works" "/docs/benchmarks" "/docs/recordings" }}
         {{ with site.GetPage . }}
-          <a {{ if eq $ . }}aria-current="page"{{ end }} href="{{ .RelPermalink }}">{{ .Title }}</a>
+          <a {{ if eq $ . }}aria-current="page"{{ end }} href="{{ .RelPermalink }}">{{ if .IsSection }}{{ .LinkTitle }}{{ else }}{{ .Title }}{{ end }}</a>
         {{ end }}
       {{ end }}
     </nav>
     {{ .TableOfContents }}
   </aside>
-  {{ end }}
   <article{{ if eq .RelPermalink "/docs/benchmarks/" }} class="results"{{ end }}>
-    <h1>{{ if .IsSection }}GitFS documentation{{ else }}{{ .Title }}{{ end }}</h1>
+    <h1>{{ .Title }}</h1>
     {{ .Content }}
-    {{ if .IsSection }}
-      <h2 id="mount">Mount a Git repository as a filesystem</h2>
-      <p>After <a href="/docs/usage/#installation">installing GitFS</a>, try a read-only mount of the GitFS repository. Keep the first terminal open while you explore the mount from a second terminal.</p>
-      <pre><code>mkdir demo
-gitfs https://github.com/vtemian/gitfs.git demo \
-  -o ro,foreground=true,allow_root=false</code></pre>
-      <h2 id="browse-snapshots">Browse snapshots</h2>
-      <p>With the <a href="#mount">demo repository mounted</a>, open a second terminal in the directory where you created <code>demo</code>. Read the current version number, then list the dates of past commits.</p>
-      <pre><code>grep '^version =' demo/current/Cargo.toml
-ls demo/history/</code></pre>
-      <p>Each date contains one read-only folder per commit. Its name ends with the first ten characters of the commit ID. Find the <a href="{{ site.Params.repo }}/releases/tag/v2.0.0">GitFS 2.0.0 release</a> by ID and read the same file.</p>
-      <pre><code>grep '^version =' demo/history/*/*-ec55f4e2e5/Cargo.toml
-# version = "2.0.0"</code></pre>
-      <p>The wildcards match the date and time in your time zone. The files in <code>current/</code> stay on the latest commit. Press Ctrl+C in the first terminal to unmount.</p>
-      <h2>Save changes to Git</h2>
-      <p>Try the <a href="/docs/mounts/#local-example">writable local example</a> to see a real commit and push. By default, GitFS groups changes until all writers close and five seconds pass without edits. Use <a href="/docs/mounts/#checking-and-requesting-sync"><code>gitfs sync --wait</code></a> to request a sync and check the result.</p>
-    {{ end }}
   </article>
 </main>
 {{ end }}

@@ -13,6 +13,13 @@ sudo mount -t fuse.gitfs -o ro,allow_other \
   https://github.com/vtemian/gitfs.git demo
 ls demo/current
 ls demo/history
+```
+
+Compare the current version with [GitFS 2.0.0](https://github.com/vtemian/gitfs/releases/tag/v2.0.0), then unmount. The wildcards match the date and time of that commit in your time zone.
+
+```sh
+grep '^version =' demo/current/Cargo.toml
+grep '^version =' demo/history/*/*-ec55f4e2e5/Cargo.toml
 sudo umount demo
 ```
 

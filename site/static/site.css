@@ -177,7 +177,6 @@ header a:last-child { margin: 0 0 0 auto }
 .results th { color: var(--text) }
 
 .docs { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: 5%; margin-block: 3rem }
-.overview { margin: 3rem auto; width: min(100%, 48rem) }
 aside { position: sticky; top: 2rem; align-self: start; max-height: 90svh; overflow: auto; font-size: .93rem }
 aside a { display: block; padding-block: .3rem }
 aside ul { padding: 0; list-style: none }
