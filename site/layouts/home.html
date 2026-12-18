@@ -74,9 +74,15 @@ trail
           </div>
         </div>
         <div class="statusbar">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 3v12m12-6c0 6-7 8-9 8"/></svg>
-          main
+          <div class="branch">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 3v12m12-6c0 6-7 8-9 8"/></svg>
+            main
+          </div>
           <span role="status" id="hint"></span>
+          <button id="restore" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v6h6M3 11a9 9 0 1 1 2.4 7M12 7v5l3 2"/></svg>Restore
+          </button>
+          <button id="undo" title="Undo restore as a new version" hidden>Undo</button>
         </div>
       </section>
     </div>

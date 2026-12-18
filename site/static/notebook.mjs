@@ -23,6 +23,9 @@ Meet at **5:30 AM** by the lake.
     previous(file) {
       return log.find(entry => entry.tree[file] !== log[0].tree[file]);
     },
+    restore(file, snapshot) {
+      return this.save(file, snapshot.tree[file]);
+    },
     save(file, text) {
       if (text === log[0].tree[file]) return;
       const id = Array.from(crypto.getRandomValues(new Uint8Array(5)), b => b.toString(16).padStart(2, '0')).join('');

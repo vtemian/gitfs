@@ -39,6 +39,33 @@ test('unchanged saves create no commit and a fresh notebook resets the demo', ()
   assert.deepEqual(reset.log[0].tree, initial);
 });
 
+test('restore and undo each save only the selected file as a new snapshot', () => {
+  const book = notebook();
+  const source = book.log.at(-1);
+  const previous = book.save('gear.md', '- Compass');
+  const history = structuredClone(book.log);
+  const restored = book.restore('notes.md', source);
+  assert.equal(restored, book.log[0]);
+  assert.notEqual(restored.id, source.id);
+  assert.equal(restored.tree['notes.md'], source.tree['notes.md']);
+  assert.equal(restored.tree['gear.md'], '- Compass');
+  const undo = book.restore('notes.md', previous);
+  assert.deepEqual(undo.tree, previous.tree);
+  assert.notEqual(undo.id, previous.id);
+  assert.deepEqual(book.log, [undo, restored, ...history]);
+});
+
+test('restore supports empty files and skips identical content across snapshots', () => {
+  const book = notebook();
+  const empty = book.save('gear.md', '');
+  book.save('notes.md', 'New plan');
+  const count = book.log.length;
+  assert.equal(book.restore('gear.md', empty), undefined);
+  assert.equal(book.log.length, count);
+  book.save('gear.md', '- Tent');
+  assert.deepEqual(book.restore('gear.md', empty).tree, { 'gear.md': '', 'notes.md': 'New plan' });
+});
+
 test('autosave waits for a second of inactivity and groups consecutive edits', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const book = notebook();

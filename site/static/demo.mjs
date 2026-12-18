@@ -6,12 +6,15 @@ const find = selector => demo.querySelector(selector);
 const files = demo.querySelectorAll('.file');
 const editor = find('#editor');
 const save = find('#save');
+const restore = find('#restore');
+const undo = find('#undo');
 const snapshots = find('#snapshots');
 const status = find('[role=status]');
 const diff = find('#diff');
 let book, file, saver;
 
 function updateEditorState() {
+  undo.hidden = true;
   for (const button of files) {
     button.toggleAttribute('data-dirty', saver.dirty && button.textContent === file);
   }
@@ -37,12 +40,16 @@ function show(snapshot) {
   editor.value = view.tree[file];
   editor.scrollTop = 0;
   save.hidden = !!snapshot;
+  restore.hidden = !snapshot;
   find('#views').hidden = !snapshot;
   find('#back').hidden = !snapshot;
   diff.hidden = true;
   editor.hidden = false;
   updateEditorState();
   if (snapshot) {
+    restore.disabled = snapshot.tree[file] === book.log[0].tree[file];
+    restore.title = restore.disabled ? file + ' already matches current/' : 'Restore current/' + file + ' as a new version';
+    restore.onclick = () => restoreFile(snapshot);
     find('#original').onclick = () => snapshotView(snapshot, false);
     find('#compare').onclick = () => snapshotView(snapshot, true);
     snapshotView(snapshot, true);
@@ -129,12 +136,25 @@ snapshots.onpointerdown = () => {
   window.addEventListener('pointercancel', release);
 };
 
-function saved(head) {
+function saved(head, message = 'Saved to history/') {
   updateEditorState();
   addSnapshot(head);
   snapshots.scrollTop = 0;
   snapshots.firstChild.className = 'fresh';
-  status.textContent = 'Saved to history/ · ' + head.id.slice(0, 7);
+  status.textContent = message + ' · ' + head.id.slice(0, 7);
+}
+
+function restoreFile(snapshot, isUndo = false) {
+  const previous = book.log[0];
+  const head = book.restore(file, snapshot);
+  if (!head) return;
+  show();
+  saved(head, isUndo ? 'Undid restore' : 'Restored ' + file);
+  if (!isUndo) {
+    undo.hidden = false;
+    undo.onclick = () => restoreFile(previous, true);
+  }
+  editor.focus({ preventScroll: true });
 }
 
 save.onclick = () => {
