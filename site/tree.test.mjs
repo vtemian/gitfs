@@ -20,6 +20,42 @@ test('both current trees use the same visible rows after edits, moves and remova
   assert.deepEqual(rows(), []);
 });
 
+test('snapshot rows retain their names while paths follow nested moves to current', () => {
+  const book = notebook();
+  const snapshot = book.log[0];
+  book.move('routes', 'trails');
+  book.move('trails/ridge.md', 'trails/lake.md');
+  book.create('trails/map.md');
+  assert.deepEqual(book.pathsAt(snapshot), [
+    { original: '', current: '' },
+    { original: 'notes.md', current: 'notes.md' },
+    { original: 'gear.md', current: 'gear.md' },
+    { original: 'routes', current: 'trails' },
+    { original: 'routes/ridge.md', current: 'trails/lake.md' },
+    { original: undefined, current: 'trails/map.md' },
+  ]);
+  const rows = treeRows(snapshot.tree, new Set(['routes']));
+  assert.deepEqual(rows.map(row => row.name), ['notes.md', 'gear.md', 'routes/', 'ridge.md']);
+});
+
+test('deleted paths stay separate from moved or created items reusing their names', () => {
+  const book = notebook();
+  const snapshot = book.log[0];
+  book.remove('gear.md');
+  book.move('notes.md', 'gear.md');
+  book.remove('routes');
+  book.create('routes', true);
+  book.create('routes/ridge.md');
+  assert.deepEqual(book.pathsAt(snapshot).slice(1), [
+    { original: 'notes.md', current: 'gear.md' },
+    { original: 'gear.md', current: undefined },
+    { original: 'routes', current: undefined },
+    { original: 'routes/ridge.md', current: undefined },
+    { original: undefined, current: 'routes' },
+    { original: undefined, current: 'routes/ridge.md' },
+  ]);
+});
+
 test('history can read a removed folder and compare paths that changed type', () => {
   const book = notebook();
   const empty = book.create('trip', true);

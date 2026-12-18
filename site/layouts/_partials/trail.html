@@ -27,6 +27,8 @@
     </button>
     {{ if eq . "current" }}
       <div id="trail-files" class="trail-list" role="group" aria-label="Current files" hidden></div>
+    {{ else }}
+      <div id="trail-snapshots" class="trail-list" role="group" aria-label="Past versions" hidden></div>
     {{ end }}
   {{ end }}
 </div>

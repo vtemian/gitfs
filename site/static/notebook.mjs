@@ -116,6 +116,27 @@ Meet at **5:30 AM** by the lake.
       }
       return path;
     },
+    pathsAt(snapshot) {
+      const pairs = [{ original: '', current: '' }];
+      const added = new Set(Object.keys(log[0].tree));
+      const index = log.indexOf(snapshot);
+      for (const original of Object.keys(snapshot.tree)) {
+        let current = original;
+        // Follow each rename forward. Once deleted, a reused name is a new item.
+        for (let i = index - 1; i >= 0; i--) {
+          const { tree, move } = log[i];
+          if (move) current = remap(current, move.from, move.to);
+          if (!Object.hasOwn(tree, current)) {
+            current = undefined;
+            break;
+          }
+        }
+        pairs.push({ original, current });
+        added.delete(current);
+      }
+      for (const current of added) pairs.push({ original: undefined, current });
+      return pairs;
+    },
     remove(path) {
       const tree = { ...log[0].tree };
       if (!Object.hasOwn(tree, path)) throw new Error('Choose an existing file or folder.');
