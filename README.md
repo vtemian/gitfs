@@ -60,8 +60,6 @@ sudo umount linux
 
 `depth=1` downloads the current source tree with one commit of history. `allow_other` gives all local users read access. The counts change as Linux evolves.
 
-[Replay the video’s four releases](docs/usage.md#replay-the-linux-kernel-demo) to compare Linux 6.0, 6.1, 6.12 and 6.18.
-
 ## Releases
 
 | Version | What changed |
