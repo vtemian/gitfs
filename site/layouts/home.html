@@ -8,6 +8,7 @@
   }}
 </script>
 <script type="module" src="/demo.mjs?v={{ readFile "static/demo.mjs" | crypto.SHA256 }}"></script>
+<script type="module" src="/benchmarks.mjs?v={{ readFile "static/benchmarks.mjs" | crypto.SHA256 }}"></script>
 {{ end }}
 
 {{ define "main" }}

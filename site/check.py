@@ -1,6 +1,7 @@
 """Build GitFS with Hugo and verify links and benchmark results in the HTML."""
 
 import csv
+import json
 import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
@@ -15,6 +16,7 @@ class Page(HTMLParser):
         self.ids = set()
         self.links = []
         self.timings = {}
+        self.trials = {}
         self.metric = None
         self.feed(path.read_text())
         self.close()
@@ -28,6 +30,7 @@ class Page(HTMLParser):
             if tag == "tr" and key == "data-metric":
                 self.metric = value
                 self.timings[value] = []
+                self.trials[value] = [json.loads(dict(attrs)[f"data-{name}"]) for name in ("python", "rust")]
 
     def handle_data(self, data):
         if self.metric and data.strip():
@@ -40,13 +43,19 @@ class Page(HTMLParser):
 
 def check_timings(home, source):
     with source.open() as stream:
-        rows = [r for r in csv.DictReader(stream) if r["round"] != "0" and r["unit"] == "ms"]
+        rows = sorted(csv.DictReader(stream), key=lambda r: int(r["round"]))
     for metric in {r["metric"] for r in rows}:
-        python, rust = (
-            median(float(r["value"]) for r in rows if r["engine"] == engine and r["metric"] == metric)
+        measured = [r for r in rows if r["metric"] == metric and r["round"] != "0"]
+        trials = [
+            [float(r["value"]) for r in measured if r["engine"] == engine]
             for engine in ("python", "development")
-        )
-        expected = [f"{python:,.2f}", f"{rust:,.2f}", f"{python / rust:.2f}×"]
+        ]
+        if home.trials.get(metric) != trials:
+            raise ValueError(f"Incorrect trial order or chart values for {metric}")
+        python, rust = map(median, trials)
+        unit = measured[0]["unit"]
+        gain = f"{(1 - rust / python):.1%} less" if unit == "MiB" else f"{python / rust:.2f}×"
+        expected = [f"{python:,.2f} {unit}", f"{rust:,.2f} {unit}", gain]
         if home.timings.get(metric, [])[1:] != expected:
             raise ValueError(f"Incorrect home page timings for {metric}, expected {expected}")
 

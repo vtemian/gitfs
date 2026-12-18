@@ -11,51 +11,77 @@
   {{- $sorted := sort $values -}}
   {{- $medians.Set $key (div (add (index $sorted 4) (index $sorted 5)) 2.0) -}}
 {{- end -}}
-{{- $tables := slice
-  (dict "title" "Reads and history" "rows" (slice
-    (slice "history" "Read 12 past versions")
-    (slice "warm_read" "Read 32 MiB (warm cache)")
-    (slice "stat" "Check 1,024 files")))
-  (dict "title" "Mounts and writes" "rows" (slice
-    (slice "mount" "Mount WordPress")
-    (slice "theme_push" "Edit two files and push")
-    (slice "unmount" "Unmount")))
+{{- $metrics := slice
+  (slice "history" "Read 12 past versions")
+  (slice "warm_read" "Read 32 MiB (warm cache)")
+  (slice "stat" "Check 1,024 files")
+  (slice "theme_push" "Edit two files and push")
+  (slice "mount" "Mount WordPress")
+  (slice "unmount" "Unmount")
+  (slice "peak_rss" "Peak memory")
 -}}
 <section class="benchmarks" aria-labelledby="benchmarks">
-  <h2 id="benchmarks">{{ .Title }}</h2>
-  <a href="{{ .RelPermalink }}">Results and methodology <span aria-hidden="true">→</span></a>
-  <p>GitFS 1.0.0 (Python) vs. 2.5.0 pre-release (Rust). Median times in ms from 10 paired Linux FUSE runs with a local Git remote.</p>
-  {{ range $tables }}
-    <table aria-label="{{ .title }}">
+  <div class="bench-heading">
+    <h2 id="benchmarks">{{ .Title }}</h2>
+    <p>5,359 files · 55,162 commits · 10 paired runs on Linux FUSE with a local Git remote</p>
+  </div>
+  <div class="bench-links">
+    <a href="{{ .RelPermalink }}">Methodology <span aria-hidden="true">→</span></a>
+    <a href="{{ $csv.RelPermalink }}" download>Download CSV <span aria-hidden="true">↓</span></a>
+  </div>
+  <div class="bench-compare">
+    <figure hidden>
+      <figcaption aria-live="polite">
+        <span class="workload"></span>
+        <strong></strong>
+      </figcaption>
+      <div class="bench-step">
+        {{ range slice "Previous" "Next" }}
+          <button type="button" aria-label="{{ . }} workload">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+          </button>
+        {{ end }}
+      </div>
+      <div class="plot">
+        <span class="ceiling"></span><span class="midpoint"></span><span class="zero">0</span>
+        {{ range seq 10 }}
+          <span class="pair" aria-hidden="true"><i></i><i></i><small>{{ . }}</small></span>
+        {{ end }}
+        <input type="range" min="1" max="10" aria-label="Inspect a benchmark run">
+      </div>
+      <div class="readout"><b></b><span class="python">Python<b></b></span><span class="rust">Rust<b></b></span></div>
+    </figure>
+    <table aria-label="Median GitFS performance on WordPress">
       <thead>
         <tr>
-          <th scope="col">{{ .title }}</th>
-          <th scope="col">Python</th>
-          <th scope="col">Rust</th>
-          <th scope="col">Speedup</th>
+          <th scope="col">Median of 10 runs</th>
+          <th scope="col" class="python">Python</th>
+          <th scope="col" class="rust">Rust</th>
+          <th scope="col">Gain</th>
         </tr>
       </thead>
       <tbody>
-        {{ range .rows }}
+        {{ range $metrics }}
           {{ $metric := index . 0 }}
-          {{ $before := $medians.Get (printf "python/%s" $metric) }}
-          {{ $after := $medians.Get (printf "development/%s" $metric) }}
-          <tr data-metric="{{ $metric }}">
-            <th scope="row">{{ index . 1 }}</th>
-            <td>{{ lang.FormatNumber 2 $before }}</td>
-            <td>{{ lang.FormatNumber 2 $after }}</td>
-            <td>{{ lang.FormatNumber 2 (div $before $after) }}×</td>
+          {{ $python := printf "python/%s" $metric }}
+          {{ $rust := printf "development/%s" $metric }}
+          {{ $before := $medians.Get $python }}
+          {{ $after := $medians.Get $rust }}
+          {{ $unit := cond (eq $metric "peak_rss") "MiB" "ms" }}
+          <tr data-metric="{{ $metric }}" data-unit="{{ $unit }}"
+              data-python="{{ $samples.Get $python | jsonify }}" data-rust="{{ $samples.Get $rust | jsonify }}">
+            <th scope="row"><button type="button" disabled>{{ index . 1 }}</button></th>
+            <td>{{ lang.FormatNumber 2 $before }} {{ $unit }}</td>
+            <td>{{ lang.FormatNumber 2 $after }} {{ $unit }}</td>
+            {{ if eq $metric "peak_rss" }}
+              <td>{{ lang.FormatNumber 1 (mul 100 (sub 1.0 (div $after $before))) }}% less</td>
+            {{ else }}
+              <td>{{ lang.FormatNumber 2 (div $before $after) }}×</td>
+            {{ end }}
           </tr>
         {{ end }}
       </tbody>
     </table>
-  {{ end }}
-  {{ $pythonRSS := $medians.Get "python/peak_rss" }}
-  {{ $rustRSS := $medians.Get "development/peak_rss" }}
-  {{ $reduction := mul 100 (sub 1.0 (div $rustRSS $pythonRSS)) }}
-  <div class="memory">
-    <p>Peak memory fell from <strong>{{ lang.FormatNumber 2 $pythonRSS }} MiB</strong> in Python
-      to <strong>{{ lang.FormatNumber 2 $rustRSS }} MiB</strong> in Rust ({{ lang.FormatNumber 1 $reduction }}% less).</p>
-    <a href="{{ $csv.RelPermalink }}" download>Download CSV <span aria-hidden="true">↓</span></a>
   </div>
+  <p class="bench-key"><span class="python">Python · GitFS 1.0.0</span><span class="rust">Rust · GitFS 2.5.0 pre-release</span></p>
 </section>
