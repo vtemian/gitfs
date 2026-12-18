@@ -41,8 +41,8 @@ header a:last-child { margin: 0 0 0 auto }
 .brand h1 { margin: 0; font-size: 4.5rem; font-weight: 550; line-height: 1; letter-spacing: -.06em }
 .brand a { align-self: flex-start; background: #212220; padding: .18rem .6rem; border-radius: 2rem; font-size: .8125rem; color: #c6c7c3 }
 .brand a:hover { background: #333 }
-.intro p { color: #c1c2bf; text-wrap: pretty; margin: 1.1rem 0 }
-.intro .tagline { color: var(--text); font-size: 1.32rem; font-weight: 500; letter-spacing: -.025em; margin-top: 1.75rem }
+.intro p { color: #c1c2bf; text-wrap: balance; margin: .65rem 0 1.1rem; max-width: 22rem; font-size: 1.05rem }
+.intro .tagline { color: var(--text); font-size: 1.4rem; font-weight: 550; letter-spacing: -.03em; margin: 1.65rem 0 0 }
 .tagline span { display: inline-block }
 .tagline em { position: relative; font-style: normal }
 .tagline svg {
@@ -51,12 +51,10 @@ header a:last-child { margin: 0 0 0 auto }
 }
 @media (prefers-reduced-motion: no-preference) {
   .tagline path { stroke-dasharray: 1; animation: underline .32s ease-out .15s backwards }
-  .tagline span em:first-child path { animation-delay: .5s }
-  .tagline span em:last-child path { animation-delay: .85s }
   @keyframes underline { from { stroke-dashoffset: 1 } }
 }
 .actions { margin-top: 1.75rem; gap: .8rem }
-.actions a { padding: .7rem 1.3rem; gap: .55rem; border-radius: 3rem; border: 1px solid #393a38; font-size: .94rem; font-weight: 500 }
+.actions a { padding: .7rem 1.15rem; gap: .55rem; border-radius: 3rem; border: 1px solid #393a38; font-size: .94rem; font-weight: 500 }
 .actions a:first-child { color: #111; background: var(--text); border-color: transparent }
 .actions a:first-child:hover { background: #d7eeda }
 .guides { color: var(--muted); font-size: .925rem }
@@ -241,12 +239,16 @@ td:last-child { min-width: 16rem }
   .benchmarks table th:first-child { grid-column: 1 / -1; padding-block: .6rem 0; font-size: .9rem }
   .benchmarks table tr > :last-child { text-align: right }
 }
+@media (max-width: 24rem), (62rem < width <= 72rem) {
+  .actions { gap: .6rem }
+  .actions a { padding: .65rem .8rem; gap: .4rem; font-size: .875rem }
+  .intro .tagline { font-size: 1.25rem }
+}
 @media (max-width: 24rem) {
   .home { padding-top: 1.5rem }
   .brand h1 { font-size: 3rem }
   .brand img { width: 3rem }
   .intro p { margin-block: .75rem }
   .intro .tagline { margin-top: 1rem; font-size: 1.15rem }
-  .actions { margin-top: 1rem; gap: .6rem }
-  .actions a { padding: .65rem 1rem }
+  .actions { margin-top: 1rem }
 }

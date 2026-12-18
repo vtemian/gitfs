@@ -85,6 +85,33 @@ ls "$work/mount/history"
 
 Snapshots have names like `history/2026-01-15/12-33-26-b6758e0c38/`. Dates and times use the mounting machine's local time. Each snapshot contains the tree at the named commit, including Git's executable bits and symlinks. Following an absolute symlink can lead outside a mount. Only mount repositories you trust.
 
+### Agent memory
+
+After [installing GitFS](#installation), start the [local example](#local-example) above. Keep its mount running. In the second shell, use the same `work` directory to try a handoff without an AI model.
+
+The first agent writes two Markdown files. The host waits for GitFS to push the changes before starting the next session.
+
+```sh
+printf '%s\n' 'Use bullet points. Include the failing test.' > "$work/mount/current/prefs.md"
+printf '%s\n' 'Reproduce checkout with an expired card.' > "$work/mount/current/next.md"
+gitfs sync --wait "$work/mount"
+```
+
+Once [sync succeeds](#checking-and-requesting-sync), verify the handoff in a fresh checkout. The second agent needs only the files to recover the preference and the next step.
+
+```sh
+git clone --quiet "$work/remote.git" "$work/session-b"
+cat "$work/session-b/prefs.md" "$work/session-b/next.md"
+# Use bullet points. Include the failing test.
+# Reproduce checkout with an expired card.
+```
+
+Give your coding agent access to the mounted `current/` directory. Try this startup prompt from that directory.
+
+> Read prefs.md and next.md at the start of each session. Before exiting, update next.md with what you tried and the next concrete step.
+
+GitFS versions the files the agent writes. You can browse older notes in `history/` or [replay two scripted sessions](#replay-the-linux-kernel-demo) with separate checkouts.
+
 ## Shallow clones and persistent checkouts
 
 These options require GitFS 2.3.0 or later. The Ubuntu 2.2.0 package supports `repo_path` for full checkouts. Install the new binary on the mount helper’s system path before using the new options.

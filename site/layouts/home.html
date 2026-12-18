@@ -30,18 +30,15 @@
         <h1>GitFS</h1>
         <a href="{{ site.Params.repo }}/releases/tag/{{ $version }}">{{ $version }}</a>
       </div>
-      <p class="tagline">You <em>save<svg viewBox="0 0 46 8" preserveAspectRatio="none" aria-hidden="true">
-        <path pathLength="1" d="M1 6Q23 1 45 3"/>
-      </svg></em>. <span>GitFS <em>commits<svg viewBox="0 0 80 8" preserveAspectRatio="none" aria-hidden="true">
-        <path pathLength="1" d="M1 5Q19 2 38 3T79 2"/>
-      </svg></em> and <em>pushes<svg viewBox="0 0 70 8" preserveAspectRatio="none" aria-hidden="true">
-        <path pathLength="1" d="M1 5Q34 1 68 3Q53 4 35 7"/>
-      </svg></em>.</span></p>
+      <h2 class="tagline">Git-backed <em>memory<svg viewBox="0 0 80 8" preserveAspectRatio="none" aria-hidden="true">
+        <path pathLength="1" d="M1 5Q38 1 79 3Q60 4 40 7"/>
+      </svg></em> <span>for AI agents.</span></h2>
+      <p>One agent leaves a note. The next picks up where it left off.</p>
       {{ partial "trail.html" . }}
       <nav class="actions">
-        <a href="/docs/usage/#installation">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
-          Install GitFS
+        <a href="/docs/usage/#agent-memory">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6m9 0h7"/></svg>
+          Set up agent memory
         </a>
         <a href="/docs/">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6q-4-3-10-1v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg>
@@ -244,20 +241,20 @@ trail
     </div>
   </div>
   <nav class="guides" aria-label="Guides">
+    <a href="/docs/usage/#replay-the-linux-kernel-demo">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 8v8m12-8c0 6-12 2-12 8"/></svg>
+      <b>Share notes between agents</b>
+      Replay a handoff on the Linux source tree.
+    </a>
     <a href="/docs/usage/#local-example">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6m9 0h7"/></svg>
-      <b>Try a local mount</b>
-      Write a file and see the resulting Git commit.
+      <b>Mount a Git repository</b>
+      GitFS commits and pushes edits in <code>current/</code>.
     </a>
     <a href="/docs/#browse-snapshots">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v5h5m-5 0a9 9 0 1 1 .6 7M12 7v5l3 2"/></svg>
       <b>Browse snapshots</b>
-      Open any commit as a read-only folder.
-    </a>
-    <a href="/docs/usage/#replay-the-linux-kernel-demo">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 8v8m12-8c0 6-12 2-12 8"/></svg>
-      <b>Share notes between agents</b>
-      See two sessions pick up the same task.
+      Read older notes in <code>history/</code>.
     </a>
   </nav>
   {{ with site.GetPage "/docs/benchmarks" }}
