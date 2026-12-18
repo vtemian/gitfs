@@ -103,3 +103,37 @@ test('manual save and navigation flush once, reset and undo cancel pending work'
   assert.equal(saved[0].tree['next.md'], 'new');
   assert.equal(saver.dirty, false);
 });
+
+test('a session started during autosave reads the exact new note and existing preferences once', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const book = notebook();
+  const before = book.log[0];
+  const saved = [];
+  const saver = autosave(book, head => saved.push(head));
+  const text = '  # În lucru\n\n- [ ] <test> 🐞  \n';
+  saver.edit('next.md', text);
+  const session = saver.checkout('next.md');
+  assert.equal(session.id, book.log[0].id);
+  assert.deepEqual(session.files[0], ['next.md', text]);
+  assert.equal(Object.fromEntries(session.files)['prefs.md'], before.tree['prefs.md']);
+  assert.deepEqual(saver.checkout('next.md'), session);
+  t.mock.timers.tick(1500);
+  assert.deepEqual(saved, [book.log[0]]);
+  assert.equal(book.log[1], before);
+  book.save('next.md', 'Another edit');
+  assert.equal(session.files[0][1], text);
+});
+
+test('a fresh session follows moved and empty files and never revives deleted notes', () => {
+  const book = notebook();
+  const saver = autosave(book, () => {});
+  book.move('prefs.md', 'project/style.md');
+  book.remove('next.md');
+  book.create('empty.md');
+  const session = saver.checkout('project/style.md');
+  assert.deepEqual(session.files.map(([path]) => path), ['project/style.md', 'project/tests.md', 'empty.md']);
+  assert.equal(session.files.at(-1)[1], '');
+  book.remove('project');
+  book.remove('empty.md');
+  assert.deepEqual(saver.checkout('next.md').files, []);
+});

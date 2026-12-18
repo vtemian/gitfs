@@ -28,6 +28,11 @@ const archive = find('#archive');
 const currentBranch = document.querySelector('.to-current');
 const historyBranch = document.querySelector('.to-history');
 const versionCount = historyBranch.querySelector('small');
+const handoff = find('#handoff');
+const memoryFiles = find('#memory-files');
+const session = find('#session');
+const changes = find('#changes');
+let agent;
 let requestedBranch;
 let book, file, saver, historyPath, confirmation;
 
@@ -116,6 +121,13 @@ function renderFiles() {
 }
 
 function show(snapshot, compare = true) {
+  memoryFiles.replaceChildren();
+  handoff.hidden = true;
+  find('.panes').hidden = false;
+  changes.hidden = true;
+  find('#session span').textContent = 'Start a new session';
+  session.title = 'Start a new session from the latest files in current/';
+  find('#prompt').hidden = !!snapshot;
   if (!demo.hidden) markBranch(snapshot ? historyBranch : currentBranch);
   if (!snapshot) historyPath = file;
   const folder = isFolder(file);
@@ -369,6 +381,10 @@ save.onclick = () => {
 };
 demo.onkeydown = event => {
   if (entryDialog.open || deletion.open || event.isComposing || event.altKey || event.shiftKey) return;
+  if (!handoff.hidden) {
+    if (event.key === 'Escape') continueSession();
+    return;
+  }
   if (event.key === 'F2' && timeline.hidden) {
     const path = event.target.dataset.path ?? file;
     if (path) {
@@ -549,7 +565,67 @@ function browseHistory() {
 }
 find('#current').onclick = () => openPath(timeline.hidden ? '' : file);
 find('#history').onclick = browseHistory;
+
+function setAgent(name) {
+  agent = name;
+  find('#caption use').setAttribute('href', '#agent-' + agent);
+  find('#caption b').textContent = 'Agent ' + agent;
+  find('#prompt').textContent = 'Edit a note for Agent ' + (agent === 'A' ? 'B' : 'A');
+}
+
+function continueSession(path = file) {
+  openPath(path);
+  const target = editor.hidden ? find('#create') : editor;
+  target.focus({ preventScroll: true });
+  demo.scrollIntoView({ block: 'nearest' });
+}
+
+function startSession() {
+  const { id, files: notes } = saver.checkout(file);
+  find('#sender').setAttribute('href', '#agent-' + agent);
+  setAgent(agent === 'A' ? 'B' : 'A');
+  find('#receiver').setAttribute('href', '#agent-' + agent);
+
+  // Leave any historical view and align both trees with the new session.
+  openPath(notes[0]?.[0] ?? '');
+  find('.panes').hidden = true;
+  find('#prompt').hidden = true;
+  find('#read-summary').textContent = 'Agent ' + agent + ' read ' + notes.length + (notes.length === 1 ? ' file' : ' files');
+  find('#revision').textContent = id.slice(0, 7);
+  for (const [path, text] of notes) {
+    const note = document.createElement('div');
+    const link = document.createElement('button');
+    link.textContent = 'current/' + path;
+    link.title = 'Edit as Agent ' + agent;
+    link.onclick = () => continueSession(path);
+    const body = document.createElement('pre');
+    body.textContent = text;
+    note.append(link, body);
+    memoryFiles.append(note);
+  }
+  if (!notes.length) {
+    const empty = document.createElement('div');
+    empty.textContent = 'No files in current/. Create a note to pass it on.';
+    memoryFiles.append(empty);
+  }
+  find('#session span').textContent = 'Edit as Agent ' + agent;
+  session.removeAttribute('title');
+  changes.hidden = !notes.length || entry(book.previous(file).tree, file) === entry(book.log[0].tree, file);
+  changes.title = 'Compare ' + file + ' with its previous version';
+  handoff.hidden = false;
+  handoff.scrollTop = 0;
+  handoff.focus({ preventScroll: true });
+  demo.scrollIntoView({ block: 'nearest' });
+}
+session.onclick = () => handoff.hidden ? startSession() : continueSession();
+changes.onclick = () => {
+  browseHistory();
+  diff.focus({ preventScroll: true });
+  demo.scrollIntoView({ block: 'nearest' });
+};
+
 function startNotebook() {
+  setAgent('A');
   book = notebook();
   saver = autosave(book, fileSaved);
   file = 'next.md';
@@ -683,6 +759,7 @@ for (const button of [sunrise, camp]) {
 find('#reset').onclick = () => {
   saver.cancel();
   clearTimeout(confirmation);
+  memoryFiles.replaceChildren();
   camp.setAttribute('aria-pressed', 'false');
   markBranch(null);
   currentBranch.querySelector('small').textContent = 'Edit files';

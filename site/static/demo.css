@@ -68,7 +68,7 @@
 }
 #mount:not([hidden]) {
   display: flex; flex-direction: column; justify-content: center; align-items: center;
-  min-height: calc(27.65rem + 2px); gap: 2rem; container-type: inline-size;
+  min-height: calc(28.6rem + 2px); gap: 2rem; container-type: inline-size;
 }
 .mount-icons {
   --distance: clamp(9.6rem, 38cqi, 15rem);
@@ -179,14 +179,25 @@
 .titlebar, .statusbar { display: flex; align-items: center; padding-inline: 1rem; font-size: .82rem }
 .titlebar { height: 2.6rem; justify-content: space-between; background: #ffffff08; border-bottom: var(--edge); font-family: system-ui, sans-serif; color: #c9caca }
 .lights { width: .68rem; height: .68rem; border-radius: 50%; background: #ff7468; box-shadow: 1.1rem 0 #f7c156, 2.2rem 0 #62cb71; margin-right: 1.3rem }
+#caption { display: flex; align-items: center; gap: .45rem }
+#caption b { color: var(--text); font-weight: 550 }
+#demo #caption svg { width: 1.25rem }
 #demo #reset { padding: .5rem; margin-right: -.5rem }
 #timeline { display: flex; align-items: center; width: min(19rem, 100% - 5rem) }
 #demo #timeline button { padding: .45rem; color: var(--text) }
 #demo #timeline button:disabled { opacity: .35; cursor: default }
 #version { flex: 1; min-width: 0; height: 2rem; cursor: ew-resize; accent-color: var(--green) }
 #position { margin-left: .4rem; font: .78rem var(--mono); white-space: pre }
-.statusbar { color: #c1c6c3; height: 2.55rem; gap: .45rem; border-top: var(--edge) }
-#demo #camp { position: relative; height: 100%; padding-inline: .35rem; margin-left: -.35rem }
+.statusbar { color: #c1c6c3; height: 3.5rem; gap: 1rem; border-top: var(--edge) }
+#demo #session {
+  color: #102115; background: var(--green); padding: .5rem .85rem; gap: .5rem;
+  justify-content: center; font: 600 .875rem/1.45 system-ui, sans-serif;
+}
+#demo #session:hover { background: #b1f1b9 }
+#demo #session:active { transform: translateY(1px) }
+#demo #changes { margin-left: auto; padding: .55rem; font: 500 .875rem/1.45 system-ui, sans-serif }
+#demo :is(#session, #changes):focus-visible { outline-offset: 2px }
+#demo #camp { position: relative; height: 100%; padding-inline: .35rem; margin-left: -.35rem; margin-right: auto }
 #camp span { display: flex; align-items: center; gap: .45rem }
 #demo #camp .fire { display: none; position: absolute; width: 100%; stroke: none; inset: 50% 0 auto; translate: 0 -50% }
 #demo #camp[aria-pressed=true] { background: transparent }
@@ -199,8 +210,34 @@
     to { transform: skewX(-5deg) scale(1.05, .88) }
   }
 }
-#hint { margin-left: auto; font-family: system-ui, sans-serif; color: var(--green) }
-.panes { display: grid; grid-template: minmax(0, 1fr) / clamp(11.6rem, 30%, 13rem) minmax(0, 1fr); height: 22.5rem }
+#prompt, #hint { margin-left: auto; font-family: system-ui, sans-serif }
+#hint { color: var(--green) }
+#prompt:has(+ #hint:not(:empty)), #hint:empty { display: none }
+.panes, #handoff { height: 22.5rem }
+#handoff { overflow: auto; scrollbar-width: thin; background: #111315; padding-inline: 1.4rem }
+#handoff .transfer {
+  display: flex; gap: 1.2rem; align-items: center; padding-block: 1.15rem;
+  border-bottom: var(--edge); color: #b6bbbd; font: .85rem/1.55 system-ui, sans-serif;
+}
+#demo .transfer svg { width: 6.6rem; color: #9ab6a2 }
+#read-summary { margin: 0; font-size: 1.05rem; font-weight: 550; color: var(--text) }
+#memory-files { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; padding-block: 1.25rem }
+#memory-files > :first-child { grid-row: span 2 }
+#memory-files > :only-child { grid-column: 1 / -1 }
+#demo #memory-files button {
+  text-align: left; overflow-wrap: anywhere; color: var(--green); font-size: .83rem;
+  padding: .25rem .4rem; margin: -.25rem -.4rem .3rem; max-width: 100%; gap: .55rem;
+}
+#memory-files button::after { content: '↗' }
+#memory-files pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; color: var(--text); font: inherit; line-height: 1.6 }
+#memory-files pre:empty::after { content: 'Empty file'; color: var(--muted) }
+@media (prefers-reduced-motion: no-preference) {
+  #handoff .transfer path:first-of-type { animation: trace-route .75s linear 2 }
+  #receiver { animation: open-files .3s .25s backwards }
+  #memory-files > div { animation: open-files .3s .35s backwards }
+  #memory-files > div + div { animation-delay: .5s }
+}
+.panes { display: grid; grid-template: minmax(0, 1fr) / clamp(11.6rem, 30%, 13rem) minmax(0, 1fr) }
 .tree { min-width: 0; padding: .6rem; border-right: var(--edge); display: flex; flex-direction: column; color: #c9ccce }
 #demo .tree button { gap: .55rem; padding-left: .6rem; width: 100%; height: 2rem; flex-shrink: 0 }
 .tree .folder { font-weight: 600; color: white }
@@ -340,7 +377,14 @@
   .tree:has(.snapshot-files) #files { max-height: 4.875rem }
 }
 @container (max-width: 34rem) {
-  .panes { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); height: 30rem }
+  .panes { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) }
+  .panes, #handoff { height: 30rem }
+  #handoff { padding-inline: 1rem }
+  #handoff .transfer { gap: .8rem; flex-wrap: wrap; padding-block: .9rem }
+  #demo .transfer svg { width: 5rem }
+  #memory-files { grid-template-columns: minmax(0, 1fr); gap: 1rem; padding-block: 1rem }
+  #memory-files > :first-child { grid-row: auto }
+  #memory-files pre { font-size: .85rem }
   .tree {
     display: grid; grid-template: auto 6.75rem / repeat(2, minmax(0, 1fr)); gap: 0 .6rem;
     padding: .35rem; border: 0; border-bottom: var(--edge); font-size: .8rem;
@@ -361,15 +405,17 @@
   #demo .toolbar button { padding: .45rem .65rem }
   #demo #views button { padding: .4rem .5rem }
   #editor { padding: .7rem; font-size: 1rem; line-height: 1.5 }
-  .statusbar { padding-inline: .5rem; font-size: .75rem; height: 3rem }
-  #hint { text-align: right }
+  .statusbar { padding: .5rem .7rem .75rem; gap: .55rem; flex-wrap: wrap; height: auto; font-size: .8rem }
+  #demo #session { width: 100%; padding-block: .65rem }
+  #demo #camp { height: 1.75rem }
+  #demo #changes { padding-block: .25rem }
 }
 @container (max-width: 23rem) {
   #timeline { margin-left: .8rem }
   #snapshots .version span, #history-path span { display: none }
 }
 @container (max-width: 20rem) {
-  #caption span { display: none }
+  #caption { gap: .3rem; font-size: .75rem }
   #demo svg { width: .875rem }
   #demo .toolbar button { padding-inline: .5rem }
   #demo #views button { padding-inline: .4rem }

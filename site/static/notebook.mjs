@@ -175,6 +175,15 @@ export function autosave(book, onSaved) {
   }
   return {
     get dirty() { return !!pending; },
+    // A fresh session reads only committed files, with the selected note first.
+    checkout(selected) {
+      flush();
+      const { id, tree } = book.log[0];
+      const files = Object.entries(tree).filter(([, text]) => text !== null);
+      const index = files.findIndex(([path]) => path === selected);
+      if (index > 0) files.unshift(...files.splice(index, 1));
+      return { id, files };
+    },
     edit(file, text) {
       cancel();
       if (text === entry(book.log[0].tree, file)) return;
