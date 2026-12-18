@@ -17,7 +17,6 @@ https://github.com/user-attachments/assets/1137c5f0-b07c-4571-83d1-2c2d2fd97d8c
 <p align="center">Two agent sessions trace Rust through four Linux releases, share notes and read a deleted task from history.</p>
 
 <p align="center">
-  <a href="recordings/GitFS-Linux.mp4?raw=true">GitFS 2.4.0</a> ·
   <a href="recordings/linux-240.cast">Terminal recording</a> ·
   <a href="docs/usage.md#replay-the-linux-kernel-demo">Replay both sessions</a> ·
   <a href="https://www.youtube.com/watch?v=LEJb1VZxRoE">Building a filesystem in Python (EuroPython 2015)</a>
