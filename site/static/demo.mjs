@@ -1,7 +1,7 @@
 import { autosave, children, entry, notebook, parentOf, readPath, remap, treeRows, within } from './notebook.mjs';
 import { lineDiff } from './diff.mjs';
 import { autoMount, previewMount } from './mount.mjs';
-import { playSession } from './session.mjs';
+import { nextTask, playSession } from './session.mjs';
 import { animateContours } from './contours.mjs';
 
 const demo = document.querySelector('#demo');
@@ -371,6 +371,12 @@ function saved(head, message = 'Saved to history/') {
 
 function fileSaved(head) {
   saved(head);
+  if (!handoff.hidden) {
+    summary.textContent = 'Agent ' + agent + ' checked off a task';
+    find('#revision').textContent = head.id.slice(0, 7);
+    status.textContent = '✓ Saved to history/';
+    changes.hidden = false;
+  }
   save.classList.add('confirmed');
   confirmation = setTimeout(() => {
     save.classList.remove('confirmed');
@@ -585,15 +591,17 @@ function continueSession(path = file) {
 
 function startSession() {
   const { id, files: notes } = saver.checkout(file);
+  const task = nextTask(notes);
   find('#sender').setAttribute('href', '#agent-' + agent);
   setAgent(agent === 'A' ? 'B' : 'A');
   find('#receiver').setAttribute('href', '#agent-' + agent);
 
   // Leave any historical view and align both trees with the new session.
-  openPath(notes[0]?.[0] ?? '');
+  openPath(task ? 'next.md' : notes[0]?.[0] ?? '');
   find('.panes').hidden = true;
   find('#prompt').hidden = true;
   find('#revision').textContent = id.slice(0, 7);
+  let taskLine;
   for (const [path, text] of notes) {
     const note = document.createElement('div');
     note.className = 'pending';
@@ -602,7 +610,13 @@ function startSession() {
     link.title = 'Edit as Agent ' + agent;
     link.onclick = () => continueSession(path);
     const body = document.createElement('pre');
-    body.textContent = text;
+    if (task && path === 'next.md') {
+      taskLine = document.createElement('span');
+      taskLine.textContent = text.slice(task.start, task.end);
+      body.append(text.slice(0, task.start), taskLine, text.slice(task.end));
+    } else {
+      body.textContent = text;
+    }
     note.append(link, body);
     memoryFiles.append(note);
   }
@@ -612,6 +626,7 @@ function startSession() {
     memoryFiles.append(empty);
   }
   find('#session span').textContent = 'Edit as Agent ' + agent;
+  changes.title = 'Compare ' + file + ' with its previous version';
   session.removeAttribute('title');
   handoff.hidden = false;
   handoff.scrollTop = 0;
@@ -628,10 +643,23 @@ function startSession() {
     },
     onFinish() {
       active?.classList.remove('reading');
+      if (task) {
+        summary.textContent = 'Agent ' + agent + ' is updating next.md';
+        taskLine.className = 'checking';
+        revealSelection(handoff, taskLine);
+        return;
+      }
       summary.textContent = 'Agent ' + agent + ' read ' + notes.length + (notes.length === 1 ? ' file' : ' files');
+      if (notes.some(([path]) => path === 'next.md')) status.textContent = 'No open tasks';
       changes.hidden = !notes.length || entry(book.previous(file).tree, file) === entry(book.log[0].tree, file);
-      changes.title = 'Compare ' + file + ' with its previous version';
     },
+    onCheck: task ? () => {
+      taskLine.textContent = task.checked;
+      taskLine.className = 'checked';
+      summary.textContent = 'Agent ' + agent + ' is saving next.md';
+      saver.edit('next.md', task.text);
+      updateEditorState();
+    } : undefined,
   });
   handoff.focus({ preventScroll: true });
   demo.scrollIntoView({ block: 'nearest' });
