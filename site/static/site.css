@@ -210,6 +210,14 @@ article code { font-size: .9rem }
 article table { display: block; overflow: auto; border-collapse: collapse; text-align: left }
 th, td { padding: .7rem; border: 1px solid var(--line); vertical-align: top; min-width: 7rem }
 td:last-child { min-width: 16rem }
+.options table { display: table; width: 100%; font-size: .925rem; line-height: 1.55 }
+.options :is(td,th) { min-width: 0; border-width: 0 0 1px; padding: .8rem .55rem }
+.options th { color: var(--text); font-weight: 550 }
+.options td code { font-size: .84rem }
+@media (min-width: 42.01rem) {
+  .options :is(td,th):first-child { padding-left: 0; width: 12rem }
+  .options :is(td,th):nth-child(2) { width: 9.5rem }
+}
 #installation, .install-panel { scroll-margin-top: 21rem }
 aside:has(+ article .install-methods) #TableOfContents ul ul { display: none }
 .install-methods {
@@ -257,6 +265,13 @@ aside:has(+ article .install-methods) #TableOfContents ul ul { display: none }
   article pre { padding: .85rem .75rem; font-size: .81rem }
   article pre code { font-size: inherit }
   article h2 { font-size: 1.35rem }
+  .options :is(table,tbody) { display: block }
+  .options thead { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden }
+  .options tr { display: grid; grid-template-columns: auto 1fr; gap: .45rem .8rem; padding-block: .9rem; border-bottom: 1px solid var(--line) }
+  .options tr td { padding: 0; border: 0 }
+  .options td:nth-child(2) { text-align: right; color: var(--muted); font-size: .85rem }
+  .options td:nth-child(2)::before { content: "Default " }
+  .options td:last-child { grid-column: 1 / -1 }
   .benchmarks figure { padding: 1.1rem .95rem .85rem }
   .benchmarks strong { font-size: 2rem }
   .bench-step { top: .8rem; right: .85rem }

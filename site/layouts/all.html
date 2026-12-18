@@ -36,7 +36,7 @@
       {{ end }}
     </nav>
   </aside>
-  <article{{ if eq .RelPermalink "/docs/benchmarks/" }} class="results"{{ end }}>
+  <article{{ if eq .RelPermalink "/docs/benchmarks/" }} class="results"{{ else if eq .RelPermalink "/docs/arguments/" }} class="options"{{ end }}>
     <h1>{{ .Title }}</h1>
     {{ .Content }}
   </article>
