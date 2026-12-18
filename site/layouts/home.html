@@ -28,8 +28,10 @@
       <small>Available for Linux and macOS</small>
     </div>
     <div class="desktop">
+      {{ $mount := "sudo mount -t fuse.gitfs" }}
+      {{ $source := "/srv/hike.git" }}
       <pre class="example"><code>$ mkdir trail
-$ gitfs ./hike.git trail -o allow_root=false
+$ {{ $mount }} {{ $source }} trail
 $ tree -F -L 4 trail
 trail
 ├── <b>current/</b>
@@ -82,7 +84,7 @@ trail
           </div>
           <div class="commands" id="mount-commands">
             <code>mkdir <b>trail</b></code>
-            <code>gitfs <em>./hike.git</em> <b>trail</b> <span>-o allow_root=false</span></code>
+            <code>{{ $mount }} <span><em>{{ $source }}</em> <b>trail</b></span></code>
           </div>
           <div class="run">
             <button id="run" aria-controls="demo" aria-describedby="mount-commands">

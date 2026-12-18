@@ -30,7 +30,7 @@
 .commands code::before { content: '$ '; color: #a4aaa9 }
 .commands b { color: var(--green); font-weight: inherit }
 .commands em { color: #ffa47a; font-style: normal }
-.commands span { color: #b6bbbd; white-space: nowrap }
+.commands span { white-space: nowrap }
 .commands span::after { content: ''; display: inline-block; height: 1.1em; width: .5em; vertical-align: -.2em; background: var(--green) }
 .run { display: flex; align-items: center; gap: 1rem; padding: 0 1.6rem 1.5rem; font: .85rem/1.5 system-ui, sans-serif; color: #b6bbbd }
 #run {
