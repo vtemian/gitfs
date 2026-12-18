@@ -66,10 +66,10 @@ sudo umount linux
 |---|---|
 | [2.5.0](https://github.com/vtemian/gitfs/releases/tag/v2.5.0) | [Cache metadata](docs/arguments.md#kernel-cache-behavior) for one second on supported writable Linux mounts. Refresh history dates after local commits and keep hard-link attributes in sync. |
 | [2.4.0](https://github.com/vtemian/gitfs/releases/tag/v2.4.0) | [Index one directory](docs/arguments.md#agent-search) for repeated queries with `gitfs search --stdin DIR`. Supported read-only Linux mounts [cache file data and metadata](docs/arguments.md#kernel-cache-behavior) and invalidate changed paths on checkout. |
-| [2.3.0](https://github.com/vtemian/gitfs/releases/tag/v2.3.0) | [Start with the latest commit](docs/usage.md#shallow-clones-and-persistent-checkouts) using `depth=1`. Reuse the checkout with `cache=true`. |
-| [2.2.0](https://github.com/vtemian/gitfs/releases/tag/v2.2.0) | [Check pending changes](docs/usage.md#checking-and-requesting-sync) with `gitfs status MOUNT`. Close files and run `gitfs sync --wait MOUNT` as the mounting user to confirm a push. |
-| [2.1.0](https://github.com/vtemian/gitfs/releases/tag/v2.1.0) | [Git LFS](docs/usage.md#git-lfs) is on by default. Raise the 10 MiB write limit to 512 MiB with `max_size=512`. |
-| [2.0.2](https://github.com/vtemian/gitfs/releases/tag/v2.0.2) | Restored [`mount -t fuse.gitfs`](docs/usage.md#linux-mount) on Linux. |
+| [2.3.0](https://github.com/vtemian/gitfs/releases/tag/v2.3.0) | [Start with the latest commit](docs/mounts.md#shallow-clones-and-persistent-checkouts) using `depth=1`. Reuse the checkout with `cache=true`. |
+| [2.2.0](https://github.com/vtemian/gitfs/releases/tag/v2.2.0) | [Check pending changes](docs/mounts.md#checking-and-requesting-sync) with `gitfs status MOUNT`. Close files and run `gitfs sync --wait MOUNT` as the mounting user to confirm a push. |
+| [2.1.0](https://github.com/vtemian/gitfs/releases/tag/v2.1.0) | [Git LFS](docs/mounts.md#git-lfs) is on by default. Raise the 10 MiB write limit to 512 MiB with `max_size=512`. |
+| [2.0.2](https://github.com/vtemian/gitfs/releases/tag/v2.0.2) | Restored [`mount -t fuse.gitfs`](docs/mounts.md#linux-mount) on Linux. |
 | [2.0.0](https://github.com/vtemian/gitfs/releases/tag/v2.0.0) | Rewrote GitFS in Rust. |
 
 ## Benchmarks
@@ -92,4 +92,4 @@ A separate comparison with Python used the same WordPress checkout with 55,162 c
 
 [Full results and methodology](benchmarks/writable/index.md) · [2.4.0 comparison (CSV)](benchmarks/writable/stable.csv) · [Python comparison (CSV)](benchmarks/writable/python.csv)
 
-Originally developed by [Presslabs](https://www.presslabs.com/). [Recovery](docs/usage.md#shutdown-and-recovery) · [Contributing](CONTRIBUTING.md) · [Apache 2.0](LICENSE)
+Originally developed by [Presslabs](https://www.presslabs.com/). [Recovery](docs/mounts.md#shutdown-and-recovery) · [Contributing](CONTRIBUTING.md) · [Apache 2.0](LICENSE)

@@ -22,7 +22,7 @@ GitFS starts its workers during FUSE initialization, after daemonization. Filesy
 
 The sync worker in `src/worker.rs` schedules a background fetch on a separate repository handle, including while files are open for writing. The fetch worker updates the remote-tracking ref. The sync worker alone commits, changes the checkout and pushes. It can commit while a download stalls. Fetch and push run one at a time because both update the tracking ref. Neither holds the filesystem lock during network transfer.
 
-Before applying a fetched tip, GitFS rechecks the open handles and pending edits under the filesystem lock. A new writer delays checkout across the entire mount. An incoming commit can therefore appear in [status](usage.md#checking-and-requesting-sync) before its files appear in `current/` or its snapshot appears in `history/`.
+Before applying a fetched tip, GitFS rechecks the open handles and pending edits under the filesystem lock. A new writer delays checkout across the entire mount. An incoming commit can therefore appear in [status](mounts.md#checking-and-requesting-sync) before its files appear in `current/` or its snapshot appears in `history/`.
 
 The local control listener in `src/control.rs` accepts status and sync requests on a Unix socket in a private directory owned by the mounting user. It hashes the canonical mount path to name the socket. Status reads the latest local state without contacting the remote. A sync request wakes the sync worker and requests a fresh fetch. The downloader stops before the final shutdown sync.
 
@@ -32,4 +32,4 @@ Conflicts produce a warning with both commit IDs. Debug logging also identifies 
 
 GitFS merges Git data without executing code from the repository. A clean merge can still break dependencies when one commit removes an API and another introduces a caller. Build and test the merged revision in CI. Both parent snapshots remain available under `history/` for recovery.
 
-On shutdown the worker closes remaining handles, commits pending writes and attempts to send outstanding commits. A failure retains the checkout and reports its path. See [recovery](usage.md#shutdown-and-recovery).
+On shutdown the worker closes remaining handles, commits pending writes and attempts to send outstanding commits. A failure retains the checkout and reports its path. See [recovery](mounts.md#shutdown-and-recovery).
