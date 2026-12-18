@@ -25,7 +25,7 @@ On Linux, [mount -t fuse.gitfs](usage.md#linux-mount) accepts GitFS options toge
 | `history_path` | `history` | Read-only directory name. This name is reserved at the root, including in root mode |
 | `max_size` | 10 | Maximum resulting write end or truncate length in MiB. Zero disables the limit |
 | `max_offset` | 0 | Maximum write start in MiB. Zero disables the additional offset limit |
-| `metadata_timeout` | 1 on writable Linux mounts in development builds, 30 on supported Linux `ro` mounts, 1 on other Linux `ro` mounts, 0 on macOS | Kernel metadata lifetime in seconds. Accepts fractional values from 0 to 30 on Linux `ro`, 0 to 1 elsewhere. See [kernel requirements](#kernel-cache-behavior). Zero also disables page reuse across opens. |
+| `metadata_timeout` | 1 on supported writable Linux mounts since 2.5.0, 30 on supported Linux `ro` mounts, 1 on other Linux `ro` mounts, 0 on macOS | Kernel metadata lifetime in seconds. Accepts fractional values from 0 to 30 on Linux `ro`, 0 to 1 elsewhere. See [kernel requirements](#kernel-cache-behavior). Zero also disables page reuse across opens. |
 | `cache_size` | 800 | Number of cached snapshot path lookups. Zero disables caching |
 | `ignore_file` | Empty | Extra Git ignore rules loaded at startup |
 | `hard_ignore` | Empty | Additional glob patterns separated by a vertical bar, for example `*.bak&#124;cache` |
@@ -33,7 +33,7 @@ On Linux, [mount -t fuse.gitfs](usage.md#linux-mount) accepts GitFS options toge
 
 ### Kernel cache behavior
 
-The development build caches metadata for up to one second on writable Linux mounts. GitFS 2.4.0 defaults to zero on writable mounts. Use `-o metadata_timeout=0` to disable caching. The development build requires libfuse notifications and custom I/O for writable caching. It skips attribute caching for files with multiple hard links and invalidates affected history dates on local commits. Changes made directly in the backing checkout can remain invisible until expiry. Edit files through the mount.
+GitFS 2.5.0 caches metadata for up to one second on writable Linux mounts. GitFS 2.4.0 defaults to zero on writable mounts. Use `-o metadata_timeout=0` to disable caching. GitFS 2.5.0 requires libfuse notifications and custom I/O for writable caching. It skips attribute caching for files with multiple hard links and invalidates affected history dates on local commits. Changes made directly in the backing checkout can remain invisible until expiry. Edit files through the mount.
 
 Since 2.3.0, Linux invalidates cached attributes and file pages for changed paths and their parent directories after checkout, before `gitfs sync --wait` reports success. GitFS 2.3.0 caches attributes for one second by default on read-only Linux mounts and rechecks names on every lookup.
 

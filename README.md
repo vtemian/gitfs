@@ -32,13 +32,13 @@ sudo apt-get update
 sudo apt-get install gitfs
 ```
 
-| GitFS 2.4.0 | x86-64 | ARM64 |
+| GitFS 2.5.0 | x86-64 | ARM64 |
 |---|---|---|
-| Ubuntu 26.04 | [amd64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.4.0-ppa83/gitfs_2.4.0-1.ppa83.ubuntu26.04_amd64.deb) | [arm64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.4.0-ppa83/gitfs_2.4.0-1.ppa83.ubuntu26.04_arm64.deb) |
-| Ubuntu 24.04 | [amd64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.4.0-ppa83/gitfs_2.4.0-1.ppa83.ubuntu24.04_amd64.deb) | [arm64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.4.0-ppa83/gitfs_2.4.0-1.ppa83.ubuntu24.04_arm64.deb) |
-| Ubuntu 22.04 | [amd64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.4.0-ppa83/gitfs_2.4.0-1.ppa83.ubuntu22.04_amd64.deb) | [arm64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.4.0-ppa83/gitfs_2.4.0-1.ppa83.ubuntu22.04_arm64.deb) |
-| Linux | [x86_64.tar.gz](https://github.com/vtemian/gitfs/releases/download/v2.4.0/gitfs-2.4.0-x86_64-unknown-linux-gnu.tar.gz) | [aarch64.tar.gz](https://github.com/vtemian/gitfs/releases/download/v2.4.0/gitfs-2.4.0-aarch64-unknown-linux-gnu.tar.gz) |
-| macOS | [Intel (.tar.gz)](https://github.com/vtemian/gitfs/releases/download/v2.4.0/gitfs-2.4.0-x86_64-apple-darwin.tar.gz) | [Apple silicon (.tar.gz)](https://github.com/vtemian/gitfs/releases/download/v2.4.0/gitfs-2.4.0-aarch64-apple-darwin.tar.gz) |
+| Ubuntu 26.04 | [amd64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.5.0-ppa84/gitfs_2.5.0-1.ppa84.ubuntu26.04_amd64.deb) | [arm64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.5.0-ppa84/gitfs_2.5.0-1.ppa84.ubuntu26.04_arm64.deb) |
+| Ubuntu 24.04 | [amd64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.5.0-ppa84/gitfs_2.5.0-1.ppa84.ubuntu24.04_amd64.deb) | [arm64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.5.0-ppa84/gitfs_2.5.0-1.ppa84.ubuntu24.04_arm64.deb) |
+| Ubuntu 22.04 | [amd64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.5.0-ppa84/gitfs_2.5.0-1.ppa84.ubuntu22.04_amd64.deb) | [arm64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.5.0-ppa84/gitfs_2.5.0-1.ppa84.ubuntu22.04_arm64.deb) |
+| Linux | [x86_64.tar.gz](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-x86_64-unknown-linux-gnu.tar.gz) | [aarch64.tar.gz](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-aarch64-unknown-linux-gnu.tar.gz) |
+| macOS | [Intel (.tar.gz)](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-x86_64-apple-darwin.tar.gz) | [Apple silicon (.tar.gz)](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-aarch64-apple-darwin.tar.gz) |
 
 Linux requires FUSE 3 and OpenSSL 3. macOS requires macFUSE. [Installation guide](docs/usage.md#installation)
 
@@ -63,6 +63,7 @@ sudo umount linux
 
 | Version | What changed |
 |---|---|
+| [2.5.0](https://github.com/vtemian/gitfs/releases/tag/v2.5.0) | [Cache metadata](docs/arguments.md#kernel-cache-behavior) for one second on supported writable Linux mounts. Refresh history dates after local commits and keep hard-link attributes in sync. |
 | [2.4.0](https://github.com/vtemian/gitfs/releases/tag/v2.4.0) | [Index one directory](docs/arguments.md#agent-search) for repeated queries with `gitfs search --stdin DIR`. Supported read-only Linux mounts [cache file data and metadata](docs/arguments.md#kernel-cache-behavior) and invalidate changed paths on checkout. |
 | [2.3.0](https://github.com/vtemian/gitfs/releases/tag/v2.3.0) | [Start with the latest commit](docs/usage.md#shallow-clones-and-persistent-checkouts) using `depth=1`. Reuse the checkout with `cache=true`. |
 | [2.2.0](https://github.com/vtemian/gitfs/releases/tag/v2.2.0) | [Check pending changes](docs/usage.md#checking-and-requesting-sync) with `gitfs status MOUNT`. Close files and run `gitfs sync --wait MOUNT` as the mounting user to confirm a push. |
@@ -77,11 +78,11 @@ sudo umount linux
 
 ### WordPress on a local Git remote
 
-The development build (`351d1c5`) enables [one second of metadata caching](docs/arguments.md#kernel-cache-behavior) on supported writable Linux mounts. Checking 1,024 files took **75.94 ms**, down from **459.81 ms** on GitFS 2.4.0 (**6.06× faster**).
+GitFS 2.5.0 enables [one second of metadata caching](docs/arguments.md#kernel-cache-behavior) on supported writable Linux mounts. In a pre-release build (`351d1c5`), checking 1,024 files took **75.94 ms**, down from **459.81 ms** on GitFS 2.4.0 (**6.06× faster**).
 
 A separate comparison with Python used the same WordPress checkout with 55,162 commits and 5,359 files. Both comparisons report medians from 10 paired Linux FUSE trials.
 
-| Workload | Python 1.0.0 | Rust (development) | Speedup |
+| Workload | Python 1.0.0 | Rust (2.5.0 pre-release) | Speedup |
 |---|---:|---:|---:|
 | Read 12 historical versions | 331.99 ms | 6.86 ms | 48.41× |
 | Read 32 MiB sequentially, warm cache | 336.10 ms | 56.58 ms | 5.94× |

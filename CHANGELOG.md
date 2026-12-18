@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 2.5.0 - 2026-12-18
+
+- Cache file attributes for one second by default on supported writable Linux mounts. Cache existing names when the kernel supports entry expiry. Use `metadata_timeout=0` to opt out. The macOS default stays at zero.
+- Refresh cached history dates after local commits before `gitfs sync --wait` returns.
+- Keep hard-link counts, sizes and permissions current across aliases. Disable writable metadata caching if libfuse lacks the required notification or custom I/O support.
+- Add [WordPress benchmarks](benchmarks/writable/index.md) comparing the new default with GitFS 2.4.0 and Python 1.0.0.
+
 ## 2.4.0 - 2026-12-18
 
 - Speed up repeated Linux index searches and large JSON replies. Keep up to four recent answers in memory and discard them on relevant checkout changes.
