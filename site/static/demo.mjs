@@ -3,11 +3,20 @@ import { notebook } from './notebook.mjs';
 const demo = document.querySelector('#demo');
 const find = selector => demo.querySelector(selector);
 const files = demo.querySelectorAll('.file');
-const form = find('#add');
-const input = find('#add input');
+const editor = find('#editor');
+const save = find('#save');
 const snapshots = find('#snapshots');
 const status = find('[role=status]');
-let book, file, drafts;
+let book, file;
+const drafts = new Map();
+
+function updateEditorState() {
+  for (const button of files) {
+    button.toggleAttribute('data-dirty', drafts.has(button.textContent));
+  }
+  save.disabled = !drafts.has(file) || editor.readOnly;
+  status.textContent = drafts.has(file) ? 'Unsaved changes' : 'Edit the Markdown, then save';
+}
 
 function show(snapshot) {
   const view = snapshot ?? book.log[0];
@@ -18,29 +27,16 @@ function show(snapshot) {
     button.setAttribute('aria-pressed', snapshot?.id === button.dataset.id);
   }
   const path = find('#path');
-  path.textContent = snapshot ? 'history/…/' + file : 'current/' + file;
+  find('#path span').textContent = snapshot ? 'history/…/' : 'current/';
+  find('#path b').textContent = file;
   path.title = snapshot ? snapshots.querySelector('[aria-pressed=true]').title + file : path.textContent;
-  find('h2').textContent = file === 'notes.md' ? 'Sunrise hike' : 'Packing list';
-  const tasks = find('#tasks');
-  tasks.replaceChildren();
-  view.tree[file].forEach(({ text, done }, index) => {
-    const label = document.createElement('label');
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    box.checked = done;
-    box.disabled = !!snapshot;
-    box.onchange = () => {
-      book.toggle(file, index);
-      pushed();
-    };
-    label.append(box, text);
-    tasks.append(label);
-  });
-  input.value = drafts[file] ?? '';
-  form.hidden = !!snapshot;
+  editor.readOnly = !!snapshot;
+  editor.value = snapshot ? view.tree[file] : drafts.get(file) ?? view.tree[file];
+  editor.scrollTop = 0;
+  save.hidden = !!snapshot;
   find('#back').hidden = !snapshot;
-  tasks.scrollTop = 0;
-  status.textContent = snapshot ? 'Read-only snapshot · ' + view.id.slice(0, 7) : 'Check a task to create a commit';
+  updateEditorState();
+  if (snapshot) status.textContent = 'Read-only snapshot · ' + view.id.slice(0, 7);
 }
 
 function addSnapshot(snapshot) {
@@ -59,27 +55,31 @@ function addSnapshot(snapshot) {
   snapshots.prepend(button);
 }
 
-function pushed() {
-  const head = book.log[0];
+editor.oninput = () => {
+  if (editor.value === book.log[0].tree[file]) drafts.delete(file);
+  else drafts.set(file, editor.value);
+  updateEditorState();
+};
+
+function saveFile() {
+  if (editor.readOnly) return;
+  const head = book.save(file, editor.value);
+  if (!head) return;
+  drafts.delete(file);
+  updateEditorState();
   addSnapshot(head);
   snapshots.scrollTop = 0;
   snapshots.firstChild.className = 'fresh';
-  status.textContent = 'Simulated commit and push · ' + head.id.slice(0, 7);
+  status.textContent = 'Saved to history/ · ' + head.id.slice(0, 7);
+  editor.focus({ preventScroll: true });
 }
 
-input.oninput = () => { drafts[file] = input.value; };
-form.onsubmit = event => {
-  event.preventDefault();
-  if (!book.add(file, input.value)) {
-    input.focus();
-    status.textContent = 'Type a task, then press Enter';
-    return;
+save.onclick = saveFile;
+demo.onkeydown = event => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && !event.altKey && !event.shiftKey) {
+    event.preventDefault();
+    saveFile();
   }
-  drafts[file] = '';
-  show();
-  pushed();
-  input.focus();
-  find('#tasks').scrollTop = find('#tasks').scrollHeight;
 };
 for (const button of files) {
   button.onclick = () => {
@@ -88,7 +88,7 @@ for (const button of files) {
   };
 }
 find('#current').onclick = () => show();
-find('#back').onclick = () => { show(); find('.file[aria-pressed=true]').focus(); };
+find('#back').onclick = () => { show(); editor.focus(); };
 find('#history').onclick = () => {
   show(book.previous(file));
   snapshots.querySelector('[aria-pressed=true]').scrollIntoView({ block: 'nearest' });
@@ -96,7 +96,7 @@ find('#history').onclick = () => {
 function reset() {
   book = notebook();
   file = 'notes.md';
-  drafts = {};
+  drafts.clear();
   snapshots.replaceChildren();
   book.log.slice().reverse().forEach(addSnapshot);
   show();

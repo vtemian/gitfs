@@ -4,10 +4,10 @@
   box-shadow: 0 1rem 2rem #05120866, 0 2px 6px #0005;
   font: .9rem/1.45 var(--mono); container-type: inline-size;
 }
-#demo button, #add input { font: inherit; color: inherit; border: 0; background: none; padding: 0 }
+#demo button, #editor { font: inherit; color: inherit; border: 0; background: none; padding: 0 }
 #demo button { cursor: pointer; border-radius: .35rem; display: flex; align-items: center }
 #demo [hidden] { display: none }
-#demo button:hover { background: #ffffff10; color: white }
+#demo button:enabled:hover { background: #ffffff10; color: white }
 #demo :focus-visible { outline-offset: -2px }
 #demo svg { width: 1rem; flex-shrink: 0 }
 .titlebar, .statusbar { display: flex; align-items: center; padding-inline: 1rem; font-size: .82rem }
@@ -25,29 +25,35 @@
 #history svg { fill: #ecc381 }
 #demo .tree .file { padding-left: 2.15rem }
 .file::before { content: ''; width: .62rem; height: .8rem; border-radius: 2px; border: 1px solid; opacity: .8; background: linear-gradient(45deg, transparent 70%, currentColor 70%) }
+.file[data-dirty]::after { content: ''; width: .4rem; height: .4rem; background: #ecc381; border-radius: 50% }
 #demo button[aria-pressed=true] { color: #acf5bd; background: #94df9c1a }
 #snapshots { min-height: 0; overflow-y: auto; scrollbar-width: thin; font-size: .8125rem; color: #aaaeb2 }
 #demo #snapshots button { padding-left: 1rem; gap: .65rem; height: 1.95rem }
 #snapshots button::before { content: ''; border: 1.5px solid; border-radius: 50%; width: .38rem; height: .38rem }
 @media (prefers-reduced-motion: no-preference) {
-  .fresh { animation: highlight 2s ease-out }
-  @keyframes highlight { from { background: #94df9c4a; color: white } }
+  #snapshots .fresh { animation: highlight 1.8s ease-out }
+  @keyframes highlight {
+    0% { transform: translateX(-.6rem) }
+    12% { transform: translateX(0) }
+    0%, 30% { background: #94df9c4a; color: white }
+  }
 }
 .note { display: flex; flex-direction: column; min-height: 0; background: #111315 }
-#path { color: #afb4b6; padding: .75rem 1.4rem; border-bottom: var(--edge); font-size: .82rem }
-.sheet { padding: .8rem 1.4rem; display: flex; flex-direction: column; min-height: 0; font: 1rem/1.4 system-ui, sans-serif }
-#tasks { overflow-y: auto; scrollbar-width: thin }
-.sheet h2 { font-size: 1.25rem; letter-spacing: -.025em; margin: 0 0 .55rem }
-.sheet label, #add { display: flex; align-items: center; gap: .7rem; min-height: 2.1rem; overflow-wrap: anywhere }
-.sheet label:has(:enabled) { cursor: pointer }
-.sheet label:has(:checked) { color: #939a99; text-decoration: line-through }
-.sheet input[type=checkbox] { margin: 0; width: 1rem; height: 1rem; flex-shrink: 0; accent-color: var(--green); cursor: inherit }
-#add { margin-top: .3rem; color: #aaaeb0 }
-#add input { min-width: 0; flex: 1; order: 2 }
-#add input::placeholder { color: inherit }
-#demo #add button { font: 1.4rem/1 var(--mono); width: 2rem; height: 2rem; justify-content: center; margin-inline: -.5rem }
-#add:focus-within, #demo #back { color: var(--green) }
-#demo #back { margin-top: .6rem; font-size: .9rem }
+.toolbar { padding: .55rem .8rem .55rem 1.3rem; border-bottom: var(--edge); display: flex; align-items: center; justify-content: space-between }
+#path { color: #a4aaa9; font-size: .85rem; cursor: text }
+#path b { font-weight: 500; color: var(--text) }
+#demo .toolbar button { font: 550 .875rem/1.4 system-ui, sans-serif; padding: .35rem .85rem; background: var(--green); color: #102115; white-space: pre }
+#demo .toolbar button:enabled:hover { background: #b1f1b9 }
+#demo .toolbar button:active { transform: translateY(1px) }
+#demo #save:disabled { background: #24352b; color: #9dc9aa; cursor: default }
+#demo .toolbar :focus-visible { outline-offset: 2px }
+#editor {
+  min-height: 0; flex: 1; width: 100%; padding: 1rem 1.3rem; resize: none; scrollbar-width: thin;
+  caret-color: var(--green); font-size: .95rem; line-height: 1.7; tab-size: 2;
+}
+#editor:focus { outline: 1px solid #94df9c66; background: #141816 }
+#editor:read-only { color: #bec1c3; caret-color: transparent }
+#editor::selection { color: white; background: #34674a }
 @container (max-width: 34rem) {
   .panes { grid-template-columns: 7.3rem minmax(0, 1fr); height: 18rem }
   .tree { padding: .6rem .25rem; font-size: .8rem }
@@ -55,17 +61,19 @@
   #demo #snapshots button { padding-left: .5rem; gap: .4rem; height: 2.1rem }
   #snapshots span, .file::before { display: none }
   #demo .tree .file { padding-left: 1.6rem }
-  #path { padding: .75rem .6rem; overflow-wrap: anywhere }
-  .sheet { padding: .75rem .6rem; font-size: .9rem }
-  .sheet label { gap: .4rem; padding-block: .4rem }
-  .sheet h2 { font-size: 1.1rem }
+  .toolbar { padding: .45rem .6rem }
+  #demo .toolbar button { padding: .45rem .65rem }
+  #editor { padding: .7rem; font-size: 1rem; line-height: 1.5 }
   .statusbar { padding-inline: .5rem; font-size: .75rem; height: 3rem }
   .statusbar span { text-align: right }
+}
+@container (max-width: 25rem) {
+  .toolbar span { display: none }
 }
 @container (max-width: 20rem) {
   .panes { grid-template-columns: 6.4rem minmax(0, 1fr); height: 19rem }
   .tree { padding-inline: .1rem }
   #demo .tree .file { padding-left: 1rem }
   #demo svg { width: .875rem }
-  .sheet label { min-height: 2.3rem }
+  #demo .toolbar button { padding-inline: .5rem }
 }

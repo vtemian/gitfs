@@ -1,33 +1,34 @@
-// Each demo snapshot holds both files. Updates replace only the changed list.
+// Each snapshot captures the saved Markdown of both files.
 export function notebook() {
-  const list = (...items) => items.map(text => ({ text, done: false }));
-  const notes = list('Check the forecast', 'Download the trail map', 'Set alarm for 5 AM');
-  const gear = list('Headlamp', 'Rain jacket', 'Water bottle');
-  const log = [];
+  const first = {
+    'notes.md': '# Sunrise hike\n\nMeet at **6:00 AM** by the lake.',
+    'gear.md': '# Packing list\n\n- Headlamp\n- Rain jacket',
+  };
+  const second = { ...first, 'gear.md': first['gear.md'] + '\n- Water bottle' };
+  const latest = { ...second, 'notes.md': `# Sunrise hike
 
-  function commit(file, tasks, id, minutesAgo = 0) {
-    const time = new Date(Date.now() - minutesAgo * 60000);
-    id ??= Array.from(crypto.getRandomValues(new Uint8Array(5)), b => b.toString(16).padStart(2, '0')).join('');
-    const tree = { ...(log[0]?.tree ?? { 'gear.md': gear }), [file]: tasks };
-    log.unshift({ id, time, tree });
-  }
+Meet at **5:30 AM** by the lake.
 
-  commit('notes.md', notes, 'b6758e0c38', 95);
-  commit('gear.md', gear.map((task, i) => ({ ...task, done: i < 2 })), 'a6e2fc7db1', 42);
-  commit('notes.md', notes.map((task, i) => ({ ...task, done: i === 0 })), '9c2f78b731', 12);
+- Bring coffee
+- Take the ridge trail` };
+  const ago = minutes => new Date(Date.now() - minutes * 60000);
+  const log = [
+    { id: '9c2f78b731', time: ago(12), tree: latest },
+    { id: 'a6e2fc7db1', time: ago(42), tree: second },
+    { id: 'b6758e0c38', time: ago(95), tree: first },
+  ];
 
   return {
     log,
     previous(file) {
       return log.find(entry => entry.tree[file] !== log[0].tree[file]);
     },
-    add(file, text) {
-      if (!text.trim()) return false;
-      commit(file, [...log[0].tree[file], { text: text.trim(), done: false }]);
-      return true;
-    },
-    toggle(file, index) {
-      commit(file, log[0].tree[file].map((task, i) => i === index ? { ...task, done: !task.done } : task));
+    save(file, text) {
+      if (text === log[0].tree[file]) return;
+      const id = Array.from(crypto.getRandomValues(new Uint8Array(5)), b => b.toString(16).padStart(2, '0')).join('');
+      const entry = { id, time: new Date(), tree: { ...log[0].tree, [file]: text } };
+      log.unshift(entry);
+      return entry;
     },
   };
 }

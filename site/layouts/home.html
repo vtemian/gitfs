@@ -58,22 +58,19 @@ trail
             <div id="snapshots"></div>
           </nav>
           <div class="note">
-            <div id="path"></div>
-            <div class="sheet">
-              <h2></h2>
-              <div id="tasks"></div>
-              <form id="add">
-                <input aria-label="New task" placeholder="Add a task…" maxlength="80" autocomplete="off">
-                <button aria-label="Add task" title="Add task">+</button>
-              </form>
-              <button id="back" hidden>Back to current/</button>
+            <div class="toolbar">
+              <label id="path" for="editor"><span></span><b></b></label>
+              <button id="save" aria-keyshortcuts="Control+s Meta+s" title="Save (Ctrl+S or ⌘S)">Save</button>
+              <button id="back" hidden>Back<span> to current/</span></button>
             </div>
+            <textarea id="editor" spellcheck="false" autocapitalize="off" autocomplete="off"
+                      autocorrect="off" aria-describedby="hint"></textarea>
           </div>
         </div>
         <div class="statusbar">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 3v12m12-6c0 6-7 8-9 8"/></svg>
           main
-          <span role="status"></span>
+          <span role="status" id="hint"></span>
         </div>
       </section>
     </div>
