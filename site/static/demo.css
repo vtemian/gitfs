@@ -1,9 +1,69 @@
-#demo {
+.window {
   --edge: 1px solid #ffffff14;
   background: #191b1d; border: 1px solid #ffffff42; border-radius: .8rem;
   box-shadow: 0 1rem 2rem #05120866, 0 2px 6px #0005;
   font: .9rem/1.45 var(--mono); container-type: inline-size;
 }
+#mount:not([hidden]) {
+  display: flex; flex-direction: column; justify-content: center; align-items: center;
+  min-height: 27.65rem; gap: 2rem; container-type: inline-size;
+}
+.mount-icons {
+  --distance: clamp(9.6rem, 38cqi, 15rem);
+  display: grid; grid-template-columns: 5rem calc(var(--distance) - 5rem) 5rem;
+  justify-items: center; align-items: center; user-select: none;
+}
+.mount-icons > div { display: grid; justify-items: center; gap: .3rem; color: white; font: 550 .9rem/1.5 system-ui, sans-serif }
+.mount-icons svg { width: clamp(3.75rem, 15cqi, 5rem); filter: drop-shadow(0 3px 4px #07170980); pointer-events: none }
+.mount-icons span { padding: .08rem .5rem; border-radius: .35rem; background: #111518b8; text-shadow: 0 1px 3px black; pointer-events: none }
+.mount-icons .route { width: 85%; margin-bottom: 1.8rem; stroke: white; stroke-width: 3; filter: drop-shadow(0 1px 2px #000) }
+#repo { cursor: grab; z-index: 1 }
+#repo:active { cursor: grabbing }
+#mount-folder .cover { transform-origin: 50% 85% }
+#mount-folder.drop-target .cover, .mounting .cover { transform: scaleY(.78) scaleX(1.05) }
+#mount-folder.drop-target span { background: #245738 }
+.terminal { width: min(100%, 32rem); background: #141618; overflow: hidden }
+.terminal .titlebar { background: #212325 }
+.terminal .titlebar::after { content: ''; width: 1.98rem }
+.commands { padding: 1.4rem 1.6rem; font-size: 1rem; line-height: 2 }
+.commands code { display: block; color: var(--text); padding-left: 2ch; text-indent: -2ch }
+.commands code::before { content: '$ '; color: #a4aaa9 }
+.commands b { color: var(--green); font-weight: inherit }
+.commands em { color: #ffa47a; font-style: normal }
+.commands span { color: #b6bbbd; white-space: nowrap }
+.commands span::after { content: ''; display: inline-block; height: 1.1em; width: .5em; vertical-align: -.2em; background: var(--green) }
+.run { display: flex; align-items: center; gap: 1rem; padding: 0 1.6rem 1.5rem; font: .85rem/1.5 system-ui, sans-serif; color: #b6bbbd }
+#run {
+  display: flex; align-items: center; justify-content: center; gap: .45rem; border: 0; border-radius: .45rem;
+  font: inherit; font-size: .925rem; font-weight: 600; color: #102115; background: var(--green); padding: .65rem 1rem; cursor: pointer
+}
+#run:hover { background: #b1f1b9 }
+#run svg { width: 1rem }
+.mounting .run > span, .mounting .route { visibility: hidden }
+@media (prefers-reduced-motion: no-preference) {
+  .commands span::after { animation: blink 1.2s steps(2, jump-none) 4 }
+  @keyframes blink { 50% { opacity: 0 } }
+  #repo:hover { transform: translateY(-4px) rotate(-5deg) }
+  #repo, #mount-folder .cover { transition: transform .18s }
+  .mounting #repo { animation: mount-repo .52s ease-in both }
+  @keyframes mount-repo {
+    45% { transform: translate(calc(var(--distance) * .55), -2rem) rotate(12deg) scale(.8) }
+    100% { transform: translateX(var(--distance)) scale(0); opacity: 0 }
+  }
+  .mounting #mount-folder { animation: mounted .35s .35s ease-out }
+  @keyframes mounted { 50% { transform: scale(1.18) } }
+  .panes { animation: open-files .25s ease-out }
+  @keyframes open-files { from { transform: translateY(.35rem); opacity: .25 } }
+}
+@container (max-width: 31rem) {
+  .mount-icons .route { stroke-width: 4.5 }
+  .commands { padding: 1rem; font-size: .875rem }
+  .run { padding: 0 1rem 1rem }
+  #run { width: 100% }
+  .run > span { display: none }
+}
+@media (hover: none) { .run > span { display: none } }
+@media (max-width: 42rem) { #mount:not([hidden]) { min-height: 23rem; gap: 1.4rem } }
 #demo button, #editor { font: inherit; color: inherit; border: 0; background: none; padding: 0 }
 #demo button { cursor: pointer; border-radius: .35rem; display: flex; align-items: center }
 #demo [hidden] { display: none }
@@ -173,6 +233,7 @@
   #snapshots span, #history-path span { display: none }
 }
 @container (max-width: 20rem) {
+  #caption span { display: none }
   #demo svg { width: .875rem }
   #demo .toolbar button { padding-inline: .5rem }
   #demo #views button { padding-inline: .4rem }

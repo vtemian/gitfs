@@ -461,8 +461,7 @@ find('#history').onclick = () => {
   saver.flush();
   show(book.previous(historyPath));
 };
-function reset() {
-  saver?.cancel();
+function startNotebook() {
   book = notebook();
   saver = autosave(book, fileSaved);
   file = 'notes.md';
@@ -472,7 +471,63 @@ function reset() {
   book.log.slice().reverse().forEach(addSnapshot);
   show();
 }
-find('#reset').onclick = reset;
-reset();
+const mount = document.querySelector('#mount');
+const run = mount.querySelector('#run');
+const repo = mount.querySelector('#repo');
+const folder = mount.querySelector('#mount-folder');
+function mountDemo(event) {
+  if (run.disabled) return;
+  const keyboard = event.type === 'click' && event.detail === 0;
+  run.disabled = true;
+  run.querySelector('span').textContent = 'Mounting…';
+  mount.classList.add('mounting');
+  startNotebook();
+  function openEditor() {
+    mount.hidden = true;
+    demo.hidden = false;
+    mount.classList.remove('mounting');
+    run.querySelector('span').textContent = 'Mount & edit';
+    run.disabled = false;
+    // Keep focus on the next link if the visitor tabbed away during the animation.
+    if (document.activeElement !== document.body && document.activeElement !== run) return;
+    const focus = keyboard || matchMedia('(pointer: fine)').matches ? editor : find('#current');
+    focus.focus({ preventScroll: true });
+    demo.scrollIntoView({ block: 'nearest' });
+  }
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) openEditor();
+  else setTimeout(openEditor, 700);
+}
+run.onclick = mountDemo;
+let draggingRepo = false;
+repo.ondragstart = event => {
+  draggingRepo = true;
+  event.dataTransfer.effectAllowed = 'copy';
+  event.dataTransfer.setData('application/x-gitfs-repo', 'hike.git');
+};
+folder.ondragover = event => {
+  if (!draggingRepo) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'copy';
+  folder.classList.add('drop-target');
+};
+folder.ondragleave = () => folder.classList.remove('drop-target');
+function endRepoDrag() {
+  draggingRepo = false;
+  folder.classList.remove('drop-target');
+}
+repo.ondragend = endRepoDrag;
+folder.ondrop = event => {
+  if (!draggingRepo) return;
+  event.preventDefault();
+  endRepoDrag();
+  mountDemo(event);
+};
+find('#reset').onclick = () => {
+  saver.cancel();
+  clearTimeout(confirmation);
+  demo.hidden = true;
+  mount.hidden = false;
+  run.focus();
+};
 document.querySelector('.example').hidden = true;
-demo.hidden = false;
+mount.hidden = false;

@@ -28,7 +28,9 @@
       <small>Available for Linux and macOS</small>
     </div>
     <div class="desktop">
-      <pre class="example"><code>$ tree -F -L 3 trail
+      <pre class="example"><code>$ mkdir trail
+$ gitfs ./hike.git trail -o allow_root=false
+$ tree -F -L 4 trail
 trail
 ├── <b>current/</b>
 │   ├── notes.md
@@ -39,10 +41,62 @@ trail
     └── 2026-06-14/
         ├── 08-15-00-b6758e0c38/
         └── 09-26-00-9c2f78b731/</code></pre>
-      <section id="demo" aria-label="Interactive GitFS demo" hidden>
+      <section id="mount" aria-label="Mount a demo repository" hidden>
+        <div class="mount-icons" aria-hidden="true">
+          <div id="repo" draggable="true">
+            <svg viewBox="0 0 80 80">
+              <defs>
+                <linearGradient id="orange" x2="0" y2="1">
+                  <stop stop-color="#ff9954"/><stop offset="1" stop-color="#e44727"/>
+                </linearGradient>
+              </defs>
+              <rect x="12" y="12" width="56" height="56" rx="8" transform="rotate(45 40 40)" fill="url(#orange)" stroke="#ffb67e"/>
+              <g stroke="white" stroke-width="4">
+                <path d="M25 15 54 44M40 30v24"/>
+                <g fill="#fff"><circle cx="40" cy="30" r="3.5"/><circle cx="40" cy="54" r="3.5"/><circle cx="54" cy="44" r="3.5"/></g>
+              </g>
+            </svg>
+            <span>hike.git</span>
+          </div>
+          <svg class="route" viewBox="0 0 100 20">
+            <path d="M4 10h88" stroke-dasharray="3 7"/><path d="m88 3 8 7-8 7"/>
+          </svg>
+          <div id="mount-folder">
+            <svg viewBox="0 0 80 80">
+              <defs>
+                <linearGradient id="mint" x2="0" y2="1">
+                  <stop stop-color="#bcf5bc"/><stop offset="1" stop-color="#68bf85"/>
+                </linearGradient>
+              </defs>
+              <path d="M4 62V18q0-6 6-6h18q3 0 6 4l4 4h32q6 0 6 6v36Z" fill="#4a9860" stroke="#a9e3ad"/>
+              <rect x="8" y="24" width="64" height="30" rx="4" fill="#edfff0" stroke="none"/>
+              <path class="cover" d="M2 34q0-6 6-6h64q6 0 6 6l-3 28q0 6-6 6H11q-6 0-6-6Z" fill="url(#mint)" stroke="#c1f7c5"/>
+            </svg>
+            <span>trail/</span>
+          </div>
+        </div>
+        <div class="window terminal">
+          <div class="titlebar">
+            <span class="lights" aria-hidden="true"></span>
+            <span>Interactive demo</span>
+          </div>
+          <div class="commands" id="mount-commands">
+            <code>mkdir <b>trail</b></code>
+            <code>gitfs <em>./hike.git</em> <b>trail</b> <span>-o allow_root=false</span></code>
+          </div>
+          <div class="run">
+            <button id="run" aria-controls="demo" aria-describedby="mount-commands">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4q0-2 2-1l13 8q2 1 0 2L8 21q-2 1-2-1Z" fill="currentColor" stroke="none"/></svg>
+              <span>Mount &amp; edit</span>
+            </button>
+            <span>or drag hike.git onto trail/</span>
+          </div>
+        </div>
+      </section>
+      <section id="demo" class="window" aria-label="Interactive GitFS demo" hidden>
         <div class="titlebar">
           <span class="lights" aria-hidden="true"></span>
-          <span id="caption">Interactive demo</span>
+          <span id="caption">trail/<span> · Interactive demo</span></span>
           <div id="timeline" role="group" aria-label="Browse versions" hidden>
             <button id="older" title="Older version" aria-label="Older version">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
@@ -54,7 +108,7 @@ trail
             </button>
             <span id="position" aria-hidden="true"></span>
           </div>
-          <button id="reset" title="Reset demo" aria-label="Reset demo">
+          <button id="reset" title="Reset demo and return to mount" aria-label="Reset demo">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2.3 8"/></svg>
           </button>
         </div>
