@@ -10,9 +10,9 @@
   <a href="docs/arguments.md">Mount options</a>
 </p>
 
-https://github.com/user-attachments/assets/2c40316e-38bc-474a-880c-78556b3de1c9
+https://github.com/user-attachments/assets/d50ac1a8-24a5-4aac-9c6b-efe48933a269
 
-<p align="center">Codex saves a question in GitFS. A fresh shell picks up the note and searches 16 years of WordPress history.</p>
+<p align="center">Two Codex sessions compare 16 years of WordPress themes, write a report and read a deleted file from history.</p>
 
 <p align="center">
   <a href="recordings/GitFS-2.4.0.mp4?raw=true">GitFS 2.4.0 (90s MP4)</a> ·
