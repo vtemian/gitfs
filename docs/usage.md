@@ -87,7 +87,7 @@ Snapshots have names like `history/2026-01-15/12-33-26-b6758e0c38/`. Dates and t
 
 ## Shallow clones and persistent checkouts
 
-These options are in the development build after 2.2.0. The Ubuntu 2.2.0 package supports `repo_path` for full checkouts. Install the new binary on the mount helper’s system path before using the new options.
+These options require GitFS 2.3.0 or later. The Ubuntu 2.2.0 package supports `repo_path` for full checkouts. Install the new binary on the mount helper’s system path before using the new options.
 
 For a quick look at the WordPress fork, start with the latest commit and reuse the checkout on the next mount.
 
@@ -119,7 +119,7 @@ gitfs sync --wait "$work/mount"
 
 `sync` requests an immediate attempt and returns once queued. `sync --wait` skips the quiet period and waits for a fresh fetch, integration and any required push. Both require closed writers. The waiting command exits with an error on failure or after 120 seconds. A client timeout leaves the worker running. Normal retries continue after a network failure. The [LFS upload setting](#git-lfs) still applies.
 
-In the development build, `status` also shows the checkout path, whether storage persists, the history mode and the last sync failure. `sync --wait` reports the failed operation, a troubleshooting hint and the scheduled retry delay. A successful sync clears the error. For example, an LFS upload rejection can leave a local commit ahead of the remote. Check LFS access before retrying. GitFS uses fixed diagnostic text to keep credentials and signed URLs out of error reports.
+Since GitFS 2.3.0, `status` also shows the checkout path, whether storage persists, the history mode and the last sync failure. `sync --wait` reports the failed operation, a troubleshooting hint and the scheduled retry delay. A successful sync clears the error. For example, an LFS upload rejection can leave a local commit ahead of the remote. Check LFS access before retrying. GitFS uses fixed diagnostic text to keep credentials and signed URLs out of error reports.
 
 Use `./sync` or `./status` as the remote argument when mounting a local repository named after one of the commands.
 
@@ -188,7 +188,7 @@ GitFS recognizes three-line SHA-256 v1 pointers, including the legacy Hawser URL
 
 The worker writes objects to the checkout’s `.git/lfs/objects` directory and publishes them before pushing the Git branch. If transfer fails, it retries. If the mount stops before recovery, keep the checkout and its LFS directory together. After restoring access, run `git lfs push origin HEAD` in the checkout before pushing pending Git commits.
 
-**Manual uploads.** With `lfs_auto_push=false`, Git commits still travel to the remote. Other clients can encounter missing data until you upload the objects. This mode requires a persistent `repo_path` or the development build’s persistent cache. After unmounting, run `git lfs push --all origin main` from that checkout, substituting your branch name. Use `lfs_auto_fetch=false` to read only locally cached payloads.
+**Manual uploads.** With `lfs_auto_push=false`, Git commits still travel to the remote. Other clients can encounter missing data until you upload the objects. This mode requires a persistent `repo_path` or a persistent cache enabled with `cache=true`. After unmounting, run `git lfs push --all origin main` from that checkout, substituting your branch name. Use `lfs_auto_fetch=false` to read only locally cached payloads.
 
 ## Permissions and limits
 

@@ -15,17 +15,17 @@ On Linux, [mount -t fuse.gitfs](usage.md#linux-mount) accepts GitFS options toge
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `branch` | `main` | Existing branch to clone, fetch and push |
-| `depth` | 0 | Development build. Initial Git history depth. Zero requests all available history. Later commits accumulate |
-| `cache` | false | Development build. Reuse a private checkout per remote, branch and depth. Mutually exclusive with `repo_path` |
-| `cache_dir` | Unset | Development build. Enables caching in a dedicated directory owned by the mounting user with mode 0700. Conflicts with `cache=false` and `repo_path` |
+| `depth` | 0 | Since 2.3.0. Initial Git history depth. Zero requests all available history. Later commits accumulate |
+| `cache` | false | Since 2.3.0. Reuse a private checkout per remote, branch and depth. Mutually exclusive with `repo_path` |
+| `cache_dir` | Unset | Since 2.3.0. Enables caching in a dedicated directory owned by the mounting user with mode 0700. Conflicts with `cache=false` and `repo_path` |
 | `repo_path` | Temporary | Dedicated checkout. Initially empty or absent. Explicit paths persist and can be reused after a clean shutdown |
-| `search_index` | Off | Development build. [Index one directory for agent search](#agent-search) on read-only Linux mounts |
-| `singlethread` | Off | Development build. Linux flag to serve one FUSE request at a time for a dedicated reader |
+| `search_index` | Off | Since 2.4.0. [Index one directory for agent search](#agent-search) on read-only Linux mounts |
+| `singlethread` | Off | Since 2.4.0. Linux flag to serve one FUSE request at a time for a dedicated reader |
 | `current_path` | `current` | Writable directory name. Use `/` to put the working tree at the mount root |
 | `history_path` | `history` | Read-only directory name. This name is reserved at the root, including in root mode |
 | `max_size` | 10 | Maximum resulting write end or truncate length in MiB. Zero disables the limit |
 | `max_offset` | 0 | Maximum write start in MiB. Zero disables the additional offset limit |
-| `metadata_timeout` | 30 on supported Linux `ro` mounts in development, 1 on other Linux `ro` mounts, otherwise 0 | Kernel metadata lifetime in seconds. Accepts fractional values from 0 to 30 on Linux `ro`, 0 to 1 elsewhere. See [kernel requirements](#kernel-cache-behavior). Zero also disables page reuse across opens. |
+| `metadata_timeout` | 30 on supported Linux `ro` mounts since 2.4.0, 1 on other Linux `ro` mounts, otherwise 0 | Kernel metadata lifetime in seconds. Accepts fractional values from 0 to 30 on Linux `ro`, 0 to 1 elsewhere. See [kernel requirements](#kernel-cache-behavior). Zero also disables page reuse across opens. |
 | `cache_size` | 800 | Number of cached snapshot path lookups. Zero disables caching |
 | `ignore_file` | Empty | Extra Git ignore rules loaded at startup |
 | `hard_ignore` | Empty | Additional glob patterns separated by a vertical bar, for example `*.bak&#124;cache` |
@@ -35,13 +35,13 @@ On Linux, [mount -t fuse.gitfs](usage.md#linux-mount) accepts GitFS options toge
 
 Since 2.3.0, Linux invalidates cached attributes and file pages for changed paths and their parent directories after checkout, before `gitfs sync --wait` reports success. GitFS 2.3.0 caches attributes for one second by default on read-only Linux mounts and rechecks names on every lookup.
 
-The development build also caches existing names when the kernel supports FUSE entry expiry (protocol 7.38 or newer) and libfuse provides the required notification and I/O functions. A checkout expires changed names so the next lookup rechecks them. Missing names stay uncached. This works for renamed and deleted entries and for changes in file type. Expiry preserves submounts.
+GitFS 2.4.0 also caches existing names when the kernel supports FUSE entry expiry (protocol 7.38 or newer) and libfuse provides the required notification and I/O functions. A checkout expires changed names so the next lookup rechecks them. Missing names stay uncached. This works for renamed and deleted entries and for changes in file type. Expiry preserves submounts.
 
 On little-endian Linux, read-only mounts with entry expiry enabled also reuse file pages across opens. The kernel can keep pages past the metadata timeout until checkout invalidates them or memory pressure evicts them. Set `-o ro,metadata_timeout=0` to opt out. Writable mounts do not request page reuse, even with a positive timeout.
 
 On these read-only mounts, GitFS also uses Linux's zero-message opens when the kernel supports them and libfuse can handle termination signals. After the first open, Linux skips per-file open and release requests. On a page miss GitFS reads by path, so a Git LFS download or a backing file error can occur on first read. A descriptor held across checkout can see the new version or return an error if its path disappears. Use `history/` to pin a specific version.
 
-With zero-message opens, the development build keeps attributes and existing names for up to **30 seconds** by default. A checkout invalidates changed paths, their parents and affected `history/` dates, even for an empty commit. Unchanged files can stay warm. This setting does not change how often GitFS fetches. Use `-o ro,metadata_timeout=1` for a one-second limit. When zero-message opens are unavailable, GitFS caps the Linux timeout at one second.
+With zero-message opens, GitFS 2.4.0 keeps attributes and existing names for up to **30 seconds** by default. A checkout invalidates changed paths, their parents and affected `history/` dates, even for an empty commit. Unchanged files can stay warm. This setting does not change how often GitFS fetches. Use `-o ro,metadata_timeout=1` for a one-second limit. When zero-message opens are unavailable, GitFS caps the Linux timeout at one second.
 
 On the same mounts, GitFS can include file attributes in Linux `READDIRPLUS` replies for working directories. GitFS reuses sorted working-directory names across scans for up to `metadata_timeout`. Checkout evicts affected listings before releasing the checkout lock. An enumeration already in progress keeps its original names. Each page still uses current attributes when requested.
 
@@ -57,7 +57,7 @@ GitFS 2.2.0 and macOS default to zero and cache both names and attributes when g
 
 ## Agent search
 
-The Linux development build can index **one directory on a read-only mount**. Set `search_index` to a path relative to the working tree, or `.` for the working tree root. The default is off. A writer can use a separate writable mount of the same branch.
+On Linux, GitFS 2.4.0 can index **one directory on a read-only mount**. Set `search_index` to a path relative to the working tree, or `.` for the working tree root. The default is off. A writer can use a separate writable mount of the same branch.
 
 For a repository with text notes in `memory/archive`, mount the branch and query it as follows.
 
@@ -109,7 +109,7 @@ See [Git LFS setup and recovery](usage.md#git-lfs). Transfer operations require 
 | `lfs_enabled` | true | Resolve LFS pointers in both views and store matching writes as pointers |
 | `lfs_size_threshold` | 100 | Select files at or above this size in MiB in addition to `filter=lfs`. Zero disables size selection. The separate `max_size` limit still applies |
 | `lfs_auto_fetch` | true | Download missing LFS payloads on demand. False limits reads to the local cache |
-| `lfs_auto_push` | true | Upload LFS objects before Git push. False requires persistent storage (`repo_path` or the development build’s cache) and leaves object uploads to the operator |
+| `lfs_auto_push` | true | Upload LFS objects before Git push. False requires persistent storage (`repo_path` or a persistent cache) and leaves object uploads to the operator |
 
 ## Synchronization and identity
 

@@ -7,9 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 2.4.0 - 2026-12-18
+
 - Speed up repeated Linux index searches and large JSON replies. Keep up to four recent answers in memory and discard them on relevant checkout changes.
 - Add the optional Linux `singlethread` mount flag for a dedicated reader. The default worker pool remains available for concurrent filesystem operations.
-
 - Keep an indexed directory open with `gitfs search --stdin DIRECTORY` on Linux. Each input line returns a fresh JSON result.
 - Add optional `search_index=DIR` and `gitfs search DIRECTORY QUERY` on read-only Linux mounts. Agents can query a bind-mounted directory without a Git client or control socket.
 - Avoid reopening ordinary small files after checking for Git LFS pointers on Linux read-only mounts with zero-message opens. Recheck file identity before reusing data and clear results on checkout.
