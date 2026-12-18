@@ -1,4 +1,4 @@
-import { autosave, notebook } from './notebook.mjs';
+import { autosave, notebook, readPath } from './notebook.mjs';
 import { lineDiff } from './diff.mjs';
 
 const demo = document.querySelector('#demo');
@@ -14,7 +14,8 @@ const older = find('#older');
 const newer = find('#newer');
 const status = find('[role=status]');
 const diff = find('#diff');
-let book, file, saver;
+const archive = find('#archive');
+let book, file, saver, historyPath;
 
 function updateEditorState() {
   for (const button of files) {
@@ -25,7 +26,7 @@ function updateEditorState() {
 }
 
 function show(snapshot, compare = true) {
-  const view = snapshot ?? book.log[0];
+  if (!snapshot) historyPath = file;
   for (const button of files) {
     button.setAttribute('aria-pressed', !snapshot && button.textContent === file);
   }
@@ -33,13 +34,15 @@ function show(snapshot, compare = true) {
     button.setAttribute('aria-pressed', snapshot?.id === button.dataset.id);
   }
   const path = find('#path');
-  find('#path span').textContent = snapshot ? 'history/…/' : 'current/';
+  path.hidden = !!snapshot;
+  find('#history-path').hidden = !snapshot;
   find('#path b').textContent = file;
   const selected = snapshots.querySelector('[aria-pressed=true]');
-  path.title = snapshot ? selected.title + file : path.textContent;
+  path.title = path.textContent;
   editor.setAttribute('aria-label', path.textContent);
   editor.readOnly = !!snapshot;
-  editor.value = view.tree[file];
+  editor.placeholder = '';
+  editor.value = readPath(book.log[0].tree, file) ?? '';
   editor.scrollTop = 0;
   save.hidden = !!snapshot;
   roll.hidden = !!snapshot;
@@ -57,6 +60,19 @@ function show(snapshot, compare = true) {
     find('#position').textContent = String(position).padStart(slider.max.length) + ' / ' + slider.max;
     older.disabled = position === 1;
     newer.disabled = position === book.log.length;
+    const now = book.log[0].tree;
+    const paths = new Set(['', ...Object.keys(snapshot.tree), ...Object.keys(now), historyPath]);
+    archive.replaceChildren();
+    for (const name of paths) {
+      const source = Object.hasOwn(snapshot.tree, name) ? snapshot.tree : now;
+      const label = name ? name + (source[name] === null ? '/' : '') : './';
+      archive.add(new Option(label, name));
+    }
+    archive.value = historyPath;
+    archive.onchange = () => {
+      historyPath = archive.value;
+      snapshotView(snapshot, !diff.hidden);
+    };
     find('#original').onclick = () => snapshotView(snapshot, false);
     find('#compare').onclick = () => snapshotView(snapshot, true);
     snapshotView(snapshot, compare);
@@ -73,16 +89,26 @@ older.onclick = () => seek(slider.valueAsNumber - 1);
 newer.onclick = () => seek(slider.valueAsNumber + 1);
 
 function snapshotView(snapshot, compare) {
+  const before = readPath(snapshot.tree, historyPath);
+  const after = readPath(book.log[0].tree, historyPath);
+  archive.title = 'history/…/' + historyPath;
+  editor.setAttribute('aria-label', archive.title);
+  editor.value = before ?? '';
+  editor.placeholder = before === undefined ? 'Not in this version' : 'Empty';
+  editor.scrollTop = 0;
   find('#compare').setAttribute('aria-pressed', compare);
   find('#original').setAttribute('aria-pressed', !compare);
   editor.hidden = compare;
   diff.hidden = !compare;
   if (!compare) {
-    status.textContent = file + ' · Read-only · ' + snapshot.id.slice(0, 7);
+    status.textContent = 'Read-only · ' + snapshot.id.slice(0, 7);
     return;
   }
 
-  const rows = lineDiff(snapshot.tree[file], book.log[0].tree[file]);
+  const rows = lineDiff(before ?? '', after ?? '');
+  if (!rows.length && before !== after) {
+    rows.push(before === undefined ? { type: 'add', text: 'Created' } : { type: 'remove', text: 'Deleted' });
+  }
   const fragment = document.createDocumentFragment();
   const signs = { same: ' ', remove: '-', add: '+' };
   for (const { type, text } of rows) {
@@ -94,7 +120,7 @@ function snapshotView(snapshot, compare) {
   diff.replaceChildren(fragment);
   const first = diff.querySelector('.add, .remove');
   diff.scrollTop = first ? first.offsetTop - parseFloat(getComputedStyle(diff).lineHeight) : 0;
-  status.textContent = first ? '' : 'No changes';
+  status.textContent = first ? '' : before === undefined ? 'Not in this version' : 'No changes';
 }
 
 function addSnapshot(snapshot) {
@@ -204,7 +230,7 @@ for (const button of files) {
 find('#current').onclick = () => { saver.flush(); show(); };
 find('#history').onclick = () => {
   saver.flush();
-  show(book.previous(file));
+  show(book.previous(historyPath));
 };
 function reset() {
   saver?.cancel();

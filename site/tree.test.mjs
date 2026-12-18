@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { autosave, children, entry, notebook } from './static/notebook.mjs';
+import { autosave, children, entry, notebook, readPath } from './static/notebook.mjs';
+
+test('history can read a removed folder and compare paths that changed type', () => {
+  const book = notebook();
+  const empty = book.create('trip', true);
+  book.create('trip/day', true);
+  const before = book.create('trip/list.md');
+  const after = book.remove('trip');
+  assert.equal(book.previous('trip'), before);
+  assert.equal(readPath(empty.tree, 'trip'), '');
+  assert.equal(readPath(before.tree, 'trip'), 'day/\nlist.md');
+  assert.equal(readPath(before.tree, 'trip/list.md'), '');
+  assert.equal(readPath(after.tree, 'trip/list.md'), undefined);
+  assert.equal(readPath(after.tree, 'trip'), undefined);
+  assert.equal(readPath(after.tree, ''), 'notes.md\ngear.md');
+  book.create('trip');
+  assert.equal(readPath(book.save('trip', 'Plans').tree, 'trip'), 'Plans');
+});
 
 test('children lists only direct paths and distinguishes folders from empty files', () => {
   const book = notebook();

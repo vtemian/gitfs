@@ -50,7 +50,10 @@
 }
 .note { display: flex; flex-direction: column; min-height: 0; background: #111315 }
 .toolbar { padding: .55rem .8rem .55rem 1.3rem; border-bottom: var(--edge); display: flex; align-items: center; justify-content: space-between }
-#path { color: #a4aaa9; font-size: .85rem; cursor: text; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#path, #history-path { color: #a4aaa9; font-size: .85rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#history-path { display: flex; align-items: center; margin-right: .4rem }
+#archive { min-width: 0; color: var(--text); background: #1c1e20; border: 0; border-radius: .3rem; padding: .3rem 0; font: inherit; text-overflow: ellipsis; cursor: pointer }
+#archive:hover { background: #34373a }
 #path b { font-weight: 500; color: var(--text) }
 #demo .toolbar button { font: 550 .875rem/1.4 system-ui, sans-serif; padding: .35rem .85rem; background: var(--green); color: #102115; white-space: pre }
 #demo .toolbar button:enabled:hover { background: #b1f1b9 }
@@ -91,7 +94,7 @@
   #demo #roll { padding-inline: .5rem }
   #roll span { display: none }
   #demo #views button { padding: .4rem .5rem }
-  .toolbar:has(#views:not([hidden])) #path span { display: none }
+  #history-path span { display: none }
   #editor { padding: .7rem; font-size: 1rem; line-height: 1.5 }
   .statusbar { padding-inline: .5rem; font-size: .75rem; height: 3rem }
   #hint { text-align: right }

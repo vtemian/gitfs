@@ -70,7 +70,11 @@ trail
           </nav>
           <div class="note">
             <div class="toolbar">
-              <label id="path" for="editor"><span></span><b></b></label>
+              <label id="path" for="editor"><span>current/</span><b></b></label>
+              <div id="history-path" hidden>
+                <span>history/…/</span>
+                <select id="archive" aria-label="Path in history"></select>
+              </div>
               <button id="roll" title="Roll the dice to change one line and save" aria-label="Try an edit">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="4"/><path/></svg>
                 <span>Try an edit</span>

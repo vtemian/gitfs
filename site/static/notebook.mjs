@@ -17,6 +17,13 @@ export function parentOf(path) {
   return path.slice(0, Math.max(0, path.lastIndexOf('/')));
 }
 
+// Keep missing paths distinct from empty files and empty directory listings.
+export function readPath(tree, path) {
+  const value = path === '' ? null : entry(tree, path);
+  if (value !== null) return value;
+  return children(tree, path).map(child => child.split('/').at(-1) + (tree[child] === null ? '/' : '')).join('\n');
+}
+
 export function notebook() {
   const first = {
     'notes.md': '# Sunrise hike\n\nMeet at **6:00 AM** by the lake.',
