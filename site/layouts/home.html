@@ -1,6 +1,6 @@
 {{ define "head" }}
-<link rel="stylesheet" href="/demo.css">
-<script type="module" src="/demo.mjs"></script>
+<link rel="stylesheet" href="/demo.css?v={{ readFile "static/demo.css" | crypto.SHA256 }}">
+<script type="module" src="/demo.mjs?v={{ readFile "static/demo.mjs" | crypto.SHA256 }}"></script>
 {{ end }}
 
 {{ define "main" }}
@@ -61,10 +61,16 @@ trail
             <div class="toolbar">
               <label id="path" for="editor"><span></span><b></b></label>
               <button id="save" aria-keyshortcuts="Control+s Meta+s" title="Save (Ctrl+S or ⌘S)">Save</button>
-              <button id="back" hidden>Back<span> to current/</span></button>
+              <div id="views" role="group" aria-label="Snapshot view" hidden>
+                <button id="compare" aria-pressed="true">Diff</button>
+                <button id="original" aria-pressed="false">File</button>
+              </div>
+              <button id="back" title="Back to current/" hidden>Back</button>
             </div>
             <textarea id="editor" spellcheck="false" autocapitalize="off" autocomplete="off"
                       autocorrect="off" aria-describedby="hint"></textarea>
+            <div id="diff" role="region" aria-label="Changes from this snapshot to current/"
+                 aria-describedby="hint" tabindex="0" hidden></div>
           </div>
         </div>
         <div class="statusbar">

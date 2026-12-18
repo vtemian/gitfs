@@ -54,6 +54,18 @@
 #editor:focus { outline: 1px solid #94df9c66; background: #141816 }
 #editor:read-only { color: #bec1c3; caret-color: transparent }
 #editor::selection { color: white; background: #34674a }
+#views { display: flex; padding: 2px; border-radius: .45rem; background: #ffffff0d; margin-left: auto; margin-right: .55rem }
+#demo #views button { color: #b6bbbd; background: transparent; padding: .25rem .55rem }
+#demo #views button:hover { color: white }
+#demo #views button[aria-pressed=true] { color: white; background: #393d40 }
+#demo #diff { position: relative; overflow: auto; scrollbar-width: thin; flex: 1; padding-block: .45rem; color: #bcc1c5; line-height: 1.65; tab-size: 2 }
+#diff div { white-space: pre-wrap; overflow-wrap: anywhere; padding-inline: calc(.6rem + 2ch) .5rem; text-indent: -2ch }
+#demo .remove { color: #ffaba9 }
+#demo .add { color: #9eeabc }
+#diff .remove { background: #f04e5926 }
+#diff .add { background: #39cb7124 }
+#demo:has(#views:not([hidden])) #hint { color: #c5c7cb }
+#hint b { font-family: var(--mono) }
 @container (max-width: 34rem) {
   .panes { grid-template-columns: 7.3rem minmax(0, 1fr); height: 18rem }
   .tree { padding: .6rem .25rem; font-size: .8rem }
@@ -63,12 +75,17 @@
   #demo .tree .file { padding-left: 1.6rem }
   .toolbar { padding: .45rem .6rem }
   #demo .toolbar button { padding: .45rem .65rem }
+  #views:not([hidden]) { margin-inline: auto .35rem }
+  #demo #views button { padding: .4rem .5rem }
+  .toolbar:has(#views:not([hidden])) #path span { display: none }
   #editor { padding: .7rem; font-size: 1rem; line-height: 1.5 }
   .statusbar { padding-inline: .5rem; font-size: .75rem; height: 3rem }
   .statusbar span { text-align: right }
 }
 @container (max-width: 25rem) {
   .toolbar span { display: none }
+  .toolbar:has(#views:not([hidden])) #path { display: none }
+  #views:not([hidden]) { margin-left: 0 }
 }
 @container (max-width: 20rem) {
   .panes { grid-template-columns: 6.4rem minmax(0, 1fr); height: 19rem }
@@ -76,4 +93,6 @@
   #demo .tree .file { padding-left: 1rem }
   #demo svg { width: .875rem }
   #demo .toolbar button { padding-inline: .5rem }
+  #demo #views button { padding-inline: .4rem }
+  .toolbar { padding-inline: .3rem }
 }

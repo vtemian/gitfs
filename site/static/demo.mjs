@@ -1,4 +1,5 @@
 import { autosave, notebook } from './notebook.mjs';
+import { lineDiff } from './diff.mjs';
 
 const demo = document.querySelector('#demo');
 const find = selector => demo.querySelector(selector);
@@ -7,6 +8,7 @@ const editor = find('#editor');
 const save = find('#save');
 const snapshots = find('#snapshots');
 const status = find('[role=status]');
+const diff = find('#diff');
 let book, file, saver;
 
 function updateEditorState() {
@@ -28,14 +30,62 @@ function show(snapshot) {
   const path = find('#path');
   find('#path span').textContent = snapshot ? 'history/…/' : 'current/';
   find('#path b').textContent = file;
-  path.title = snapshot ? snapshots.querySelector('[aria-pressed=true]').title + file : path.textContent;
+  const selected = snapshots.querySelector('[aria-pressed=true]');
+  path.title = snapshot ? selected.title + file : path.textContent;
+  editor.setAttribute('aria-label', path.textContent);
   editor.readOnly = !!snapshot;
   editor.value = view.tree[file];
   editor.scrollTop = 0;
   save.hidden = !!snapshot;
+  find('#views').hidden = !snapshot;
   find('#back').hidden = !snapshot;
+  diff.hidden = true;
+  editor.hidden = false;
   updateEditorState();
-  if (snapshot) status.textContent = 'Read-only snapshot · ' + view.id.slice(0, 7);
+  if (snapshot) {
+    find('#original').onclick = () => snapshotView(snapshot, false);
+    find('#compare').onclick = () => snapshotView(snapshot, true);
+    snapshotView(snapshot, true);
+    selected.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function snapshotView(snapshot, compare) {
+  find('#compare').setAttribute('aria-pressed', compare);
+  find('#original').setAttribute('aria-pressed', !compare);
+  editor.hidden = compare;
+  diff.hidden = !compare;
+  if (!compare) {
+    status.textContent = file + ' · Read-only · ' + snapshot.id.slice(0, 7);
+    return;
+  }
+
+  const rows = lineDiff(snapshot.tree[file], book.log[0].tree[file]);
+  const fragment = document.createDocumentFragment();
+  const signs = { same: ' ', remove: '-', add: '+' };
+  let added = 0, removed = 0;
+  for (const { type, text } of rows) {
+    const row = document.createElement('div');
+    row.className = type;
+    row.textContent = signs[type] + ' ' + text;
+    fragment.append(row);
+    if (type === 'add') added++;
+    if (type === 'remove') removed++;
+  }
+  diff.replaceChildren(fragment);
+  const first = diff.querySelector('.add, .remove');
+  diff.scrollTop = first ? first.offsetTop - parseFloat(getComputedStyle(diff).lineHeight) : 0;
+  if (!first) {
+    status.textContent = file + ' matches current/';
+    return;
+  }
+  const count = (type, text) => {
+    const label = document.createElement('b');
+    label.className = type;
+    label.textContent = text;
+    return label;
+  };
+  status.replaceChildren(file + ' vs current/ ', count('add', '+' + added), ' ', count('remove', '−' + removed));
 }
 
 function addSnapshot(snapshot) {
@@ -53,7 +103,6 @@ function addSnapshot(snapshot) {
   button.onclick = () => {
     saver.flush();
     show(snapshot);
-    button.scrollIntoView({ block: 'nearest' });
   };
   snapshots.prepend(button);
 }
@@ -110,7 +159,6 @@ find('#back').onclick = () => { show(); editor.focus(); };
 find('#history').onclick = () => {
   saver.flush();
   show(book.previous(file));
-  snapshots.querySelector('[aria-pressed=true]').scrollIntoView({ block: 'nearest' });
 };
 function reset() {
   saver?.cancel();
