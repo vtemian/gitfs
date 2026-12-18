@@ -1,6 +1,7 @@
 import { autosave, children, entry, notebook, parentOf, readPath, remap, treeRows, within } from './notebook.mjs';
 import { lineDiff } from './diff.mjs';
 import { autoMount, previewMount } from './mount.mjs';
+import { playSession } from './session.mjs';
 import { animateContours } from './contours.mjs';
 
 const demo = document.querySelector('#demo');
@@ -29,10 +30,11 @@ const currentBranch = document.querySelector('.to-current');
 const historyBranch = document.querySelector('.to-history');
 const versionCount = historyBranch.querySelector('small');
 const handoff = find('#handoff');
+const summary = find('#read-summary');
 const memoryFiles = find('#memory-files');
 const session = find('#session');
 const changes = find('#changes');
-let agent;
+let agent, stopSession;
 let requestedBranch;
 let book, file, saver, historyPath, confirmation;
 
@@ -121,6 +123,7 @@ function renderFiles() {
 }
 
 function show(snapshot, compare = true) {
+  stopSession?.();
   memoryFiles.replaceChildren();
   handoff.hidden = true;
   find('.panes').hidden = false;
@@ -590,10 +593,10 @@ function startSession() {
   openPath(notes[0]?.[0] ?? '');
   find('.panes').hidden = true;
   find('#prompt').hidden = true;
-  find('#read-summary').textContent = 'Agent ' + agent + ' read ' + notes.length + (notes.length === 1 ? ' file' : ' files');
   find('#revision').textContent = id.slice(0, 7);
   for (const [path, text] of notes) {
     const note = document.createElement('div');
+    note.className = 'pending';
     const link = document.createElement('button');
     link.textContent = 'current/' + path;
     link.title = 'Edit as Agent ' + agent;
@@ -610,10 +613,26 @@ function startSession() {
   }
   find('#session span').textContent = 'Edit as Agent ' + agent;
   session.removeAttribute('title');
-  changes.hidden = !notes.length || entry(book.previous(file).tree, file) === entry(book.log[0].tree, file);
-  changes.title = 'Compare ' + file + ' with its previous version';
   handoff.hidden = false;
   handoff.scrollTop = 0;
+  let active;
+  stopSession = playSession({
+    count: notes.length,
+    reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    onRead(index) {
+      active?.classList.remove('reading');
+      active = memoryFiles.children[index];
+      active.className = 'reading';
+      summary.textContent = 'Agent ' + agent + ' is reading · ' + (index + 1) + '/' + notes.length;
+      revealSelection(handoff, active.firstChild);
+    },
+    onFinish() {
+      active?.classList.remove('reading');
+      summary.textContent = 'Agent ' + agent + ' read ' + notes.length + (notes.length === 1 ? ' file' : ' files');
+      changes.hidden = !notes.length || entry(book.previous(file).tree, file) === entry(book.log[0].tree, file);
+      changes.title = 'Compare ' + file + ' with its previous version';
+    },
+  });
   handoff.focus({ preventScroll: true });
   demo.scrollIntoView({ block: 'nearest' });
 }
@@ -757,6 +776,7 @@ for (const button of [sunrise, camp]) {
 }
 
 find('#reset').onclick = () => {
+  stopSession?.();
   saver.cancel();
   clearTimeout(confirmation);
   memoryFiles.replaceChildren();

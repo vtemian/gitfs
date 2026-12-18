@@ -228,14 +228,23 @@
   text-align: left; overflow-wrap: anywhere; color: var(--green); font-size: .83rem;
   padding: .25rem .4rem; margin: -.25rem -.4rem .3rem; max-width: 100%; gap: .55rem;
 }
-#memory-files button::after { content: '↗' }
+#memory-files button::after { content: '✓' }
+#demo #memory-files .pending button { color: #919795 }
+#memory-files .pending button::after { content: none }
+#memory-files .pending pre { visibility: hidden }
+#demo #memory-files .reading button { color: #ffce87 }
+#memory-files .reading button::after {
+  content: ''; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor;
+}
+#memory-files button:is(:hover, :focus-visible)::after { content: '↗'; background: none; width: auto; height: auto }
 #memory-files pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; color: var(--text); font: inherit; line-height: 1.6 }
 #memory-files pre:empty::after { content: 'Empty file'; color: var(--muted) }
 @media (prefers-reduced-motion: no-preference) {
   #handoff .transfer path:first-of-type { animation: trace-route .75s linear 2 }
   #receiver { animation: open-files .3s .25s backwards }
-  #memory-files > div { animation: open-files .3s .35s backwards }
-  #memory-files > div + div { animation-delay: .5s }
+  #memory-files .reading pre { animation: open-files .35s ease-out backwards }
+  #memory-files .reading button::after { animation: reading .4s ease-in-out alternate 2 }
+  @keyframes reading { to { box-shadow: 0 0 0 .28rem #ffce8730 } }
 }
 .panes { display: grid; grid-template: minmax(0, 1fr) / clamp(11.6rem, 30%, 13rem) minmax(0, 1fr) }
 .tree { min-width: 0; padding: .6rem; border-right: var(--edge); display: flex; flex-direction: column; color: #c9ccce }
