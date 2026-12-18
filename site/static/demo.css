@@ -22,7 +22,7 @@
 #mount-folder .cover { transform-origin: 50% 85% }
 #mount-folder.drop-target .cover, .mounting .cover { transform: scaleY(.78) scaleX(1.05) }
 #mount-folder.drop-target span { background: #245738 }
-.terminal { position: relative; width: min(100%, 32rem); background: #141618; overflow: hidden }
+.terminal { --surface: #141618; position: relative; width: min(100%, 32rem); background: var(--surface); overflow: hidden }
 .terminal .titlebar { background: #212325 }
 .terminal .titlebar::after { content: ''; width: 1.98rem }
 .commands { padding: 1.4rem 1.6rem; font-size: 1rem; line-height: 2 }
@@ -30,8 +30,11 @@
 .commands code::before { content: '$ '; color: #a4aaa9 }
 .commands b { color: var(--green); font-weight: inherit }
 .commands em { color: #ffa47a; font-style: normal }
-.commands span { white-space: nowrap }
-.commands span::after { content: ''; display: inline-block; height: 1.1em; width: .5em; vertical-align: -.2em; background: var(--green) }
+.commands span { position: relative; display: inline-block; white-space: nowrap; text-indent: 0 }
+.commands span::after {
+  position: absolute; inset: 0 -.75ch 0 100%; border-block: .42em solid var(--surface); pointer-events: none;
+}
+.commands :where(code:last-child span:last-child)::after { content: ''; background: var(--green) }
 .run { display: flex; align-items: center; gap: 1rem; padding: 0 1.6rem 1.5rem; font: .85rem/1.5 system-ui, sans-serif; color: #b6bbbd }
 #run {
   display: flex; align-items: center; justify-content: center; gap: .45rem; border: 0; border-radius: .45rem;
@@ -46,7 +49,20 @@
     transform-origin: left; animation: countdown 3s linear;
   }
   @keyframes countdown { from { transform: scaleX(0) } }
-  .commands span::after { animation: blink 1.2s steps(2, jump-none) 4 }
+  /* Keep the complete commands selectable and reserve their wrapped height. */
+  .countdown .commands code:first-child span { --start: 0s; --type: .56s; --cursor: .8s }
+  .countdown .commands code + code { --start: .8s; --type: .98s; --cursor: 1.06s }
+  .countdown .commands code + code::before { animation: prompt var(--start) step-end }
+  .countdown .commands span + span { --start: 1.86s; --type: .78s; --cursor: 1.14s }
+  .countdown .commands span::after {
+    content: ''; background: var(--surface);
+    animation: type var(--type) steps(var(--chars)) var(--start) backwards,
+               cursor var(--cursor) var(--start);
+  }
+  @keyframes prompt { from { opacity: 0 } }
+  @keyframes type { from { left: 0 } to { left: 100% } }
+  @keyframes cursor { from, to { box-shadow: inset .75ch 0 var(--green) } }
+  #mount:not(.countdown, .mounting) .commands span::after { animation: blink 1.2s steps(2, jump-none) 4 }
   @keyframes blink { 50% { opacity: 0 } }
   #repo:hover { transform: translateY(-4px) rotate(-5deg) }
   #repo, #mount-folder .cover { transition: transform .18s }

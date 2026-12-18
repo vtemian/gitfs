@@ -476,6 +476,10 @@ const mount = document.querySelector('#mount');
 const run = mount.querySelector('#run');
 const repo = mount.querySelector('#repo');
 const folder = mount.querySelector('#mount-folder');
+const commands = mount.querySelector('.commands');
+for (const part of commands.querySelectorAll('span')) {
+  part.style.setProperty('--chars', part.textContent.length);
+}
 function stopCountdown() {
   cancelAutoMount();
   mount.classList.remove('countdown');
@@ -505,7 +509,7 @@ function mountDemo(event) {
 }
 run.onclick = mountDemo;
 run.onfocus = stopCountdown;
-mount.querySelector('.commands').onselectstart = stopCountdown;
+commands.onselectstart = stopCountdown;
 let draggingRepo = false;
 repo.ondragstart = event => {
   stopCountdown();
