@@ -6,6 +6,7 @@ const find = selector => demo.querySelector(selector);
 const files = demo.querySelectorAll('.file');
 const editor = find('#editor');
 const save = find('#save');
+const roll = find('#roll');
 const restore = find('#restore');
 const undo = find('#undo');
 const snapshots = find('#snapshots');
@@ -19,7 +20,7 @@ function updateEditorState() {
     button.toggleAttribute('data-dirty', saver.dirty && button.textContent === file);
   }
   save.disabled = !saver.dirty;
-  status.textContent = saver.dirty ? 'Saving…' : 'Edit the Markdown · Autosave on';
+  status.textContent = saver.dirty ? 'Saving…' : 'Edit or roll the dice · Autosave on';
 }
 
 function show(snapshot) {
@@ -40,6 +41,7 @@ function show(snapshot) {
   editor.value = view.tree[file];
   editor.scrollTop = 0;
   save.hidden = !!snapshot;
+  roll.hidden = !!snapshot;
   restore.hidden = !snapshot;
   find('#views').hidden = !snapshot;
   find('#back').hidden = !snapshot;
@@ -138,11 +140,37 @@ snapshots.onpointerdown = () => {
 
 function saved(head, message = 'Saved to history/') {
   updateEditorState();
+  snapshots.firstChild?.classList.remove('fresh');
   addSnapshot(head);
   snapshots.scrollTop = 0;
   snapshots.firstChild.className = 'fresh';
   status.textContent = message + ' · ' + head.id.slice(0, 7);
 }
+
+function drawDie(face) {
+  const dots = [];
+  if (face % 2) dots.push('12 12');
+  if (face > 1) dots.push('7 17', '17 7');
+  if (face > 3) dots.push('7 7', '17 17');
+  if (face === 6) dots.push('7 12', '17 12');
+  find('#roll path').setAttribute('d', dots.map(point => 'M' + point + 'h0').join(''));
+}
+
+roll.onclick = () => {
+  saver.flush();
+  const { head, face } = book.roll(file);
+  editor.value = head.tree[file];
+  editor.scrollTop = editor.scrollHeight;
+  saved(head);
+  drawDie(face);
+  if (matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+    find('#roll svg').animate([
+      { transform: 'rotate(-180deg) scale(.8)' },
+      { transform: 'rotate(8deg) scale(1.15)', offset: .78 },
+      { transform: 'rotate(-10deg)' },
+    ], { duration: 320, easing: 'ease-out' });
+  }
+};
 
 function restoreFile(snapshot, isUndo = false) {
   const previous = book.log[0];
@@ -182,6 +210,7 @@ find('#history').onclick = () => {
 };
 function reset() {
   saver?.cancel();
+  drawDie(5);
   book = notebook();
   saver = autosave(book, saved);
   file = 'notes.md';

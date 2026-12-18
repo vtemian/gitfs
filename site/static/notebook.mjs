@@ -1,3 +1,8 @@
+const examples = {
+  'notes.md': ['Watch for deer', 'Stop at the falls', 'Pack a picnic', 'Photograph the mist', 'Take the ridge trail', 'Swim in the lake'],
+  'gear.md': ['Folding map', 'Binoculars', 'Trail mix', 'Camera', 'Water bottle', 'Spare socks'],
+};
+
 // Each snapshot captures the saved Markdown of both files.
 export function notebook() {
   const first = {
@@ -11,6 +16,7 @@ Meet at **5:30 AM** by the lake.
 
 - Bring coffee
 - Take the ridge trail` };
+  const generated = new Set(Object.keys(latest));
   const ago = minutes => new Date(Date.now() - minutes * 60000);
   const log = [
     { id: '9c2f78b731', time: ago(12), tree: latest },
@@ -26,8 +32,21 @@ Meet at **5:30 AM** by the lake.
     restore(file, snapshot) {
       return this.save(file, snapshot.tree[file]);
     },
+    roll(file) {
+      const current = log[0].tree[file];
+      const choices = examples[file].filter(item => !current.endsWith('- ' + item));
+      const item = choices[Math.floor(Math.random() * choices.length)];
+      // Only replace the last line of a known example. Keep every manual edit.
+      let base = current;
+      if (generated.has(file)) base = current.slice(0, current.lastIndexOf('\n') + 1);
+      if (base && !base.endsWith('\n')) base += '\n';
+      const head = this.save(file, base + '- ' + item);
+      generated.add(file);
+      return { head, face: examples[file].indexOf(item) + 1 };
+    },
     save(file, text) {
       if (text === log[0].tree[file]) return;
+      generated.delete(file);
       const id = Array.from(crypto.getRandomValues(new Uint8Array(5)), b => b.toString(16).padStart(2, '0')).join('');
       const entry = { id, time: new Date(), tree: { ...log[0].tree, [file]: text } };
       log.unshift(entry);
