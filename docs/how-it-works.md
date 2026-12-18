@@ -18,7 +18,10 @@ To check what reached GitHub, close any files open for writing and run [`gitfs s
 `history/` lists the commits reachable from your local branch. Open a snapshot to see the entire tree at that commit, including files you later deleted.
 
 ```
-history/2026-01-15/12-33-26-b6758e0c38/memory.md
+history/
+└── 2026-01-15/
+    └── 12-33-26-b6758e0c38/
+        └── memory.md
 ```
 
 The date and time use the mounting machine’s time zone. In this example the commit ID starts with `b6758e0c38`. Snapshots are read-only. To restore a file, copy it back into `current/`.
