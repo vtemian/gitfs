@@ -4,7 +4,6 @@
   {"imports": {
     "/mount.mjs": "/mount.mjs?v={{ readFile "static/mount.mjs" | crypto.SHA256 }}",
     "/notebook.mjs": "/notebook.mjs?v={{ readFile "static/notebook.mjs" | crypto.SHA256 }}",
-    "/session.mjs": "/session.mjs?v={{ readFile "static/session.mjs" | crypto.SHA256 }}",
     "/contours.mjs": "/contours.mjs?v={{ readFile "static/contours.mjs" | crypto.SHA256 }}"
   }}
 </script>
@@ -219,7 +218,7 @@ memory
               <use id="receiver" href="#agent-B" x="68"/>
             </svg>
             <div>
-              <h2 id="read-summary" aria-live="polite" aria-atomic="true"></h2>
+              <h2 id="read-summary"></h2>
               <span>Commit <code id="revision"></code> · No chat history</span>
             </div>
           </div>
