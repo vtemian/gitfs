@@ -203,6 +203,19 @@ fn measure(pair: usize, binary: &str, hosts: &[(Host, PathBuf); 2], initial: &[S
 
 pub(crate) fn run(root: &Path, binary: &str, expected: &[String]) {
     env::set_var("INTERVAL", "300");
+    // A configured but unqueried mount keeps FUSE getxattr enabled without
+    // building an index. This separates protocol cost from dirty tracking.
+    let control = match env::var("WRITABLE_CONTROL").as_deref() {
+        Err(env::VarError::NotPresent) | Ok("off") => "",
+        Ok("cold") => OPT,
+        _ => panic!("WRITABLE_CONTROL must be off or cold"),
+    };
+    // Count requests in a separate run. Debug logging changes the timings.
+    let debug = if env::var("WRITABLE_TRACE").as_deref() == Ok("1") {
+        ",debug=true"
+    } else {
+        ""
+    };
     println!(
         "pair,round,case,off_first,off_ns,on_ns,first_ns,repeat_ns,uncached_ns,\
               off_cpu_ns,on_cpu_ns,first_cpu_ns,uncached_cpu_ns,cold_ns,cold_cpu_ns"
@@ -210,13 +223,14 @@ pub(crate) fn run(root: &Path, binary: &str, expected: &[String]) {
     let pairs = env::var("WRITABLE_PAIRS").map_or(12, |s| s.parse::<usize>().unwrap());
     assert!(pairs > 0);
     for pair in 1..=pairs {
-        let mut order = [("", "plain"), (OPT, "indexed")];
+        let mut order = [(control, "plain"), (OPT, "indexed")];
         if pair % 2 == 0 {
             order.reverse();
         }
         let mut hosts = order.map(|(opts, name)| {
             let repo = remote(root, &format!("write-{pair}-{name}"));
-            let host = Host::start_with(&repo, name, Some(binary), false, opts);
+            let host =
+                Host::start_with(&repo, name, Some(binary), false, &format!("{opts}{debug}"));
             (host, repo)
         });
         if pair % 2 == 0 {
