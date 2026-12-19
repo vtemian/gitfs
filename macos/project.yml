@@ -6,7 +6,6 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     GENERATE_INFOPLIST_FILE: YES
-    MARKETING_VERSION: "2.5.0"
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_HARDENED_RUNTIME: YES
     CODE_SIGN_STYLE: Automatic
@@ -22,6 +21,20 @@ targets:
     dependencies:
       - target: GitFSModule
         embed: true
+    postBuildScripts:
+      - name: Embed GitFS CLI
+        inputFiles:
+          - "$(GITFS_CLI)"
+        outputFiles:
+          - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/gitfs"
+        script: |
+          set -eu
+          helper="$SCRIPT_OUTPUT_FILE_0"
+          mkdir -p "$(dirname "$helper")"
+          install -m 755 "$SCRIPT_INPUT_FILE_0" "$helper"
+          if [ "$CODE_SIGNING_ALLOWED" = YES ]; then
+              codesign --force --options runtime --sign "$EXPANDED_CODE_SIGN_IDENTITY" "$helper"
+          fi
     scheme: {}
   GitFSModule:
     type: extensionkit-extension

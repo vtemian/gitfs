@@ -6,6 +6,13 @@ CARGO_TARGET_DIR ?= target
 all:
 	$(CARGO) build --release --locked
 
+.PHONY: macos-app macos-app-unsigned
+macos-app:
+	CARGO="$(CARGO)" CARGO_TARGET_DIR="$(CARGO_TARGET_DIR)" ./script/build-macos
+
+macos-app-unsigned:
+	CARGO="$(CARGO)" CARGO_TARGET_DIR="$(CARGO_TARGET_DIR)" ./script/build-macos --unsigned
+
 install: all
 	install -d "$(DESTDIR)$(PREFIX)/bin"
 	install -m 0755 "$(CARGO_TARGET_DIR)/release/gitfs" "$(DESTDIR)$(PREFIX)/bin/gitfs"

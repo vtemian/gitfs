@@ -3,13 +3,14 @@ name = "gitfs"
 version = "2.5.0"
 edition = "2024"
 rust-version = "1.91"
-description = "Mount a writable Git branch and browse read-only snapshots over FUSE"
+description = "Mount a writable Git branch and browse read-only snapshots with FUSE 3 or FSKit"
 license = "Apache-2.0"
 repository = "https://github.com/vtemian/gitfs"
 include = [
     "/src/**/*.rs", "/tests/mount.rs", "/tests/mount/*.rs", "/Cargo.lock",
     "/LICENSE", "/AUTHORS", "/README.md", "/docs/*.md", "/CONTRIBUTING.md",
-    "/Makefile", "/script/test-github-bastion", "/Vagrantfile", "/Dockerfile.test", "/.dockerignore",
+    "/macos/**/*.swift", "/macos/**/*.plist", "/macos/**/*.entitlements", "/macos/project.yml",
+    "/script/build-macos", "/Makefile", "/script/test-github-bastion", "/Vagrantfile", "/Dockerfile.test", "/.dockerignore",
 ]
 
 [features]
