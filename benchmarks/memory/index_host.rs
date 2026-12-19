@@ -10,8 +10,11 @@ mod config;
 mod diagnostic;
 #[path = "src/lfs.rs"]
 mod lfs;
-#[path = "src/search.rs"]
-mod search;
+#[path = "src"]
+mod sources {
+    pub mod search;
+}
+pub use sources::search;
 
 mod fs {
     pub fn errno(code: i32) -> std::io::Error {
@@ -45,11 +48,10 @@ fn serve(mut stream: UnixStream, index: &Mutex<Option<Index>>) -> anyhow::Result
         stream.read_exact(query)?;
         let reply = {
             let mut slot = index.lock().unwrap();
-            if let Some(active) = slot.as_mut()
-                && active.pending()
-                && !active.refresh(&dir, true)
+            if let Some(mut active) = slot.take_if(|index| index.pending())
+                && active.refresh(&dir, true)?
             {
-                *slot = None;
+                *slot = Some(active);
             }
             if slot.is_none() {
                 *slot = Some(Index::build(&dir, true, None)?);

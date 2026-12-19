@@ -9,8 +9,11 @@ mod config;
 mod diagnostic;
 #[path = "src/lfs.rs"]
 mod lfs;
-#[path = "src/search.rs"]
-mod search;
+#[path = "src"]
+mod sources {
+    pub mod search;
+}
+pub use sources::search;
 
 mod fs {
     pub fn errno(code: i32) -> std::io::Error {
