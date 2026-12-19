@@ -1,0 +1,154 @@
+//! A security-scoped FSPathURLResource gives the sandboxed extension access
+//! to one disposable directory, never to the checkout or Git credentials.
+use super::operations::Request;
+use crate::worker::{self, Shared};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde_json::json;
+use std::{
+    fs::{self, OpenOptions},
+    io::{self, Read, Write},
+    net::{Ipv4Addr, TcpListener, TcpStream},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    time::Duration,
+};
+
+pub(super) struct Endpoint {
+    pub directory: tempfile::TempDir,
+    listener: TcpListener,
+    key: [u8; 64],
+}
+
+impl Endpoint {
+    pub fn bind() -> io::Result<Self> {
+        let directory = tempfile::Builder::new()
+            .prefix("gitfs-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in("/private/tmp")?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        listener.set_nonblocking(true)?;
+        let mut key = [0; 64];
+        // Darwin fills the supplied writable buffer with random bytes.
+        unsafe { libc::arc4random_buf(key.as_mut_ptr().cast(), key.len()) };
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(directory.path().join("session"))?;
+        let session = json!({"port": listener.local_addr()?.port(), "key": STANDARD.encode(key)});
+        file.write_all(session.to_string().as_bytes())?;
+        Ok(Self {
+            directory,
+            listener,
+            key,
+        })
+    }
+
+    pub fn accept(&self) -> io::Result<Option<TcpStream>> {
+        let (mut client, _) = match self.listener.accept() {
+            Ok(pair) => pair,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        client.set_nonblocking(false)?;
+        client.set_nodelay(true)?;
+        client.set_read_timeout(Some(Duration::from_secs(2)))?;
+        let mut proof = [0; 32];
+        if client.read_exact(&mut proof).is_err() || proof != self.key[..32] {
+            return Ok(None);
+        }
+        client.set_read_timeout(None)?;
+        client.write_all(&self.key[32..])?;
+        fs::remove_file(self.directory.path().join("session"))?;
+        Ok(Some(client))
+    }
+}
+
+// One outstanding request. A zero-length frame means orderly teardown.
+// A lost connection is an error so that the checkout stays recoverable.
+pub(super) fn serve(mut client: TcpStream, state: &Shared) -> io::Result<()> {
+    loop {
+        let mut prefix = [0; 4];
+        client.read_exact(&mut prefix)?;
+        let size = u32::from_be_bytes(prefix) as usize;
+        if size == 0 {
+            return Ok(());
+        }
+        if size > 2 * 1024 * 1024 {
+            return Err(io::Error::from_raw_os_error(libc::EMSGSIZE));
+        }
+        let mut frame = vec![0; size];
+        client.read_exact(&mut frame)?;
+        let request: Request = serde_json::from_slice(&frame)?;
+        let result = worker::request(state, |fs| request.run(fs));
+        let reply = match result {
+            Ok(value) => json!({"value":value}),
+            Err(err) => json!({"error":err.raw_os_error().unwrap_or(libc::EIO)}),
+        };
+        let mut bytes = serde_json::to_vec(&reply)?;
+        if bytes.len() > 16 * 1024 * 1024 {
+            bytes = serde_json::to_vec(&json!({"error":libc::EOVERFLOW}))?;
+        }
+        client.write_all(&(bytes.len() as u32).to_be_bytes())?;
+        client.write_all(&bytes)?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::fixture;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn one_time_session_rejects_strangers_and_bounds_frames() {
+        let endpoint = Endpoint::bind().unwrap();
+        let dir = endpoint.directory.path();
+        assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o077, 0);
+        let addr = endpoint.listener.local_addr().unwrap();
+        TcpStream::connect(addr)
+            .unwrap()
+            .write_all(&[0; 32])
+            .unwrap();
+        assert!(endpoint.accept().unwrap().is_none());
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.write_all(&endpoint.key[..32]).unwrap();
+        let connection = endpoint.accept().unwrap().unwrap();
+        assert!(!dir.join("session").exists());
+        let mut proof = [0; 32];
+        client.read_exact(&mut proof).unwrap();
+        assert_eq!(proof, endpoint.key[32..]);
+        client.write_all(&u32::MAX.to_be_bytes()).unwrap();
+        let f = fixture("");
+        let state = Arc::new(Mutex::new(f.fs));
+        assert_eq!(
+            serve(connection, &state).unwrap_err().raw_os_error(),
+            Some(libc::EMSGSIZE)
+        );
+    }
+
+    #[test]
+    #[ignore = "requires the Swift client test executable"]
+    fn swift_client() {
+        let f = fixture("");
+        let state = Arc::new(Mutex::new(f.fs));
+        let endpoint = Endpoint::bind().unwrap();
+        let mut child = std::process::Command::new(std::env::var_os("GITFS_SWIFT_TEST").unwrap())
+            .arg(endpoint.directory.path())
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        let connection = loop {
+            if let Some(client) = endpoint.accept().unwrap() {
+                break client;
+            }
+            assert!(child.try_wait().unwrap().is_none() && start.elapsed().as_secs() < 15);
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        connection
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        serve(connection, &state).unwrap();
+        assert!(child.wait().unwrap().success());
+        state.lock().unwrap().commit().unwrap();
+    }
+}
