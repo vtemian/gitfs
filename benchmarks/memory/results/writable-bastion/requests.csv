@@ -1,0 +1,7 @@
+storage,reference,mount,create,open,write,rename,getxattr,security_capability,search,other_getxattr,first_capability_errno
+ext4,off,plain,21,2583,2604,21,1,1,0,0,38
+ext4,off,indexed,21,2583,2604,21,6218,5187,1031,0,61
+tmpfs,off,plain,21,2583,2604,21,1,1,0,0,38
+tmpfs,off,indexed,21,2583,2604,21,6218,5187,1031,0,61
+tmpfs,cold,plain,21,2583,2604,21,5187,5187,0,0,61
+tmpfs,cold,indexed,21,2583,2604,21,6218,5187,1031,0,61
