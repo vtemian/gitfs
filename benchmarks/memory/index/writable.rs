@@ -3,20 +3,11 @@
 use super::*;
 use std::ffi::{c_long, CString};
 
-const ERANGE: i32 = 34;
-const MAX_RESULT: usize = 65536;
+include!("../search_reader.rs");
 extern "C" {
     fn clock_getcpuclockid(pid: i32, clock: *mut i32) -> i32;
     fn clock_gettime(clock: i32, time: *mut Timespec) -> i32;
-    fn fgetxattr(
-        fd: i32,
-        name: *const std::ffi::c_char,
-        value: *mut std::ffi::c_void,
-        size: usize,
-    ) -> isize;
 }
-#[path = "../../../src/search/reader.rs"]
-mod reader;
 
 // Linux process clock. Sample all daemon threads, excluding the client,
 // outside the elapsed time measurements.
