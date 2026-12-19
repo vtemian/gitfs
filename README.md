@@ -5,6 +5,7 @@
 <p align="center">Mount a Git branch as a directory. Save a file and GitFS commits and pushes it.</p>
 
 <p align="center">
+  <a href="https://gitfs.md">gitfs.md</a> ·
   <a href="#install">Install</a> ·
   <a href="#try-it-on-the-linux-kernel">Linux kernel example</a> ·
   <a href="#releases">Releases</a> ·
