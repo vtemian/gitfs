@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 10
     environment:
       name: gitfs-pages
-      url: https://gitfs.pages.dev/
+      url: https://gitfs.md/
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -60,4 +60,15 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           : "${CLOUDFLARE_API_TOKEN:?Missing gitfs-pages deployment token}"
-          wrangler pages deploy build/site --project-name gitfs --branch main --commit-hash "$GITHUB_SHA"
+          wrangler pages deploy build/site --project-name gitfs-md --branch main --commit-hash "$GITHUB_SHA"
+      - name: Verify the production Pages build
+        run: |
+          for _ in {1..12}; do
+            if curl -fsS --max-time 10 https://gitfs-md.pages.dev/ -o "$RUNNER_TEMP/live.html" &&
+               cmp -s build/site/index.html "$RUNNER_TEMP/live.html"; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Cloudflare Pages did not serve the expected homepage"
+          exit 1

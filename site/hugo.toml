@@ -1,6 +1,6 @@
 # From the repository root, run `hugo server -s site` to preview or
 # `hugo -s site --panicOnWarning` to write the static site to build/site.
-baseURL = "https://gitfs.pages.dev/"
+baseURL = "https://gitfs.md/"
 title = "GitFS"
 publishDir = "../build/site"
 noBuildLock = true

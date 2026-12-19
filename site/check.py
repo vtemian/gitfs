@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree
 
-ORIGIN = "https://gitfs.pages.dev"
+ORIGIN = "https://gitfs.md"
 
 
 class Page(HTMLParser):
