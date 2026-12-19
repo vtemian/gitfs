@@ -254,19 +254,17 @@ impl Filesystem {
                 probes.clear();
             }
         }
-        let result = repository::integrate(
-            &self.repo,
-            &self.config,
-            upstream,
-            changed.as_deref_mut().map(|paths| &mut paths.current),
-        );
-        // Queries run under this same lock. Discard the index on a failed
-        // checkout or when we have no reliable list of affected paths.
+        // A warm search index needs the checkout diff even when the OS has
+        // no kernel cache notifier. Share the path set when both need it.
+        let mut local = std::collections::HashSet::new();
+        let mut paths = changed
+            .as_deref_mut()
+            .map(|changes| &mut changes.current)
+            .or(self.index.as_ref().map(|_| &mut local));
+        let result =
+            repository::integrate(&self.repo, &self.config, upstream, paths.as_deref_mut());
         if let (Some(index), Some(dir)) = (&mut self.index, &self.config.search_index)
-            && (result.is_err()
-                || changed
-                    .as_deref()
-                    .is_none_or(|paths| !index.invalidate(dir, &paths.current)))
+            && (result.is_err() || paths.is_none_or(|paths| !index.invalidate(dir, paths)))
         {
             self.index = None;
         }
@@ -1035,4 +1033,21 @@ impl Filesystem {
         )?;
         Ok(())
     }
+}
+
+#[test]
+fn search_keeps_warm_index_across_checkouts_without_a_notifier() {
+    let mut f = crate::tests::fixture("ro,search_index=.");
+    let fs = &mut f.fs;
+    let dir = Path::new("/current");
+    let remote = Repository::open(&fs.config.remote).unwrap();
+    assert_eq!(fs.search(dir, 0, "original").unwrap(), br#"["file"]"#);
+    let tip = repository::fetch(&fs.repo, &fs.config).unwrap();
+    fs.integrate(tip).unwrap();
+    assert!(!fs.index.as_ref().unwrap().pending());
+    crate::tests::upstream(&remote, &[("file", None), ("new", Some(b"original"))]);
+    let tip = repository::fetch(&fs.repo, &fs.config).unwrap();
+    fs.integrate(tip).unwrap();
+    assert!(fs.index.as_ref().unwrap().pending());
+    assert_eq!(fs.search(dir, 0, "original").unwrap(), br#"["new"]"#);
 }
