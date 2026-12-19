@@ -150,12 +150,16 @@ mod tests {
     }
 
     fn run_client(options: &str) {
-        let f = fixture(options);
+        let f = fixture(&format!("{options},search_index=."));
         let cfg = f.fs.config.clone();
+        // Give the CLI a mount path to resolve. All file I/O goes through Swift.
+        let current = cfg.mount.join("current");
+        std::fs::create_dir(&current).unwrap();
         assert!(!super::super::background(&cfg).unwrap());
         let endpoint = Endpoint::bind().unwrap();
         let mut child = std::process::Command::new(std::env::var_os("GITFS_SWIFT_TEST").unwrap())
             .arg(endpoint.directory.path())
+            .arg(current)
             .stdin(std::process::Stdio::null())
             .spawn()
             .unwrap();

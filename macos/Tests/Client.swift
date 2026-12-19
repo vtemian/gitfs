@@ -3,6 +3,20 @@ import FSKit
 
 @main
 struct ClientTest {
+    static func checkSearch(_ query: String, _ expected: [String]) throws {
+        let cli = Process()
+        cli.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["GITFS_TEST_CLI"]!)
+        cli.arguments = ["search", CommandLine.arguments[2], query]
+        let pipe = Pipe()
+        cli.standardOutput = pipe
+        try cli.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        cli.waitUntilExit()
+        precondition(cli.terminationStatus == 0)
+        let names = try JSONDecoder().decode([String].self, from: data)
+        precondition(names == expected)
+    }
+
     static func snapshots(_ channel: Channel) throws -> Set<Data> {
         let root = Data("/history".utf8)
         let days: [Data] = try channel.call("list", ["path": root])
@@ -54,16 +68,20 @@ struct ClientTest {
         precondition(volume.volumeStatistics.totalBlocks > 0)
         let (dir, _) = try await volume.lookupItem(named: FSFileName(string: "current"), inDirectory: volume.root)
         let name = FSFileName(string: "notes.md")
+        try checkSearch("hello", [])
         let attrs = FSItem.SetAttributesRequest()
         attrs.mode = 0o644
         let (file, _) = try await volume.createItem(named: name, type: .file, inDirectory: dir, attributes: attrs)
         try await volume.openItem(file, modes: [.write])
         let count = try await volume.write(contents: Data("hello".utf8), to: file, at: 0)
         precondition(count == 5)
+        try checkSearch("hello", ["notes.md"])
         let truncate = FSItem.SetAttributesRequest()
         truncate.size = 3
         let result = try await volume.setAttributes(truncate, on: file)
         precondition(result.size == 3 && truncate.consumedAttributes.contains(.size))
+        try checkSearch("hello", [])
+        try checkSearch("hel", ["notes.md"])
         try await volume.closeItem(file, modes: [])
         let moved = FSFileName(string: "memory.md")
         _ = try await volume.renameItem(file, inDirectory: dir, named: name, to: moved, inDirectory: dir, overItem: nil)
@@ -71,12 +89,14 @@ struct ClientTest {
         precondition(file === same)
         let alias = FSFileName(string: "alias.md")
         _ = try await volume.createLink(to: file, named: alias, inDirectory: dir)
+        try checkSearch("hel", ["alias.md", "memory.md"])
         let (linked, _) = try await volume.lookupItem(named: alias, inDirectory: dir)
         let info = try await volume.attributes(FSItem.GetAttributesRequest(), of: linked)
         precondition(info.fileID == result.fileID && info.linkCount == 2)
         try await volume.removeItem(linked, named: alias, fromDirectory: dir)
         try await volume.openItem(file, modes: [.read, .write])
         try await volume.removeItem(file, named: moved, fromDirectory: dir)
+        try checkSearch("hel", [])
         try await volume.closeItem(file, modes: [.read])
         let detached = try await volume.attributes(FSItem.GetAttributesRequest(), of: file)
         precondition(detached.size == 3 && detached.linkCount == 0)

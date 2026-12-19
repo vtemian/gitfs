@@ -1027,6 +1027,42 @@ fn automatic_cache_reuses_the_same_checkout_across_mounts() {
 
 #[test]
 #[ignore = "requires permission to mount GitFS"]
+fn writable_search_sees_local_changes_before_and_after_sync() {
+    use std::io::Write;
+    let project = seeded_project();
+    let mut m = Mounted::start_with_options(&project, &["-o", "search_index=.,merge_timeout=60"]);
+    let dir = m.mount.join("current");
+    let seed = dir.join("seed");
+    m.until(|| seed.is_file());
+    let search = |q: &str| {
+        let out = Command::new(BIN)
+            .arg("search")
+            .arg(&dir)
+            .arg(q)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<Vec<String>>(&out.stdout).unwrap()
+    };
+    assert_eq!(search("before"), ["seed"]);
+    assert!(search("decision").is_empty());
+    let draft = dir.join("draft");
+    let mut writer = fs::File::create(&draft).unwrap();
+    writer.write_all(b"new decision").unwrap();
+    assert_eq!(search("decision"), ["draft"]);
+    drop(writer);
+    fs::rename(draft, &seed).unwrap();
+    assert!(search("before").is_empty());
+    assert_eq!(search("decision"), ["seed"]);
+    control(&project, &["sync", "--wait"], true);
+    assert_eq!(search("decision"), ["seed"]);
+    fs::remove_file(seed).unwrap();
+    assert!(search("decision").is_empty());
+    m.finish();
+}
+
+#[test]
+#[ignore = "requires permission to mount GitFS"]
 fn search_tracks_peer_changes_through_a_read_only_mount() {
     let project = seeded_project();
     let dir = project.peer.join("notes");
