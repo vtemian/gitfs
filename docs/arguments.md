@@ -23,7 +23,7 @@ Separate options with commas or repeat `-o`. Later values override earlier ones.
 | `cache` | false | Reuse a private checkout per remote, branch and depth. Mutually exclusive with `repo_path` |
 | `cache_dir` | Unset | Enables caching in a dedicated directory owned by the mounting user with mode 0700. Conflicts with `cache=false` and `repo_path` |
 | `repo_path` | Temporary | Dedicated checkout. Initially empty or absent. Explicit paths persist and can be reused after a clean shutdown |
-| `search_index` | Off | [Index one directory for agent search](#agent-search) on read-only mounts |
+| `search_index` | Off | [Index one directory for agent search](#agent-search) on writable or read-only mounts |
 | `singlethread` | Off | Linux flag to serve one FUSE request at a time for a dedicated reader |
 | `current_path` | `current` | Writable directory name. Use `/` to put the working tree at the mount root |
 | `history_path` | `history` | Read-only directory name. This name is reserved at the root, including in root mode |
@@ -100,16 +100,18 @@ If a read returns `ESTALE`, reopen the file. A failed inode notification disable
 
 ## Agent search
 
-On Linux and macOS, mount with `ro` and set `search_index` to one directory relative to `current/`. Use `.` for the root of the working tree. This example indexes text files directly under `memory/archive` in a local repository.
+On Linux and macOS, set `search_index` to one directory relative to `current/`. Use `.` for the root of the working tree. This example gives an agent a writable mount and indexes text files directly under `memory/archive` in a local repository. Add `ro` for a read-only mount.
 
 ```sh
 mkdir notes
 gitfs /srv/memory.git notes \
-  -o ro,allow_root=false,search_index=memory/archive
+  -o allow_root=false,search_index=memory/archive
 gitfs search notes/current/memory/archive "escalate to payments"
 ```
 
-The result is a sorted JSON array of matching filenames, or `[]`. Matches are literal and case-sensitive. Read the files through the mount. A checkout can change a file between search and read.
+The result is a sorted JSON array of matching filenames, or `[]`. Matches are literal and case-sensitive. Read the files through the mount. A write or checkout can change a file between search and read.
+
+Write through `current/`. The next query sees writes that have reached GitFS, even while the file is open and before GitFS commits or pushes. For a note that should appear all at once, write a temporary file outside the indexed directory on the same mount and rename it into place.
 
 Use `--` before a query beginning with a dash. For repeated searches send one UTF-8 query per line. The client flushes each answer and stops on an invalid query. Close the client before unmounting or replacing the indexed directory.
 
@@ -133,5 +135,5 @@ names = json.loads(os.getxattr("notes/current/memory/archive", "user.gitfs.searc
 - **Linux access** is limited to root and the UID that owns the mounted files. `allow_other` can expose ordinary files to other local users. Queries may appear in traces.
 - **Files** must be regular, owner-readable UTF-8 text with UTF-8 names. Subdirectories, symlinks, NUL-containing files, GitFS metadata and active LFS pointers are excluded.
 - **Limits** are 1–237 bytes per query, 64 KiB per answer, 4,096 directory entries including skipped items, and 8 MiB of file contents including binary data. Excess input or output fails the query.
-- **Indexing** starts on the first query under the filesystem lock. GitFS keeps the index and up to four answers in memory. A checkout affecting the directory clears the answers. The next query refreshes the index.
+- **Indexing** starts on the first query. GitFS keeps the index and up to four answers in memory. The next query after local edits or a Git checkout refreshes changed entries. Replacing the indexed directory triggers a rebuild.
 - **`singlethread`** can help a dedicated Linux reader. On a shared mount, one slow read or LFS transfer would block other requests. See the [Linux search benchmarks](../benchmarks/memory/index.md).

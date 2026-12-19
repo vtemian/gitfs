@@ -54,6 +54,8 @@ The [local control socket](../src/control.rs) lets the mounting user request sta
 
 ## Indexed search
 
-Both platforms use the same [Rust index](../src/search.rs) for [agent search](arguments.md#agent-search). GitFS builds it on the first query and caches up to four answers. Checkout and search share a lock so each answer reflects a single version of the directory.
+Both platforms use the same [Rust index](../src/search.rs) for [agent search](arguments.md#agent-search) on writable and read-only mounts. GitFS builds it on the first query and caches up to four answers. Writes, checkout and search share a lock.
+
+GitFS tracks writes by file identity so an edit through a hard link updates every indexed name. It tracks creates, deletes and both sides of a rename by path. Git checkouts supply the changed paths from the tree diff. The next query combines repeated edits and updates the search data for the affected files. On macOS, GitFS also checks directory entries after name changes to resolve differences in case or Unicode spelling.
 
 Linux delivers queries through a directory extended attribute. macOS uses the private control socket and checks the caller’s user ID. The Swift extension holds no copy of the index.

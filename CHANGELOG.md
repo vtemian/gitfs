@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
-- Enable [indexed search](docs/arguments.md#agent-search) on read-only macOS mounts. Linux and macOS share the Rust index, including support for `gitfs search --stdin`.
+- Enable [indexed search](docs/arguments.md#agent-search) on macOS and on writable Linux mounts. The shared Rust index updates incrementally after local edits and Git checkouts. Both platforms support `gitfs search --stdin`.
 - **Breaking change on macOS.** Use the [GitFS.app FSKit extension](docs/usage.md#macos) on macOS 26 or later. The standalone Rust executable needs the enabled extension. Remove positive `metadata_timeout` values and `allow_other` from macOS mount options.
 - Fix intermittent Linux shutdown aborts when libfuse cancels a blocked read during unmount.
 
