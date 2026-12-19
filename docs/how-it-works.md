@@ -58,4 +58,6 @@ Both platforms use the same [Rust index](../src/search.rs) for [agent search](ar
 
 GitFS tracks writes by file identity so an edit through a hard link updates every indexed name. It tracks creates, deletes and both sides of a rename by path. Git checkouts supply the changed paths from the tree diff. The next query combines repeated edits and updates the search data for the affected files. On macOS, GitFS also checks directory entries after name changes to resolve differences in case or Unicode spelling.
 
-Linux delivers queries through a directory extended attribute. macOS uses the private control socket and checks the caller’s user ID. The Swift extension holds no copy of the index.
+On Linux, writable mounts use a directory ioctl by default. This lets the kernel stop forwarding repeated `security.capability` requests after the first unsupported attribute read. Read-only mounts and writable mounts with [`search_transport=xattr`](arguments.md#agent-search) serve queries through a directory extended attribute.
+
+macOS uses the private control socket and checks the caller’s user ID. The Swift extension holds no copy of the index.

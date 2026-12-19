@@ -1,6 +1,6 @@
 # Writable search on Bastion
 
-The [follow-up comparison](writable-capability.md) measures the Linux change that answers `security.capability` probes before resolving the file path.
+These results use xattr search. The [follow-up comparison](writable-capability.md) measures the Linux change that answers `security.capability` probes before resolving the file path. The [current writable default](writable-ioctl.md) uses ioctl to avoid recurring probes.
 
 On native Linux, enabling search added a median **55 µs per 1 KiB save on ext4** and **25 µs on tmpfs** in the quieter runs. The first direct search after the save took **89 µs on ext4** and **42 µs on tmpfs**, including the incremental refresh. The ext4 write difference was small relative to an 8.35 ms baseline and varied with write order.
 

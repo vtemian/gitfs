@@ -59,6 +59,8 @@ Each trial wrote identical data through two writable mounts of the same build. O
 
 ## Reproduce
 
+These runs used xattr search. With the current harness and a current GitFS build, set `WRITABLE_TRANSPORT=xattr` alongside `WRITABLE_PAIRS` to repeat that mode. Leave it unset for the original binaries, which predate the transport option. See the [writable ioctl comparison](writable-ioctl.md) for the current default.
+
 Use a disposable Linux environment with root, a working `/dev/fuse`, permission to create private mount and network namespaces, and the [build dependencies](../../docs/usage.md). Run from the repository root outside `/tmp`. Choose an allowed CPU for `taskset`. The overlay command uses the environment's normal `/tmp` backing store.
 
 ```sh

@@ -2,16 +2,16 @@
 
 On Bastion, switching indexed search to `ioctl` removed **5,187 capability probes in 2,604 writes**. A 1 KiB save on tmpfs took **20.37 µs less** in the paired comparison. On ext4, GitFS used less CPU in all four pairs, but only two pairs saved time on individual writes.
 
-Use this option on a writable Linux mount when all search clients support it.
+Current builds use `ioctl` by default on writable Linux mounts with `search_index`.
 
 ```sh
 mkdir notes
 gitfs /srv/memory.git notes \
-  -o allow_root=false,search_index=memory/archive,search_transport=ioctl
+  -o allow_root=false,search_index=memory/archive
 gitfs search notes/current/memory/archive "escalate to payments"
 ```
 
-GitFS keeps [`xattr` as the default](../../docs/arguments.md#agent-search) for Python `os.getxattr`, older clients and sandboxes that block directory ioctls. The updated CLI also detects `ioctl` in `--stdin` mode. Both transports use the same incremental index.
+For Python `os.getxattr`, older clients or sandboxes that block directory ioctls, add [`search_transport=xattr`](../../docs/arguments.md#agent-search). Read-only Linux mounts still use `xattr`. The updated CLI detects both transports, including in `--stdin` mode. Both use the same incremental index.
 
 ## What crossed the FUSE boundary
 
@@ -87,6 +87,8 @@ python3 "$lab/index/writable.py" "$data"/*-{tmpfs,pin}.csv
 ```
 
 The `off` fields refer to the control, including the indexed xattr control in `pair-*`. The `on` and search fields refer to the command-line binary. The summary pools `rewrite`, `stdin` and `single` as `one_save`. Divide `batch100` differences by 100 for per-note times.
+
+When comparing two current builds, the baseline binary uses its own default. Set `WRITABLE_TRANSPORT=xattr` to test the compatibility mode on the command-line binary. With ioctl as the baseline, a positive delta means ioctl was faster.
 
 ### Check the kernel requests
 
