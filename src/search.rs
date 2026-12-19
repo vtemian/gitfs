@@ -3,7 +3,8 @@
 use crate::{fs::errno, lfs::Pointer};
 use anyhow::{Context, Result, ensure};
 use std::{
-    collections::{BTreeSet, HashSet, VecDeque},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
+    ffi::{OsStr, OsString},
     io::{self, BufRead, Read, Write},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -107,9 +108,14 @@ pub fn client(dir: &Path, query: Option<&str>) -> Result<()> {
 // Hash collisions only add candidates. Always verify the exact substring.
 #[derive(Default)]
 pub struct Index {
-    files: Vec<Document>,
+    // Stable slots keep an insertion or deletion from moving other files'
+    // trigram bits. Skipped entries still count towards the directory limit.
+    slots: HashMap<OsString, usize>,
+    files: Vec<Option<Document>>,
+    free: Vec<usize>,
     masks: Vec<Box<[u64]>>,
-    dirty: BTreeSet<usize>,
+    dirty: BTreeSet<OsString>,
+    overlay: Option<String>,
     remaining: usize,
     answers: VecDeque<(String, Vec<u8>)>,
 }
@@ -117,13 +123,14 @@ pub struct Index {
 struct Document {
     name: String,
     text: String,
-    // Membership changes rebuild the index. Only names requiring JSON
-    // escaping need a separately encoded copy across content refreshes.
+    // Charge binary data and LFS pointers even though they have no hits.
+    bytes: usize,
+    // Escape only names that need it.
     escaped: Option<Box<str>>,
 }
 
 impl Document {
-    fn new(name: String, text: String) -> io::Result<Self> {
+    fn new(name: String, text: String, bytes: usize) -> io::Result<Self> {
         let escaped = if name.bytes().any(|b| matches!(b, 0..=31 | b'"' | b'\\')) {
             Some(serde_json::to_string(&name)?.into_boxed_str())
         } else {
@@ -132,6 +139,7 @@ impl Document {
         Ok(Self {
             name,
             text,
+            bytes,
             escaped,
         })
     }
@@ -154,24 +162,32 @@ fn grams(text: &str) -> impl DoubleEndedIterator<Item = usize> + '_ {
     })
 }
 
-fn read_text(path: &Path, lfs: bool, remaining: &mut usize) -> io::Result<Option<String>> {
+fn read_document(
+    path: &Path,
+    name: &str,
+    lfs: bool,
+    remaining: &mut usize,
+) -> io::Result<Document> {
     let file = crate::lfs::open_regular(path)?;
     let meta = file.metadata()?;
     if meta.permissions().mode() & 0o400 == 0 {
-        return Ok(None);
+        return Err(errno(libc::EACCES));
     }
     if meta.len() > *remaining as u64 {
         return Err(errno(libc::EFBIG));
     }
     let mut data = Vec::with_capacity(meta.len() as usize);
     file.take(*remaining as u64 + 1).read_to_end(&mut data)?;
+    let bytes = data.len();
     *remaining = remaining
-        .checked_sub(data.len())
+        .checked_sub(bytes)
         .ok_or_else(|| errno(libc::EFBIG))?;
-    if data.contains(&0) || (lfs && Pointer::parse(&data).is_some()) {
-        return Ok(None);
-    }
-    Ok(String::from_utf8(data).ok())
+    let text = if data.contains(&0) || (lfs && Pointer::parse(&data).is_some()) {
+        String::new()
+    } else {
+        String::from_utf8(data).unwrap_or_default()
+    };
+    Document::new(name.to_owned(), text, bytes)
 }
 
 impl Index {
@@ -183,100 +199,121 @@ impl Index {
         if meta.permissions().mode() & 0o500 != 0o500 {
             return Err(errno(libc::EACCES));
         }
-        let mut index = Self::default();
-        let mut remaining = MAX_BYTES;
-        for (i, entry) in dir.read_dir()?.enumerate() {
-            if i >= MAX_ENTRIES {
-                return Err(errno(libc::EFBIG));
-            }
-            let entry = entry?;
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            if name.eq_ignore_ascii_case(".git")
-                || name.eq_ignore_ascii_case(".keep")
-                || history_overlay == Some(&name)
-                || !entry.file_type()?.is_file()
-            {
-                continue;
-            }
-            if let Some(text) = read_text(&entry.path(), lfs, &mut remaining)? {
-                index.files.push(Document::new(name, text)?);
-            }
+        let mut index = Self {
+            remaining: MAX_BYTES,
+            overlay: history_overlay.map(str::to_owned),
+            ..Self::default()
+        };
+        // Keep the initial slots in output order for large read-only queries.
+        let mut names = dir
+            .read_dir()?
+            .take(MAX_ENTRIES + 1)
+            .map(|entry| entry.map(|e| e.file_name()))
+            .collect::<io::Result<Vec<_>>>()?;
+        if names.len() > MAX_ENTRIES {
+            return Err(errno(libc::EFBIG));
         }
-        index.remaining = remaining;
-        index.files.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-        for group in index.files.chunks(64) {
-            let mut masks = vec![0; BUCKETS];
-            for (id, doc) in group.iter().enumerate() {
-                for gram in grams(&doc.text) {
-                    masks[gram] |= 1 << id;
-                }
-            }
-            index.masks.push(masks.into_boxed_slice());
+        names.sort_unstable();
+        for name in names {
+            index.insert(dir, name, lfs)?;
         }
         Ok(index)
     }
 
-    // Git's diff includes both sides of renames and all ancestors. An
-    // unknown direct child could change membership, so rebuild in that case.
-    // Repeated checkouts can accumulate pending edits before the next query.
+    fn insert(&mut self, dir: &Path, name: OsString, lfs: bool) -> io::Result<()> {
+        let path = dir.join(&name);
+        let meta = match path.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        if self.slots.len() >= MAX_ENTRIES {
+            return Err(errno(libc::EFBIG));
+        }
+        let id = self.free.pop().unwrap_or_else(|| {
+            let id = self.files.len();
+            self.files.push(None);
+            if id.is_multiple_of(64) {
+                self.masks.push(vec![0; BUCKETS].into_boxed_slice());
+            }
+            id
+        });
+        if let Some(label) = name.to_str()
+            && !label.eq_ignore_ascii_case(".git")
+            && !label.eq_ignore_ascii_case(".keep")
+            && self.overlay.as_deref() != Some(label)
+            && meta.is_file()
+            && meta.permissions().mode() & 0o400 != 0
+        {
+            let doc = read_document(&path, label, lfs, &mut self.remaining)?;
+            let masks = &mut self.masks[id / 64];
+            for gram in grams(&doc.text) {
+                masks[gram] |= 1 << (id % 64);
+            }
+            self.files[id] = Some(doc);
+        }
+        self.slots.insert(name, id);
+        Ok(())
+    }
+
+    fn remove(&mut self, name: &OsStr) {
+        let Some(id) = self.slots.remove(name) else {
+            return;
+        };
+        self.free.push(id);
+        if let Some(doc) = self.files[id].take() {
+            self.remaining += doc.bytes;
+            let masks = &mut self.masks[id / 64];
+            for gram in grams(&doc.text) {
+                masks[gram] &= !(1 << (id % 64));
+            }
+        }
+    }
+
+    // Git's diff includes both sides of renames and all ancestors.
     pub fn invalidate(&mut self, dir: &Path, changes: &HashSet<PathBuf>) -> bool {
         if !changes.contains(dir) {
             return true;
         }
-        // Invalidate both hits and misses before refreshing any file. The
-        // caller drops the whole index for membership changes or failures.
-        self.answers.clear();
         let mut found = false;
         for path in changes.iter().filter(|p| p.parent() == Some(dir)) {
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                return false;
-            };
-            let Ok(id) = self
-                .files
-                .binary_search_by(|doc| doc.name.as_str().cmp(name))
-            else {
-                return false;
-            };
-            self.dirty.insert(id);
-            found = true;
+            if let Some(name) = path.file_name() {
+                self.mark(name);
+                found = true;
+            }
         }
         found
+    }
+
+    fn mark(&mut self, name: &OsStr) {
+        self.answers.clear();
+        // One extra name signals a rebuild after excessive churn.
+        if self.dirty.len() <= MAX_ENTRIES && !self.dirty.contains(name) {
+            self.dirty.insert(name.to_owned());
+        }
     }
 
     pub fn pending(&self) -> bool {
         !self.dirty.is_empty()
     }
 
-    // The caller discards the whole index on any failure, including when a
-    // former text file disappears or turns into a link, binary or pointer.
+    // The caller discards the index if a refresh fails. Reclaim every
+    // changed slot first so a rename never counts the same payload twice.
     pub fn refresh(&mut self, dir: &Path, lfs: bool) -> bool {
-        if !dir
-            .symlink_metadata()
-            .is_ok_and(|m| m.is_dir() && m.permissions().mode() & 0o500 == 0o500)
+        if self.dirty.len() > MAX_ENTRIES
+            || !dir
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_dir() && m.permissions().mode() & 0o500 == 0o500)
         {
             return false;
         }
-        for id in std::mem::take(&mut self.dirty) {
-            let Document {
-                name, text: old, ..
-            } = &mut self.files[id];
-            self.remaining += old.len();
-            let Ok(Some(new)) = read_text(&dir.join(name), lfs, &mut self.remaining) else {
-                return false;
-            };
-            let masks = &mut self.masks[id / 64];
-            let bit = 1u64 << (id % 64);
-            for gram in grams(old) {
-                masks[gram] &= !bit;
-            }
-            for gram in grams(&new) {
-                masks[gram] |= bit;
-            }
-            *old = new;
+        let dirty = std::mem::take(&mut self.dirty);
+        for name in &dirty {
+            self.remove(name);
         }
-        true
+        dirty
+            .into_iter()
+            .all(|name| self.insert(dir, name, lfs).is_ok())
     }
 
     pub fn query(&mut self, query: &str) -> io::Result<&[u8]> {
@@ -296,7 +333,7 @@ impl Index {
         key.clear();
         key.push_str(query);
         json.clear();
-        json.push(b'[');
+        let mut hits = Vec::new();
         for (group, masks) in self.files.chunks(64).zip(&self.masks) {
             // Short queries have no trigrams, so check every file.
             let mut candidates = u64::MAX >> (64 - group.len());
@@ -311,16 +348,22 @@ impl Index {
             while candidates != 0 {
                 let doc = &group[candidates.trailing_zeros() as usize];
                 candidates &= candidates - 1;
-                if doc.text.contains(query) {
-                    if json.len() > 1 {
-                        json.push(b',');
-                    }
-                    doc.append(&mut json);
-                    // Reserve one byte for the closing bracket.
-                    if json.len() >= MAX_RESULT {
-                        return Err(errno(libc::E2BIG));
-                    }
+                if let Some(doc) = doc
+                    && doc.text.contains(query)
+                {
+                    hits.push(doc);
                 }
+            }
+        }
+        hits.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        json.push(b'[');
+        for doc in hits {
+            if json.len() > 1 {
+                json.push(b',');
+            }
+            doc.append(&mut json);
+            if json.len() >= MAX_RESULT {
+                return Err(errno(libc::E2BIG));
             }
         }
         json.push(b']');
@@ -502,11 +545,50 @@ mod tests {
                 Index::build(dir, true, None).unwrap().query(q).unwrap()
             );
         }
-        assert!(!index.invalidate(Path::new(""), &changed("new")));
+        let untouched = index.files[index.slots[OsStr::new("002")]]
+            .as_ref()
+            .unwrap()
+            .text
+            .as_ptr();
+        fs::write(dir.join("new"), "different text").unwrap();
+        assert!(index.invalidate(Path::new(""), &changed("new")));
         fs::remove_file(dir.join("064")).unwrap();
         symlink("001", dir.join("064")).unwrap();
         assert!(index.invalidate(Path::new(""), &changed("064")));
-        assert!(!index.refresh(dir, true));
+        assert!(index.refresh(dir, true));
+        assert_eq!(index.query("different").unwrap(), br#"["001","129","new"]"#);
+        assert_eq!(
+            index.files[index.slots[OsStr::new("002")]]
+                .as_ref()
+                .unwrap()
+                .text
+                .as_ptr(),
+            untouched
+        );
+    }
+
+    #[test]
+    fn updates_reuse_slots_and_account_for_excluded_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::write(dir.join("z"), b"abc\0").unwrap();
+        let mut index = Index::build(dir, true, None).unwrap();
+        assert_eq!(index.remaining, MAX_BYTES - 4);
+        for i in 0..140 {
+            let old = if i % 2 == 0 { "z" } else { "a" };
+            let new = if i % 2 == 0 { "a" } else { "z" };
+            fs::rename(dir.join(old), dir.join(new)).unwrap();
+            fs::write(dir.join(new), "abc").unwrap();
+            index.mark(old.as_ref());
+            index.mark(new.as_ref());
+            assert!(index.refresh(dir, true));
+            assert_eq!(
+                index.query("abc").unwrap(),
+                serde_json::to_vec(&[new]).unwrap()
+            );
+            assert_eq!(index.files.len(), 1);
+            assert_eq!(index.remaining, MAX_BYTES - 3);
+        }
     }
 
     #[test]
