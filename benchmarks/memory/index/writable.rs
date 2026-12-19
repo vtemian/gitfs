@@ -247,12 +247,17 @@ fn measure(
 
 pub(crate) fn run(root: &Path, binary: &str, expected: &[String]) {
     env::set_var("INTERVAL", "300");
-    // A configured but unqueried mount keeps FUSE getxattr enabled without
-    // building an index. This separates protocol cost from dirty tracking.
+    // Keep an older baseline on its default xattr protocol. A cold control
+    // uses the candidate transport but never receives a search request.
+    let indexed = match env::var("WRITABLE_TRANSPORT").as_deref() {
+        Err(env::VarError::NotPresent) | Ok("xattr") => OPT.to_owned(),
+        Ok("ioctl") => format!("{OPT},search_transport=ioctl"),
+        _ => panic!("WRITABLE_TRANSPORT must be xattr or ioctl"),
+    };
     let mode = env::var("WRITABLE_CONTROL");
     let (control, baseline) = match mode.as_deref() {
         Err(env::VarError::NotPresent) | Ok("off") => ("", None),
-        Ok("cold") => (OPT, None),
+        Ok("cold") => (indexed.as_str(), None),
         Ok(path) if Path::new(path).is_absolute() && Path::new(path).is_file() => (OPT, Some(path)),
         _ => panic!("WRITABLE_CONTROL must be off, cold or an absolute path to a baseline binary"),
     };
@@ -271,7 +276,7 @@ pub(crate) fn run(root: &Path, binary: &str, expected: &[String]) {
     for pair in 1..=pairs {
         let mut order = [
             (control, "plain", baseline.unwrap_or(binary)),
-            (OPT, "indexed", binary),
+            (indexed.as_str(), "indexed", binary),
         ];
         if pair % 2 == 0 {
             order.reverse();
