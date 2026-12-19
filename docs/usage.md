@@ -75,24 +75,9 @@ sudo umount wp
 
 ## Shallow clones and persistent checkouts
 
-These options require GitFS 2.3.0 or later. The Ubuntu 2.2.0 package supports `repo_path` for full checkouts. Install the new binary on the mount helper’s system path before using the new options.
+`depth=1` downloads the latest commit and all its files. Omit `depth` for full history. Later commits extend a shallow checkout. Shallow transfers require Git on the mounting user’s path.
 
-For a quick look at the WordPress fork, start with the latest commit and reuse the checkout on the next mount.
-
-```sh
-mkdir -p wp
-sudo mount -t fuse.gitfs -o ro,allow_other,branch=gitfs-220,depth=1,cache=true \
-  https://github.com/vtemian/WordPress.git wp
-sudo gitfs status wp
-ls wp/current
-ls wp/history
-sudo umount wp
-```
-
-- **Depth** controls how far back Git fetches initially. `depth=1` still checks out every tracked file at the tip. Use `depth=50` for recent history or omit it for the complete history available on the remote. A merge can bring in more than one commit at a given depth. Later commits extend the history. GitFS keeps the original boundary so incoming changes and local edits retain their common ancestor. A shallow local source can supply only its available history. Shallow transfers require Git on the mounting user’s PATH.
-- **Storage** is temporary by default. `cache=true` creates a private directory under `$XDG_CACHE_HOME/gitfs` or `$HOME/.cache/gitfs` for the mounting user. With sudo this is normally root. Use `cache_dir=/private/path` instead to select a dedicated private directory. GitFS keys the checkout by remote, branch and requested depth. Changing depth selects a different checkout. For an explicit `repo_path`, always use the original depth.
-- **Reuse** requires an unlocked, clean GitFS checkout with no unpushed commits. GitFS fetches on remount and checks for rewritten upstream history. Remote access is still required. One checkout can serve one active mount. Give parallel jobs different branches or cache directories. Never share a cache between trust domains. Use a credential helper or SSH agent instead of embedding credentials in a remote URL that Git stores on disk.
-- **Recovery** starts with the checkout path printed by `gitfs status` or the failed remount. Preserve dirty or unpublished work and follow [shutdown and recovery](#shutdown-and-recovery). There is no automatic eviction. Remove a checkout only after unmounting and confirming that its data, including any local LFS objects, is safe to discard.
+`cache=true` keeps a private checkout under `$XDG_CACHE_HOME/gitfs` or `$HOME/.cache/gitfs`. GitFS looks it up by remote, branch and depth. Remounting still requires access to the remote. Only one mount can use a checkout at a time. See the [WordPress example](examples.md#wordpress).
 
 ## Checking and requesting sync
 
@@ -100,104 +85,11 @@ Run `gitfs status notes` to see whether a file is still open, a commit is waitin
 
 ## Replay the Linux kernel demo
 
-The [video](../recordings/GitFS-Linux.mp4?raw=true) and [terminal recording](../recordings/linux-240.cast) follow two scripted shell sessions on Bastion. Both use ordinary file commands and `tree`. Neither shell has Git, GitFS tools, credentials or network access.
-
-1. The [first session](../script/linux/first.sh) looks for Rust in Linux 6.0, reads the 6.1 sample and compares lists of `.rs` files under `drivers/` in 6.1 and 6.12. It leaves the lists and a question in `/notes`.
-2. After a fresh checkout, the [second session](../script/linux/second.sh) adds 6.18 and finds two more directories containing Rust files, `android` and `cpufreq`. It writes a report, deletes the task and reads it again from `/history/handoff`.
-
-The report counts **files**. A driver can span several files. The totals under `drivers/` were 0 in 6.1, 4 in 6.12 and 63 in 6.18.
-
-To replay from the GitFS repository root on Ubuntu 24.04 with GitFS 2.4.0, Git, FUSE 3, tree, diffutils and util-linux, run
-
-```sh
-sudo bash script/linux/demo.sh </dev/null
-```
-
-The [host script](../script/linux/demo.sh) needs mount and network namespace privileges and space for five kernel checkouts. It fetches four pinned tags from [torvalds/linux](https://github.com/torvalds/linux), mounts each release read-only and lets GitFS push notes to a disposable local branch based on 6.18. It checks the lists against the Git trees and verifies the handoff, report and deletion before cleaning up.
-
-## WordPress for a coding agent
-
-How did the theme directories in [this WordPress fork](https://github.com/vtemian/WordPress/tree/gitfs-demo-search) change over 16 years? The [Bastion recording](../recordings/wordpress-240.cast) follows two shell sessions. Neither shell has Git, GitFS commands, credentials or external network access.
-
-1. The [first session](../script/agent-queries.sh) browses 2010 and 2015 snapshots with `tree`, saves two lists under `/notes/themes` and compares them with `diff`. It writes a task to `/notes/todo` and exits.
-2. After an unmount and a fresh checkout, the [second session](../script/history-queries.sh) reads the task, adds the 2026 list and writes a report. It renames the draft with `mv` and deletes `todo` with `rm`. A recursive diff shows what changed, and `cat` reads the deleted task from the previous snapshot.
-
-The [host](../script/wordpress-240.sh) mounts the GitHub branch read-only at `/wp` with `depth=1` and a persistent cache. A separate full copy of the fork supplies read-only snapshots at `/history` and a writable directory at `/notes`. GitFS pushes notes to a disposable local remote. The public fork stays unchanged.
-
-Codex ran both shells over SSH on the same day. To replay their commands without a model, use Ubuntu 24.04 with GitFS 2.4.0, Git, FUSE 3, tree, diffutils and util-linux. From the repository root, run
-
-```sh
-sudo bash script/wordpress-240.sh </dev/null
-```
-
-The host needs mount and network namespace privileges. It verifies the lists against the original commits and checks the report and deletion on the local remote before removing the temporary repositories.
-
-## WordPress on GitHub
-
-The [recorded session](../recordings/wordpress.cast) installs the published Ubuntu package, mounts [the WordPress fork](https://github.com/vtemian/WordPress/tree/gitfs-demo-search) and adds a search block to Twenty Twenty-Five. The full SSH mount command appears at 1m34s. It requires a GitHub SSH identity with access to the fork.
-
-```sh
-mkdir wp
-gitfs git@github.com:vtemian/WordPress.git wp \
-  -o branch=gitfs-demo-search,repo_path=checkout,fetch_timeout=5 \
-  -o merge_timeout=1,committer_name=GitFS,committer_email=gitfs@example.org
-```
-
-GitFS committed [search.html](https://github.com/vtemian/WordPress/commit/6396d8e8abcd94175c84b91a26bb17fd553696ff) and [header.html](https://github.com/vtemian/WordPress/commit/2aed8fe8c7ff2f4fe3c427467ed071948bf2d428) separately. At 4m02s a second full checkout fetches the GitHub branch and verifies the commits with `git log` and `git show`. The recording uses UTC. The wildcard below finds the same commit when your local time differs. At 4m14s the session explores the dates back to April 2003, lists the WordPress root and reads the header from before both edits.
-
-```sh
-cd wp
-tree -n -d -L 1 history | sed -n '1,6p;$p'
-tree -n -L 1 history/2026-12-15
-cd history/*/*-aa85e6640d
-tree -n -L 1
-cd wp-content/themes/twentytwentyfive/parts
-tree -n
-cat header.html
-```
-
-The second checkout then changes the search button to “Find posts”. The script checks that the mounted file matches the new version before unmounting. The [debug recording](../recordings/wordpress-debug.cast) continues on the same branch with competing edits to the search block, concurrent writes, a two-parent merge, a rename, a deletion and recovery after an SSH failure.
-
-Play either recording with `asciinema play`. To repeat the [walkthrough](../script/demo.sh) on Ubuntu 24.04 amd64, use a WordPress fork with an unmodified Twenty Twenty-Five theme, Git, FUSE 3, curl, tree and an SSH agent with write access to your fork. The install step checks the package hash and runs `apt-get install -y --reinstall ./gitfs.deb`. Skip it if GitFS 2.0.1 is installed.
-
-```sh
-sudo script/demo.sh --install
-export GITFS_DEMO_WORK="$HOME/wp-demo-$(date +%s)"
-script/demo.sh --wordpress YOUR_GITHUB_LOGIN
-script/wordpress-debug.sh "$HOME/.ssh/id_ed25519"
-```
-
-The script leaves a new timestamped branch on your fork. Setting `GITFS_DEMO_WORK` to a new absolute directory retains both clones for the [debug run](../script/wordpress-debug.sh). That script temporarily removes the supplied key from its own private agent to interrupt synchronization, then restores it and checks the pushed file.
+In the [recording](../recordings/linux-240.cast), one shell leaves a question about Rust drivers for the next. The second shell answers it, removes the question and reads it again from history. [Run both sessions](examples.md#linux-kernel) on a disposable repository.
 
 ## Git LFS
 
-GitFS 2.1.0 and later use Git and `git-lfs` for LFS transfers. The Ubuntu package installs both. For other installations, make sure `git lfs version` works as the user running the mount. Test authentication with an ordinary clone first. Configure an SSH agent, `ssh_key` or a Git credential helper. The LFS client does not receive GitFS’s `password` option.
-
-For interoperability, commit a tracking rule from an ordinary checkout before adding large files. In the example above, unmount GitFS first, then run these commands from the peer checkout.
-
-```sh
-cd "$work/peer"
-git lfs install --local
-git lfs track '*.bin'
-git add .gitattributes
-git commit -m 'Track binary assets with Git LFS'
-git push origin main
-```
-
-Start GitFS with a fresh checkout. The default 10 MiB write limit still applies unless you raise or disable it.
-
-```sh
-gitfs "$work/remote.git" "$work/mount" \
-    -o "repo_path=$work/lfs-checkout,max_size=512,lfs_size_threshold=0"
-```
-
-A file matching `filter=lfs` uses LFS even with a zero threshold. For example, write a binary asset through `current/`. Once the worker pushes, `git -C "$work/remote.git" show main:asset.bin` displays the pointer. Reading `"$work/mount/current/asset.bin"` returns the bytes. A size threshold alone does not add rules to `.gitattributes`, so other Git clients can display pointers for those paths.
-
-GitFS recognizes three-line SHA-256 v1 pointers, including the legacy Hawser URL. It reports the payload size in both views and normally fetches missing data on first open. On Linux read-only mounts using [zero-message opens](arguments.md#kernel-cache-behavior), the first read triggers the download. GitFS verifies the size and SHA-256 before serving cached data. A missing or corrupt object fails the read. Set `lfs_enabled=false` to work directly with the stored Git blobs. Empty files and Git control files stay in ordinary Git.
-
-The worker writes objects to the checkout’s `.git/lfs/objects` directory and publishes them before pushing the Git branch. If transfer fails, it retries. If the mount stops before recovery, keep the checkout and its LFS directory together. After restoring access, run `git lfs push origin HEAD` in the checkout before pushing pending Git commits.
-
-**Manual uploads.** With `lfs_auto_push=false`, Git commits still travel to the remote. Other clients can encounter missing data until you upload the objects. This mode requires a persistent `repo_path` or a persistent cache enabled with `cache=true`. After unmounting, run `git lfs push --all origin main` from that checkout, substituting your branch name. Use `lfs_auto_fetch=false` to read only locally cached payloads.
+The Ubuntu package includes Git LFS. Other installations need `git-lfs` on the mounting user’s path. [Store a binary file](examples.md#git-lfs) and compare the pointer in Git with the bytes in the mount.
 
 ## Permissions and limits
 

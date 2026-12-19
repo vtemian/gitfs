@@ -33,3 +33,4 @@ Open the copy under `history/` to read it as it was at that commit. You can comp
 - [Synchronization](synchronization.md) — check a push, handle conflicts and recover after an outage.
 - [Mount options](arguments.md) — look up an option and its default.
 - [How it works](how-it-works.md) — follow a write from FUSE to Git.
+- [Examples](examples.md) — compare WordPress templates, trace Linux drivers, store binary files and search notes.
