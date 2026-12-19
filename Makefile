@@ -28,8 +28,14 @@ test-github-bastion:
 	./script/test-github-bastion
 
 test-protocol:
-	@test "$$(uname -s)" = Darwin || { echo "This test requires macFUSE 2.9 on macOS"; exit 1; }
-	$(CARGO) test --locked --bin gitfs -- --ignored --exact fuse::protocol::native_debug_merge --nocapture
+	@test "$$(uname -s)" = Darwin || { echo "This test requires macOS 26+ and Xcode 26+"; exit 1; }
+	mkdir -p "$(CARGO_TARGET_DIR)"
+	xcrun swiftc -sdk "$$(xcrun --sdk macosx --show-sdk-path)" -target "$$(uname -m)-apple-macos26.0" \
+	    -parse-as-library -application-extension -warnings-as-errors \
+	    $(filter-out macos/Extension/FileSystem.swift,$(wildcard macos/Extension/*.swift)) \
+	    macos/Tests/Client.swift -o "$(CARGO_TARGET_DIR)/test-fskit"
+	GITFS_SWIFT_TEST="$(abspath $(CARGO_TARGET_DIR))/test-fskit" $(CARGO) test --locked --bin gitfs \
+	    -- --ignored --exact fskit::channel::tests::swift_client --nocapture
 
 DOCKER_CONTEXT_TAR := target/gitfs-test.tar
 DOCKER_BUILD := docker build -f Dockerfile.test -t gitfs-test -

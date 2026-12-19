@@ -834,6 +834,3 @@ mod tests {
             .unwrap();
     }
 }
-
-#[cfg(all(test, target_os = "macos"))]
-mod protocol;
