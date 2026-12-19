@@ -48,6 +48,7 @@ pub struct Config {
     pub current: String,
     pub singlethread: bool,
     pub search_index: Option<PathBuf>,
+    pub search_ioctl: bool,
     pub history: String,
     pub credentials: Credentials,
     pub uid: u32,
@@ -122,6 +123,7 @@ impl Cli {
             current: "current".into(),
             singlethread: false,
             search_index: None,
+            search_ioctl: false,
             history: "history".into(),
             credentials: Credentials::default(),
             uid: uid.as_raw(),
@@ -183,6 +185,14 @@ impl Cli {
                     opts.cache_dir = Some(std::path::absolute(value)?);
                 }
                 "repo_path" => opts.repo = Some(std::path::absolute(value)?),
+                "search_transport" => {
+                    ensure!(cfg!(target_os = "linux"), "search_transport requires Linux");
+                    opts.search_ioctl = match value {
+                        "xattr" => false,
+                        "ioctl" => true,
+                        _ => bail!("search_transport must be xattr or ioctl"),
+                    };
+                }
                 "search_index" => {
                     ensure!(
                         value == "." || value.split('/').all(directory_name),
@@ -261,6 +271,12 @@ impl Cli {
                 _ => bail!("unknown mount option {key}"),
             }
         }
+        if opts.search_ioctl {
+            ensure!(
+                opts.search_index.is_some() && !opts.read_only(),
+                "search_transport=ioctl requires search_index on a writable Linux mount"
+            );
+        }
         if let Some(dir) = &opts.search_index {
             ensure!(
                 opts.current != "/" || !dir.starts_with(&opts.history),
@@ -314,6 +330,11 @@ impl Cli {
 }
 
 impl Config {
+    #[cfg(target_os = "linux")]
+    pub fn search_xattrs(&self) -> bool {
+        self.search_index.is_some() && !self.search_ioctl
+    }
+
     pub fn read_only(&self) -> bool {
         self.mount_flags
             .iter()
@@ -405,6 +426,16 @@ mod tests {
 
     #[test]
     fn search_index_is_explicit_and_scoped_to_the_current_tree() {
+        assert!(config("search_transport=ioctl").is_err());
+        assert!(config("search_index=.,ro,search_transport=ioctl").is_err());
+        assert!(config("search_index=.,search_transport=other").is_err());
+        let ioctl = config("search_transport=ioctl,search_index=.,rw");
+        assert_eq!(ioctl.is_ok(), cfg!(target_os = "linux"));
+        #[cfg(target_os = "linux")]
+        {
+            assert!(!ioctl.unwrap().search_xattrs());
+            assert!(config("search_index=.").unwrap().search_xattrs());
+        }
         assert!(config("ro").unwrap().search_index.is_none());
         assert!(config("rw").unwrap().search_index.is_none());
         assert!(config("search_index=.").is_ok());

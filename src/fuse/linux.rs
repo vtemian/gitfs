@@ -80,7 +80,7 @@ impl Api {
         let fuse = unsafe {
             (self.new)(
                 &mut args,
-                &OPERATIONS,
+                &operations(cfg),
                 size_of::<Operations>(),
                 ptr::from_mut(mount).cast(),
             )
@@ -108,7 +108,7 @@ impl Api {
                         loop_thread: libc::pthread_self(),
                     })));
                     if !cfg.attribute_timeout().is_zero()
-                        || (!cfg.read_only() && cfg.search_index.is_some())
+                        || (!cfg.read_only() && cfg.search_xattrs())
                     {
                         mount.entries = self
                             .entries

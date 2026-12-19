@@ -16,6 +16,8 @@ mod linux;
 pub use linux::PREFIX;
 #[cfg(target_os = "linux")]
 use linux::Reader;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::ioctl;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
@@ -42,7 +44,7 @@ pub(crate) fn validate_query(query: &str) -> Result<()> {
 
 fn failure(dir: &Path, err: io::Error) -> anyhow::Error {
     let hint = match err.raw_os_error() {
-        Some(libc::ENODATA | libc::ENOTSUP | libc::ENOSYS) => {
+        Some(libc::ENODATA | libc::ENOTSUP | libc::ENOSYS | libc::ENOTTY) => {
             "check that search_index names this directory on a GitFS mount"
         }
         Some(libc::E2BIG) => "too many matches, narrow your search",

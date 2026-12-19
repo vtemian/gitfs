@@ -1,5 +1,5 @@
 //! Linux high-level FUSE 3 ABI. Only the stable prefixes through fh,
-//! private_data and utimens are used here. fuse_main_real accepts the actual operations size.
+//! private_data and ioctl are used here. fuse_main_real accepts the actual operations size.
 use crate::{
     config::Config,
     fs::{Filesystem, errno},
@@ -76,6 +76,8 @@ struct Operations {
     create: extern "C" fn(Name, mode_t, Info) -> c_int,
     lock: Unused,
     utimens: extern "C" fn(Name, *const timespec, Info) -> c_int,
+    bmap: Unused,
+    ioctl: Option<extern "C" fn(Name, u32, Buffer, Info, u32, Buffer) -> c_int>,
 }
 
 type Main =
@@ -189,7 +191,9 @@ extern "C" fn getattr(p: Name, out: *mut stat, fi: Info) -> c_int {
 
 extern "C" fn getxattr(p: Name, name: Name, out: *mut c_char, size: usize) -> c_int {
     call(|fs| {
-        if fs.config.search_index.is_none() {
+        // Linux remembers ENOSYS for the entire connection. Only opt out
+        // when no client needs GETXATTR, including the first size probe.
+        if !fs.config.search_xattrs() {
             return Err(errno(libc::ENOSYS));
         }
         let query = unsafe { CStr::from_ptr(name) }
@@ -210,6 +214,65 @@ extern "C" fn getxattr(p: Name, name: Name, out: *mut c_char, size: usize) -> c_
         }
         Ok(result.len() as c_int)
     })
+}
+
+extern "C" fn search_ioctl(
+    p: Name,
+    command: u32,
+    _arg: Buffer,
+    _fi: Info,
+    flags: u32,
+    data: Buffer,
+) -> c_int {
+    const _: () = assert!(
+        libc::_IOWR::<crate::search::ioctl::Frame>(0x47, 0x53) as u32
+            == crate::search::ioctl::COMMAND
+    );
+    const FUSE_IOCTL_DIR: u32 = 1 << 4;
+    const FUSE_IOCTL_UNRESTRICTED: u32 = 1 << 1;
+    if command != crate::search::ioctl::COMMAND
+        || flags & (FUSE_IOCTL_DIR | FUSE_IOCTL_UNRESTRICTED) != FUSE_IOCTL_DIR
+        || p.is_null()
+        || data.is_null()
+    {
+        return -libc::ENOTTY;
+    }
+    call(|fs| {
+        let uid = unsafe { (*fuse_get_context()).uid };
+        // Only a restricted _IOWR command supplies a full libfuse-owned
+        // input/output frame. Never dereference the caller's raw argument.
+        let frame = unsafe { &mut *data.cast::<crate::search::ioctl::Frame>() };
+        search_page(fs, &path(p), uid, frame)
+    })
+}
+
+fn search_page(
+    fs: &mut Filesystem,
+    dir: &Path,
+    uid: u32,
+    frame: &mut crate::search::ioctl::Frame,
+) -> io::Result<c_int> {
+    use crate::search::ioctl::{HEADER, PAYLOAD, REPLY, REQUEST};
+    use sha2::{Digest, Sha256};
+
+    if &frame[..4] != REQUEST {
+        return Err(errno(libc::EINVAL));
+    }
+    let offset = usize::from(frame[4]) * PAYLOAD;
+    let query = std::str::from_utf8(&frame[6..6 + usize::from(frame[5])])
+        .map_err(|_| errno(libc::EINVAL))?;
+    let answer = fs.search(dir, uid, query)?;
+    if offset >= answer.len() {
+        return Err(errno(libc::EAGAIN));
+    }
+    let n = PAYLOAD.min(answer.len() - offset);
+    frame.fill(0);
+    frame[..4].copy_from_slice(REPLY);
+    if answer.len() > PAYLOAD {
+        frame[4..HEADER].copy_from_slice(&Sha256::digest(answer));
+    }
+    frame[HEADER..HEADER + n].copy_from_slice(&answer[offset..offset + n]);
+    Ok(answer.len() as c_int)
 }
 
 extern "C" fn access(p: Name, mode: c_int) -> c_int {
@@ -511,7 +574,16 @@ const OPERATIONS: Operations = Operations {
     create,
     lock: None,
     utimens,
+    bmap: None,
+    ioctl: None,
 };
+
+fn operations(cfg: &Config) -> Operations {
+    Operations {
+        ioctl: cfg.search_ioctl.then_some(search_ioctl),
+        ..OPERATIONS
+    }
+}
 
 pub fn mount(fs: Filesystem, cfg: &Config) -> Result<()> {
     let (fuse_main_real, _lib) = load()?;
@@ -566,7 +638,7 @@ pub fn mount(fs: Filesystem, cfg: &Config) -> Result<()> {
         fuse_main_real(
             argc,
             argv,
-            &OPERATIONS,
+            &operations(cfg),
             size_of::<Operations>(),
             ptr::from_mut(mount).cast(),
         )
@@ -592,18 +664,54 @@ mod tests {
     use std::{cell::Cell, mem::offset_of};
 
     #[test]
+    fn directory_ioctl_enforces_search_scope_and_validates_frames() {
+        use crate::search::ioctl::{HEADER, REPLY, REQUEST};
+        let mut f = crate::tests::fixture("search_index=.,search_transport=ioctl");
+        let dir = Path::new("/current");
+        let uid = f.fs.config.uid;
+        let other = if uid == 1 { 2 } else { 1 };
+        let mut request = [0; 4096];
+        request[..4].copy_from_slice(REQUEST);
+        request[5..14].copy_from_slice(b"\x08original");
+        let mut check = |path, caller, mut frame| {
+            search_page(&mut f.fs, path, caller, &mut frame)
+                .unwrap_err()
+                .raw_os_error()
+                .unwrap()
+        };
+        assert_eq!(check(dir, other, request), libc::EACCES);
+        assert_eq!(check(Path::new("/history"), uid, request), libc::ENODATA);
+        for (byte, value, code) in [
+            (0, 0, libc::EINVAL),
+            (4, 1, libc::EAGAIN),
+            (5, 0, libc::EINVAL),
+            (5, 238, libc::EINVAL),
+            (6, 255, libc::EINVAL),
+        ] {
+            let mut bad = request;
+            bad[byte] = value;
+            assert_eq!(check(dir, uid, bad), code);
+        }
+        let n = search_page(&mut f.fs, dir, uid, &mut request).unwrap() as usize;
+        assert_eq!(&request[..4], REPLY);
+        assert_eq!(&request[HEADER..HEADER + n], br#"["file"]"#);
+        assert!(request[HEADER + n..].iter().all(|&b| b == 0));
+    }
+
+    #[test]
     #[cfg(target_pointer_width = "64")]
     fn fuse_layout() {
         // Offsets from libfuse3 headers.
         assert_eq!(offset_of!(FuseContext, private_data), 24);
-        let expected = (16, 96, 192, 216, 256);
+        let expected = (16, 96, 192, 216, 256, 272);
         assert_eq!(
             (
                 offset_of!(FileInfo, fh),
                 offset_of!(Operations, open),
                 offset_of!(Operations, readdir),
                 offset_of!(Operations, init),
-                offset_of!(Operations, utimens)
+                offset_of!(Operations, utimens),
+                offset_of!(Operations, ioctl)
             ),
             expected
         );

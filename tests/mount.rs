@@ -1028,12 +1028,65 @@ fn automatic_cache_reuses_the_same_checkout_across_mounts() {
 #[test]
 #[ignore = "requires permission to mount GitFS"]
 fn writable_search_sees_local_changes_before_and_after_sync() {
+    check_writable_search("search_index=.,merge_timeout=60");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount GitFS"]
+fn ioctl_search_sees_writes_without_search_xattrs() {
+    check_writable_search("search_index=.,search_transport=ioctl,merge_timeout=60");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount GitFS"]
+fn ioctl_fallback_keeps_the_hint_on_unindexed_mounts() {
+    let project = seeded_project();
+    let mut m = Mounted::start(&project);
+    let dir = m.mount.join("current");
+    m.until(|| dir.is_dir());
+    let out = Command::new(BIN)
+        .arg("search")
+        .arg(&dir)
+        .arg("seed")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("search_index"),
+        "{out:?}"
+    );
+    m.finish();
+}
+
+fn check_writable_search(options: &str) {
     use std::io::Write;
     let project = seeded_project();
-    let mut m = Mounted::start_with_options(&project, &["-o", "search_index=.,merge_timeout=60"]);
+    let mut m = Mounted::start_with_options(&project, &["-o", options]);
     let dir = m.mount.join("current");
     let seed = dir.join("seed");
     m.until(|| seed.is_file());
+    #[cfg(target_os = "linux")]
+    if options.contains("search_transport=ioctl") {
+        use std::os::fd::AsRawFd;
+        // A write can be the very first operation to trigger GETXATTR.
+        fs::write(&seed, "before").unwrap();
+        let file = fs::File::open(&dir).unwrap();
+        let n = unsafe {
+            libc::fgetxattr(
+                file.as_raw_fd(),
+                c"user.gitfs.search.before".as_ptr(),
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        assert_eq!(n, -1);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::EOPNOTSUPP)
+        );
+    }
     let search = |q: &str| {
         let out = Command::new(BIN)
             .arg("search")
@@ -1113,6 +1166,19 @@ fn search_tracks_peer_changes_through_a_read_only_mount() {
 #[test]
 #[ignore = "requires permission to mount GitFS"]
 fn resident_search_handles_large_answers_and_checkout() {
+    check_resident_search("ro,search_index=notes,fetch_timeout=60,idle_fetch_timeout=60");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount GitFS"]
+fn ioctl_search_handles_large_answers_and_checkout() {
+    check_resident_search(
+        "search_transport=ioctl,search_index=notes,fetch_timeout=60,idle_fetch_timeout=60",
+    );
+}
+
+fn check_resident_search(options: &str) {
     use std::{
         io::{BufRead, BufReader, Write},
         process::Stdio,
@@ -1133,7 +1199,7 @@ fn resident_search_handles_large_answers_and_checkout() {
             "singlethread",
             #[cfg(target_os = "linux")]
             "-o",
-            "ro,search_index=notes,fetch_timeout=60,idle_fetch_timeout=60",
+            options,
         ],
     );
     let notes = m.mount.join("current/notes");

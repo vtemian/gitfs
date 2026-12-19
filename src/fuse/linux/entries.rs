@@ -43,7 +43,7 @@ impl Api {
             writev,
             read: if cfg.read_only() {
                 read
-            } else if cfg.search_index.is_none() {
+            } else if !cfg.search_xattrs() {
                 read_request
             } else if cfg.allow_root {
                 read_indexed::<true>
