@@ -51,3 +51,9 @@ On both platforms, the [filesystem](../src/fs.rs) routes paths to the local chec
 The [sync worker](../src/worker.rs) controls commits, checkout and push. A separate worker fetches changes so local commits can continue during a slow download. Fetch and push run one at a time because both update the remote-tracking reference.
 
 The [local control socket](../src/control.rs) lets the mounting user request status or trigger a sync. Reading status uses the last known state and makes no network request.
+
+## Indexed search
+
+Both platforms use the same [Rust index](../src/search.rs) for [agent search](arguments.md#agent-search). GitFS builds it on the first query and caches up to four answers. Checkout and search share a lock so each answer reflects a single version of the directory.
+
+Linux delivers queries through a directory extended attribute. macOS uses the private control socket and checks the caller’s user ID. The Swift extension holds no copy of the index.

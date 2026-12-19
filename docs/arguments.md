@@ -23,7 +23,7 @@ Separate options with commas or repeat `-o`. Later values override earlier ones.
 | `cache` | false | Reuse a private checkout per remote, branch and depth. Mutually exclusive with `repo_path` |
 | `cache_dir` | Unset | Enables caching in a dedicated directory owned by the mounting user with mode 0700. Conflicts with `cache=false` and `repo_path` |
 | `repo_path` | Temporary | Dedicated checkout. Initially empty or absent. Explicit paths persist and can be reused after a clean shutdown |
-| `search_index` | Off | [Index one directory for agent search](#agent-search) on read-only Linux mounts |
+| `search_index` | Off | [Index one directory for agent search](#agent-search) on read-only mounts |
 | `singlethread` | Off | Linux flag to serve one FUSE request at a time for a dedicated reader |
 | `current_path` | `current` | Writable directory name. Use `/` to put the working tree at the mount root |
 | `history_path` | `history` | Read-only directory name. This name is reserved at the root, including in root mode |
@@ -100,7 +100,7 @@ If a read returns `ESTALE`, reopen the file. A failed inode notification disable
 
 ## Agent search
 
-On a read-only Linux mount, set `search_index` to one directory relative to `current/` or use `.` for the root. This example indexes text files directly under `memory/archive` in a local repository.
+On Linux and macOS, mount with `ro` and set `search_index` to one directory relative to `current/`. Use `.` for the root of the working tree. This example indexes text files directly under `memory/archive` in a local repository.
 
 ```sh
 mkdir notes
@@ -118,7 +118,9 @@ printf '%s\n' 'escalate to payments' 'close after retry' |
   gitfs search --stdin notes/current/memory/archive
 ```
 
-A process without the GitFS executable can read the same JSON through a Linux extended attribute.
+On macOS, run `gitfs search` as the user who mounted the repository. The CLI uses the same private socket as `gitfs status` and `gitfs sync`. The user must also own the mounted files unless running as root.
+
+On Linux, a process without the GitFS executable can read the same JSON through an extended attribute. This also works through a bind mount.
 
 ```python
 import json
@@ -128,8 +130,8 @@ query = "escalate to payments"
 names = json.loads(os.getxattr("notes/current/memory/archive", "user.gitfs.search." + query))
 ```
 
-- **Access** is limited to root and the UID that owns the mounted files. `allow_other` can expose ordinary files to other local users. Queries may appear in traces.
+- **Linux access** is limited to root and the UID that owns the mounted files. `allow_other` can expose ordinary files to other local users. Queries may appear in traces.
 - **Files** must be regular, owner-readable UTF-8 text with UTF-8 names. Subdirectories, symlinks, NUL-containing files, GitFS metadata and active LFS pointers are excluded.
 - **Limits** are 1–237 bytes per query, 64 KiB per answer, 4,096 directory entries including skipped items, and 8 MiB of file contents including binary data. Excess input or output fails the query.
 - **Indexing** starts on the first query under the filesystem lock. GitFS keeps the index and up to four answers in memory. A checkout affecting the directory clears the answers. The next query refreshes the index.
-- **`singlethread`** can help a dedicated reader. On a shared mount, one slow read or LFS transfer would block other requests. See the [search benchmarks](../benchmarks/memory/index.md).
+- **`singlethread`** can help a dedicated Linux reader. On a shared mount, one slow read or LFS transfer would block other requests. See the [Linux search benchmarks](../benchmarks/memory/index.md).
