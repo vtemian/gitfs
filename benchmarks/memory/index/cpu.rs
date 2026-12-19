@@ -35,6 +35,72 @@ fn cpu() -> Duration {
     Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
 }
 
+// Replay truncate + write notifications with the metadata already available
+// to Filesystem::track_change. The control runs the same clock and loop.
+fn notify<const TRACK: bool>(index: &mut search::Index, files: &[std::fs::Metadata]) -> u128 {
+    let start = cpu();
+    for file in files {
+        for _ in 0..2 {
+            let active = black_box(&mut *index);
+            let metadata = black_box(file);
+            if TRACK {
+                active.modified(metadata);
+            }
+        }
+    }
+    (cpu() - start).as_nanos()
+}
+
+fn writes(dir: &std::path::Path, docs: &[(String, String)]) {
+    let mut index = search::Index::build(dir, true, None).unwrap();
+    let query = "escalate to payments";
+    let expected = serde_json::to_vec(
+        &docs
+            .iter()
+            .filter(|(_, s)| s.contains(query))
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let cases = [
+        ("one_answer", 1, 1, 512),
+        ("four_answers", 1, 1, 512),
+        ("same10", 10, 1, 128),
+        ("batch10", 10, 10, 64),
+        ("batch100", 100, 100, 16),
+    ];
+    println!("case,round,iterations,saves,files,track_cpu_ns,control_cpu_ns");
+    for round in 0..=24 {
+        for step in 0..cases.len() {
+            let (case, saves, distinct, iterations) = cases[(round + step) % cases.len()];
+            let files: Vec<_> = (0..saves)
+                .map(|n| dir.join(&docs[n % distinct].0).metadata().unwrap())
+                .collect();
+            let (mut track, mut control) = (0, 0);
+            for i in 0..iterations {
+                assert_eq!(index.query(query).unwrap(), expected);
+                if case != "one_answer" {
+                    for miss in ["absent-a", "absent-b", "absent-c"] {
+                        assert_eq!(index.query(miss).unwrap(), b"[]");
+                    }
+                }
+                assert!(!index.pending());
+                if i % 2 == 0 {
+                    control += notify::<false>(&mut index, &files);
+                }
+                track += notify::<true>(&mut index, &files);
+                if i % 2 != 0 {
+                    control += notify::<false>(&mut index, &files);
+                }
+                // Refresh unchanged files only to reset the next trial.
+                assert!(index.pending());
+                assert!(index.refresh(dir, true).unwrap());
+            }
+            println!("{case},{round},{iterations},{saves},{distinct},{track},{control}");
+        }
+    }
+}
+
 fn main() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -51,6 +117,9 @@ fn main() {
         let name = format!("{id}.md");
         std::fs::write(dir.join(&name), &text).unwrap();
         docs.push((name, text));
+    }
+    if std::env::args().nth(1).as_deref() == Some("--writes") {
+        return writes(dir, &docs);
     }
     let many = "close after retry";
     let cases = [

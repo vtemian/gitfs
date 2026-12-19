@@ -63,6 +63,35 @@ def load(path, pairs):
     return series
 
 
+def notifications(path, out):
+    # One row aggregates both sides of alternating, thread-CPU-timed loops.
+    cases = {
+        "one_answer": (512, 1, 1), "four_answers": (512, 1, 1),
+        "same10": (128, 10, 1), "batch10": (64, 10, 10), "batch100": (16, 100, 100),
+    }
+    missing = {(case, i) for case in cases for i in range(25)}
+    samples = defaultdict(list)
+    with path.open(newline="") as stream:
+        for i, row in enumerate(csv.DictReader(stream), 2):
+            case, r = row["case"], int(row["round"])
+            counts = tuple(int(row[k]) for k in ("iterations", "saves", "files"))
+            if (case, r) not in missing or counts != cases[case] or None in row:
+                raise ValueError(f"{path}:{i} invalid notification trial")
+            missing.remove((case, r))
+            tracked, control = int(row["track_cpu_ns"]), int(row["control_cpu_ns"])
+            if min(tracked, control) <= 0:
+                raise ValueError(f"{path}:{i} invalid thread CPU time")
+            if r:
+                samples[case].append((tracked - control) / counts[0])
+    if missing:
+        raise ValueError(f"{path} missing {len(missing)} notification trials")
+    for case, (_, saves, _) in cases.items():
+        values = sorted(samples[case])
+        p95 = values[(95 * len(values) - 1) // 100]
+        out.writerow([path.stem, case, len(values), f"{median(values):.1f}",
+                      f"{p95:.1f}", f"{median(values) / saves:.1f}"])
+
+
 def summarize(path, pairs, out):
     for case, rows in load(path, pairs).items():
         for key in rows[0][1]:
@@ -83,10 +112,16 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("files", nargs="+", type=Path)
     cli.add_argument("--pairs", type=int, default=12)
+    cli.add_argument("--notifications", action="store_true", help="read index-cpu --writes output")
     args = cli.parse_args()
     if args.pairs < 1:
         cli.error("--pairs must be positive")
     writer = csv.writer(sys.stdout, lineterminator="\n")
+    if args.notifications:
+        writer.writerow(["run", "case", "rounds", "median_ns", "p95_ns", "median_per_save_ns"])
+        for file in args.files:
+            notifications(file, writer)
+        sys.exit(0)
     writer.writerow([
         "run", "case", "metric", "samples", "median_us", "p95_us",
         "min_pair_median_us", "max_pair_median_us", "positive_pairs", "pairs",
