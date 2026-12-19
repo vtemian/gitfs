@@ -3,7 +3,7 @@ import FSKit
 
 @main
 struct ClientTest {
-    static func main() throws {
+    static func main() async throws {
         let channel = try Channel(directory: URL(fileURLWithPath: CommandLine.arguments[1]))
         let root: [Data] = try channel.call("list", ["path": Data("/".utf8)])
         precondition(root == ["current", "history"].map { Data($0.utf8) })
@@ -36,6 +36,32 @@ struct ClientTest {
         let after = try items.read(renamed, at: 0, length: payload.count + 8)
         precondition(after == payload)
         try items.close(renamed)
+        let volume = GitVolume(id: FSVolume.Identifier(uuid: UUID()), channel: channel)
+        precondition(volume.volumeStatistics.totalBlocks > 0)
+        let (dir, _) = try await volume.lookupItem(named: FSFileName(string: "current"), inDirectory: volume.root)
+        let name = FSFileName(string: "notes.md")
+        let attrs = FSItem.SetAttributesRequest()
+        attrs.mode = 0o644
+        let (file, _) = try await volume.createItem(named: name, type: .file, inDirectory: dir, attributes: attrs)
+        try await volume.openItem(file, modes: [.write])
+        let count = try await volume.write(contents: Data("hello".utf8), to: file, at: 0)
+        precondition(count == 5)
+        let truncate = FSItem.SetAttributesRequest()
+        truncate.size = 3
+        let result = try await volume.setAttributes(truncate, on: file)
+        precondition(result.size == 3 && truncate.consumedAttributes.contains(.size))
+        try await volume.closeItem(file, modes: [])
+        let moved = FSFileName(string: "memory.md")
+        _ = try await volume.renameItem(file, inDirectory: dir, named: name, to: moved, inDirectory: dir, overItem: nil)
+        let (same, _) = try await volume.lookupItem(named: moved, inDirectory: dir)
+        precondition(file === same)
+        try await volume.removeItem(file, named: moved, fromDirectory: dir)
+        try await volume.reclaimItem(file)
+        let (history, _) = try await volume.lookupItem(named: FSFileName(string: "history"), inDirectory: volume.root)
+        do {
+            _ = try await volume.createItem(named: name, type: .file, inDirectory: history, attributes: attrs)
+            throw POSIXError(.EIO)
+        } catch POSIXError.EROFS {}
         try channel.finish()
     }
 }
