@@ -11,7 +11,7 @@ enableRobotsTXT = true
 repo = "https://github.com/vtemian/gitfs"
 
 [markup.highlight]
-style = "github-dark"
+style = "github"
 
 [[module.mounts]]
 source = "../docs"

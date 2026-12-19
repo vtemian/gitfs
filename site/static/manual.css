@@ -1,0 +1,105 @@
+:root {
+  --ink: #1b2420;
+  --muted: #52605a;
+  --link: #12663f;
+  --line: #d7ded7;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  color: var(--ink);
+  background: #fdfdfb;
+  font: 100%/1.5 var(--sans);
+}
+* { box-sizing: border-box }
+body { margin: auto; width: min(91%, 69rem) }
+a { color: inherit; text-decoration: none }
+a:hover { color: var(--link); text-decoration: underline }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 3px }
+header, header a, footer { display: flex; align-items: center; gap: 1.25rem }
+header, footer { padding-block: 1.25rem; font-size: .92rem; color: var(--muted) }
+header { border-bottom: 1px solid var(--line) }
+header a:first-child { gap: .55rem; font-size: 1.35rem; font-weight: 650; color: var(--ink) }
+header span { font: .82rem var(--mono) }
+header a:last-child { margin-left: auto }
+footer { border-top: 1px solid var(--line); flex-wrap: wrap }
+footer span { margin-right: auto }
+main {
+  display: grid;
+  grid-template-columns: 14rem minmax(0, 47rem);
+  gap: 6%;
+  margin-block: 3rem 5rem;
+}
+aside { position: sticky; top: 1.5rem; align-self: start; max-height: 90svh; overflow-y: auto }
+aside a { display: block; padding-block: .28rem }
+[aria-current] { color: var(--link); font-weight: 650 }
+.contents {
+  border-top: 1px solid var(--line);
+  padding-top: 1.25rem;
+  margin-top: 1.25rem;
+  color: var(--muted);
+  font-size: .9rem;
+}
+.contents strong { color: var(--ink); font-weight: 600 }
+aside ul { padding: 0; margin: .45rem 0 0; list-style: none }
+aside ul ul { margin: 0; padding-left: 1rem }
+article { font: 1.15rem/1.65 Georgia, "Times New Roman", serif; overflow-wrap: anywhere }
+h1, h2, h3 { line-height: 1.2; scroll-margin-top: 1.5rem; letter-spacing: -.025em }
+h1 { margin: 0 0 1.35rem; font-size: clamp(2.15rem, 5vw, 2.85rem) }
+h2 { margin: 2.25rem 0 1rem; font-size: 1.65rem }
+h3 { margin-top: 1.85rem; font-size: 1.3rem }
+p, ul { margin-block: 1rem }
+article ul { padding-left: 1.3rem }
+article li + li { margin-top: .55rem }
+article a { color: var(--link); text-decoration: underline; text-underline-offset: .15em; text-decoration-thickness: 1px }
+article a:hover { text-decoration-thickness: 2px }
+code, pre { font-family: var(--mono); font-size: .9rem }
+:not(pre) > code { background: #edf1ec; padding: .08em .23em; border-radius: 2px }
+pre {
+  margin-block: 1.25rem;
+  padding: .9rem 1.1rem;
+  overflow-x: auto;
+  border-left: 2px solid #97ab99;
+  background: #f2f5f1 !important;
+  line-height: 1.55;
+}
+table { border-collapse: collapse; width: 100%; text-align: left; font: .94rem/1.5 var(--sans) }
+th, td { padding: .68rem .55rem; border-bottom: 1px solid var(--line); vertical-align: top }
+th { border-bottom-color: var(--ink) }
+th:first-child, td:first-child { padding-left: 0 }
+td code { font-size: .85rem }
+td:first-child { min-width: 9rem }
+td:first-child code { background: none; padding: 0 }
+.results table { font-size: .88rem; font-variant-numeric: tabular-nums }
+.results td:not(:first-child) { white-space: nowrap }
+
+@media (max-width: 66rem) {
+  main { display: block; margin: 1.25rem auto 3rem; max-width: 47rem }
+  aside { position: static; max-height: none; margin-bottom: 2rem }
+  aside > nav { display: flex; flex-wrap: wrap; gap: .1rem 1rem; font-size: .92rem }
+  .contents { display: none }
+}
+@media (max-width: 42rem) {
+  article { font-size: 1.08rem }
+  header, footer { gap: .75rem; font-size: .85rem }
+  header span { font-size: .75rem }
+  pre { padding: .8rem }
+  pre code { font-size: .8rem }
+  pre:has(.language-sh) { white-space: pre-wrap; overflow-wrap: anywhere }
+  table, thead, tbody { display: block }
+  tr { display: grid; grid-template-columns: 1fr 1fr; gap: .35rem; padding: .7rem 0; border-bottom: 1px solid var(--line) }
+  th, td { min-width: 0; border: 0; padding: 0 }
+  tr > :nth-child(2) { text-align: right }
+  tr > :nth-child(3) { grid-column: 1 / -1 }
+  tr:has(> :nth-child(2):last-child) { grid-template-columns: 1fr }
+  tr > :nth-child(2):last-child { grid-column: 1 / -1; text-align: left }
+  td:first-child { font-weight: 600; min-width: 0 }
+  .results tr { grid-template-columns: 1fr 1fr .8fr; font-size: .82rem }
+  .results tr > :first-child { grid-column: 1 / -1 }
+  .results tr > :nth-child(3) { grid-column: auto }
+  .results td:not(:first-child) { white-space: normal }
+}
+@media print {
+  header, aside, footer { display: none }
+  main { display: block; margin: 0 }
+  pre { white-space: pre-wrap }
+  pre, tr { break-inside: avoid }
+}

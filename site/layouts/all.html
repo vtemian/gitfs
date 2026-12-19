@@ -1,24 +1,28 @@
 {{ define "main" }}
 <header>
-  <a href="/"><img src="/gitfs.svg" width="32" height="32" alt="">GitFS</a>
-  <a href="/docs/">Docs</a>
+  <a href="/"><img src="/gitfs.svg" width="36" height="36" alt="">GitFS</a>
+  <a href="/docs/">Manual</a>
+  <span>v{{ site.Data.cargo.package.version }}</span>
   <a href="{{ site.Params.repo }}">GitHub</a>
 </header>
-<main class="{{ if .IsSection }}overview{{ else }}docs{{ end }}">
-  {{ if not .IsSection }}
+<main>
   <aside>
-    <nav aria-label="Documentation">
-      {{ range slice "/docs/usage" "/docs/filesystem" "/docs/synchronization" "/docs/arguments" "/docs/how-it-works" "/docs/examples" "/docs/benchmarks" }}
+    <nav aria-label="Manual">
+      {{ range slice "/docs" "/docs/usage" "/docs/filesystem" "/docs/synchronization" "/docs/arguments" "/docs/how-it-works" "/docs/examples" "/docs/benchmarks" }}
         {{ with site.GetPage . }}
-          <a {{ if eq $ . }}aria-current="page"{{ end }} href="{{ .RelPermalink }}">{{ .Title }}</a>
+          <a {{ if eq $ . }}aria-current="page"{{ end }} href="{{ .RelPermalink }}">{{ if .IsSection }}Overview{{ else }}{{ .Title }}{{ end }}</a>
         {{ end }}
       {{ end }}
     </nav>
-    {{ .TableOfContents }}
+    {{ if not .IsSection }}
+      <div class="contents">
+        <strong>On this page</strong>
+        {{ .TableOfContents }}
+      </div>
+    {{ end }}
   </aside>
-  {{ end }}
   <article{{ if eq .RelPermalink "/docs/benchmarks/" }} class="results"{{ end }}>
-    <h1>{{ if .IsSection }}GitFS documentation{{ else }}{{ .Title }}{{ end }}</h1>
+    <h1>{{ .Title }}</h1>
     {{ .Content }}
   </article>
 </main>
