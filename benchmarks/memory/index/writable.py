@@ -92,8 +92,11 @@ def notifications(path, out):
                       f"{p95:.1f}", f"{median(values) / saves:.1f}"])
 
 
-def summarize(path, pairs, out):
+def summarize(path, pairs, out, selected=None):
     for case, rows in load(path, pairs).items():
+        # Validate the entire run before comparing periods of different load.
+        if selected is not None:
+            rows = [(p, t) for p, t in rows if p in selected]
         for key in rows[0][1]:
             values = sorted(t[key] for _, t in rows)
             p95 = values[(95 * len(values) - 1) // 100]
@@ -104,7 +107,7 @@ def summarize(path, pairs, out):
             out.writerow([
                 path.stem, case, key.removesuffix("_ns"), len(values),
                 *(f"{v / 1000:.3f}" for v in (median(values), p95, min(medians), max(medians))),
-                sum(v > 0 for v in medians), pairs,
+                sum(v > 0 for v in medians), len(medians),
             ])
 
 
@@ -112,10 +115,20 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("files", nargs="+", type=Path)
     cli.add_argument("--pairs", type=int, default=12)
-    cli.add_argument("--notifications", action="store_true", help="read index-cpu --writes output")
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--notifications", action="store_true", help="read index-cpu --writes output")
+    mode.add_argument("--select-pairs", help="report only these comma-separated mount pair IDs")
     args = cli.parse_args()
     if args.pairs < 1:
         cli.error("--pairs must be positive")
+    selected = None
+    if args.select_pairs is not None:
+        try:
+            selected = {int(s) for s in args.select_pairs.split(",")}
+        except ValueError:
+            cli.error("--select-pairs must contain comma-separated integers")
+        if min(selected) < 1 or max(selected) > args.pairs:
+            cli.error("--select-pairs must be within the run")
     writer = csv.writer(sys.stdout, lineterminator="\n")
     if args.notifications:
         writer.writerow(["run", "case", "rounds", "median_ns", "p95_ns", "median_per_save_ns"])
@@ -127,4 +140,4 @@ if __name__ == "__main__":
         "min_pair_median_us", "max_pair_median_us", "positive_pairs", "pairs",
     ])
     for file in args.files:
-        summarize(file, args.pairs, writer)
+        summarize(file, args.pairs, writer, selected)
