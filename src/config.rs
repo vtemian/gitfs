@@ -261,12 +261,7 @@ impl Cli {
                 _ => bail!("unknown mount option {key}"),
             }
         }
-        // Interpret ro/rw in their final order, independent of option placement.
         if let Some(dir) = &opts.search_index {
-            ensure!(
-                opts.read_only(),
-                "search_index requires a read-only mount (ro)"
-            );
             ensure!(
                 opts.current != "/" || !dir.starts_with(&opts.history),
                 "search_index cannot target history"
@@ -409,11 +404,13 @@ mod tests {
     }
 
     #[test]
-    fn search_index_is_explicit_and_scoped_to_the_read_only_tree() {
+    fn search_index_is_explicit_and_scoped_to_the_current_tree() {
         assert!(config("ro").unwrap().search_index.is_none());
+        assert!(config("rw").unwrap().search_index.is_none());
+        assert!(config("search_index=.").is_ok());
+        assert!(config("ro,search_index=notes,rw").is_ok());
         for opts in [
-            "search_index=.",
-            "ro,search_index=notes,rw",
+            "current_path=/,search_index=history",
             "ro,search_index=../private",
             "ro,search_index=a/.git",
             "ro,search_index=/etc",

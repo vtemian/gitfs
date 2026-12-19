@@ -231,7 +231,10 @@ impl Filesystem {
     }
 
     pub fn commit(&mut self) -> anyhow::Result<CheckoutChanges> {
-        self.batch.commit(&self.repo, &self.config)?;
+        let index = &mut self.index;
+        self.batch.commit(&self.repo, &self.config, |path| {
+            Self::index_change(index, &self.config, path);
+        })?;
         let mut paths = CheckoutChanges::default();
         self.history.refresh(&self.repo, Some(&mut paths.days))?;
         Ok(paths)
@@ -422,6 +425,26 @@ impl Filesystem {
             return probes.inspect(_path, full, stat);
         }
         Pointer::from_regular(full, size)
+    }
+
+    fn track_change(&mut self, metadata: &fs::Metadata) {
+        self.batch.track_links(metadata);
+        if let Some(index) = &mut self.index {
+            index.modified(metadata);
+        }
+    }
+
+    fn index_change(index: &mut Option<crate::search::Index>, config: &Config, path: &Path) {
+        if let (Some(warm), Some(dir)) = (index.as_mut(), &config.search_index) {
+            if dir.starts_with(path) {
+                // A directory or an ancestor was removed or replaced.
+                *index = None;
+            } else if path.parent() == Some(dir.as_path())
+                && let Some(name) = path.file_name()
+            {
+                warm.mark(name);
+            }
+        }
     }
 
     pub fn search(&mut self, path: &Path, uid: u32, query: &str) -> io::Result<&[u8]> {
@@ -649,6 +672,7 @@ impl Filesystem {
             {
                 self.lfs
                     .expand(&ptr, &self.repo, &full, self.config.lfs.auto_fetch)?;
+                Self::index_change(&mut self.index, &self.config, relative);
                 expanded = true;
             }
             let mut opts = OpenOptions::new();
@@ -662,6 +686,9 @@ impl Filesystem {
                 opts.create_new(true).mode(mode & 0o777);
             }
             let file = opts.open(&full)?;
+            if create.is_some() {
+                Self::index_change(&mut self.index, &self.config, relative);
+            }
             let metadata = file.metadata()?;
             if !metadata.is_file() {
                 return Err(errno(libc::EISDIR));
@@ -669,7 +696,7 @@ impl Filesystem {
             let dirty = if create.is_some() {
                 Some(format!("Created /{}", relative.display()))
             } else if flags & libc::O_TRUNC != 0 || expanded {
-                self.batch.track_links(&metadata);
+                self.track_change(&metadata);
                 Some(format!("Update /{}", relative.display()))
             } else {
                 None
@@ -784,8 +811,8 @@ impl Filesystem {
                 } else {
                     file.write_at(data, offset)?
                 };
-                self.batch.track_links(&metadata);
                 *dirty = Some(format!("Update /{}", path.display()));
+                self.track_change(&metadata);
                 Ok(n)
             }
             Handle::Working { .. } => Err(errno(libc::EBADF)),
@@ -849,8 +876,8 @@ impl Filesystem {
                 }) => {
                     let metadata = file.metadata()?;
                     file.set_len(size)?;
-                    self.batch.track_links(&metadata);
                     *dirty = Some(format!("Update /{}", p.display()));
+                    self.track_change(&metadata);
                 }
                 _ => return Err(errno(libc::EBADF)),
             }
@@ -861,6 +888,7 @@ impl Filesystem {
             {
                 self.lfs
                     .expand(&ptr, &self.repo, &full, self.config.lfs.auto_fetch)?;
+                Self::index_change(&mut self.index, &self.config, p);
             }
             let file = OpenOptions::new()
                 .write(true)
@@ -868,7 +896,7 @@ impl Filesystem {
                 .open(full)?;
             let metadata = file.metadata()?;
             file.set_len(size)?;
-            self.batch.track_links(&metadata);
+            self.track_change(&metadata);
             self.record(Some(p), None, format!("Update /{}", p.display()));
         }
         Ok(())
@@ -877,6 +905,7 @@ impl Filesystem {
     pub fn mkdir(&mut self, path: &Path, mode: u32) -> io::Result<()> {
         let (p, full) = self.writable(path)?;
         fs::DirBuilder::new().mode(mode & 0o777).create(&full)?;
+        Self::index_change(&mut self.index, &self.config, p);
         // Directory-only ignore rules can first match once the directory exists.
         if let Err(e) = self.writable(path) {
             let _ = fs::remove_dir(&full);
@@ -919,6 +948,7 @@ impl Filesystem {
             }
             return Err(e);
         }
+        Self::index_change(&mut self.index, &self.config, p);
         self.record(
             None,
             Some(p),
@@ -930,6 +960,7 @@ impl Filesystem {
     pub fn unlink(&mut self, path: &Path) -> io::Result<()> {
         let (p, full) = self.writable(path)?;
         fs::remove_file(full)?;
+        Self::index_change(&mut self.index, &self.config, p);
         self.record(None, Some(p), format!("Deleted /{}", p.display()));
         Ok(())
     }
@@ -947,6 +978,8 @@ impl Filesystem {
             return Err(errno(libc::EACCES));
         }
         fs::rename(src, dst)?;
+        Self::index_change(&mut self.index, &self.config, q);
+        Self::index_change(&mut self.index, &self.config, p);
         for handle in self.handles.values_mut() {
             if let Handle::Working { path, .. } = handle
                 && let Ok(rest) = path.strip_prefix(p)
@@ -969,6 +1002,7 @@ impl Filesystem {
     pub fn symlink(&mut self, target: &Path, path: &Path) -> io::Result<()> {
         let (p, full) = self.writable(path)?;
         std::os::unix::fs::symlink(target, full)?;
+        Self::index_change(&mut self.index, &self.config, p);
         self.record(
             Some(p),
             None,
@@ -985,6 +1019,7 @@ impl Filesystem {
         let (p, src) = self.writable(old)?;
         let (q, dst) = self.writable(new)?;
         fs::hard_link(src, dst)?;
+        Self::index_change(&mut self.index, &self.config, q);
         self.record(
             Some(q),
             None,
@@ -1004,7 +1039,7 @@ impl Filesystem {
             return Err(errno(libc::ELOOP));
         }
         fs::set_permissions(full, fs::Permissions::from_mode(mode))?;
-        self.batch.track_links(&metadata);
+        self.track_change(&metadata);
         self.record(
             Some(p),
             None,
@@ -1013,13 +1048,20 @@ impl Filesystem {
         Ok(())
     }
 
-    pub fn chown(&self, path: &Path, uid: u32, gid: u32) -> io::Result<()> {
+    pub fn chown(&mut self, path: &Path, uid: u32, gid: u32) -> io::Result<()> {
         let (_, full) = self.writable(path)?;
         std::os::unix::fs::lchown(
-            full,
+            &full,
             (uid != u32::MAX).then_some(uid),
             (gid != u32::MAX).then_some(gid),
-        )
+        )?;
+        if let Some(index) = &mut self.index {
+            match full.symlink_metadata() {
+                Ok(metadata) => index.modified(&metadata),
+                Err(_) => self.index = None,
+            }
+        }
+        Ok(())
     }
 
     pub fn utimens(&self, path: &Path, times: [libc::timespec; 2]) -> io::Result<()> {

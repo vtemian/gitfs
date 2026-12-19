@@ -1,4 +1,4 @@
-//! One bounded, in-memory index per opted-in read-only mount.
+//! One bounded, in-memory index per opted-in mount.
 //! Only the query transport depends on the platform.
 use crate::{fs::errno, lfs::Pointer};
 use anyhow::{Context, Result, ensure};
@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
     ffi::{OsStr, OsString},
     io::{self, BufRead, Read, Write},
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -43,7 +43,7 @@ pub(crate) fn validate_query(query: &str) -> Result<()> {
 fn failure(dir: &Path, err: io::Error) -> anyhow::Error {
     let hint = match err.raw_os_error() {
         Some(libc::ENODATA | libc::ENOTSUP | libc::ENOSYS) => {
-            "check that search_index names this directory on a read-only GitFS mount"
+            "check that search_index names this directory on a GitFS mount"
         }
         Some(libc::E2BIG) => "too many matches, narrow your search",
         Some(libc::EFBIG) => "directory exceeds the index limits (4096 entries or 8 MiB)",
@@ -110,7 +110,8 @@ pub fn client(dir: &Path, query: Option<&str>) -> Result<()> {
 pub struct Index {
     // Stable slots keep an insertion or deletion from moving other files'
     // trigram bits. Skipped entries still count towards the directory limit.
-    slots: HashMap<OsString, usize>,
+    slots: HashMap<OsString, Slot>,
+    aliases: HashMap<(u64, u64), HashSet<OsString>>,
     files: Vec<Option<Document>>,
     free: Vec<usize>,
     masks: Vec<Box<[u64]>>,
@@ -118,6 +119,11 @@ pub struct Index {
     overlay: Option<String>,
     remaining: usize,
     answers: VecDeque<(String, Vec<u8>)>,
+}
+
+struct Slot {
+    id: usize,
+    inode: (u64, u64),
 }
 
 struct Document {
@@ -252,14 +258,22 @@ impl Index {
             }
             self.files[id] = Some(doc);
         }
-        self.slots.insert(name, id);
+        let inode = (meta.dev(), meta.ino());
+        self.aliases.entry(inode).or_default().insert(name.clone());
+        self.slots.insert(name, Slot { id, inode });
         Ok(())
     }
 
     fn remove(&mut self, name: &OsStr) {
-        let Some(id) = self.slots.remove(name) else {
+        let Some(Slot { id, inode }) = self.slots.remove(name) else {
             return;
         };
+        if let Some(names) = self.aliases.get_mut(&inode) {
+            names.remove(name);
+            if names.is_empty() {
+                self.aliases.remove(&inode);
+            }
+        }
         self.free.push(id);
         if let Some(doc) = self.files[id].take() {
             self.remaining += doc.bytes;
@@ -285,11 +299,26 @@ impl Index {
         found
     }
 
-    fn mark(&mut self, name: &OsStr) {
+    // The writer may be open under another name, outside the indexed
+    // directory, or even unlinked. Match the actual file descriptor.
+    pub fn modified(&mut self, meta: &std::fs::Metadata) {
+        if let Some(names) = self.aliases.get(&(meta.dev(), meta.ino())) {
+            self.answers.clear();
+            for name in names {
+                Self::queue(&mut self.dirty, name);
+            }
+        }
+    }
+
+    pub fn mark(&mut self, name: &OsStr) {
         self.answers.clear();
+        Self::queue(&mut self.dirty, name);
+    }
+
+    fn queue(dirty: &mut BTreeSet<OsString>, name: &OsStr) {
         // One extra name signals a rebuild after excessive churn.
-        if self.dirty.len() <= MAX_ENTRIES && !self.dirty.contains(name) {
-            self.dirty.insert(name.to_owned());
+        if dirty.len() <= MAX_ENTRIES && !dirty.contains(name) {
+            dirty.insert(name.to_owned());
         }
     }
 
@@ -545,7 +574,7 @@ mod tests {
                 Index::build(dir, true, None).unwrap().query(q).unwrap()
             );
         }
-        let untouched = index.files[index.slots[OsStr::new("002")]]
+        let untouched = index.files[index.slots[OsStr::new("002")].id]
             .as_ref()
             .unwrap()
             .text
@@ -558,7 +587,7 @@ mod tests {
         assert!(index.refresh(dir, true));
         assert_eq!(index.query("different").unwrap(), br#"["001","129","new"]"#);
         assert_eq!(
-            index.files[index.slots[OsStr::new("002")]]
+            index.files[index.slots[OsStr::new("002")].id]
                 .as_ref()
                 .unwrap()
                 .text

@@ -31,7 +31,7 @@ struct Commands {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Print matching filenames as JSON from a read-only indexed directory.
+    /// Print matching filenames as JSON from an indexed directory.
     Search {
         directory: PathBuf,
         #[arg(required_unless_present = "stdin")]

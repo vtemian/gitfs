@@ -1472,3 +1472,94 @@ fn mounting_a_shallow_local_source_keeps_its_boundary() {
     let old = snapshot(&mut fs, "/history");
     assert_eq!(fs.list(old.parent().unwrap()).unwrap().len(), 1);
 }
+
+#[test]
+fn writable_search_sees_open_writers_and_cached_misses_before_commit() {
+    let mut f = fixture("search_index=.");
+    let fs = &mut f.fs;
+    let dir = Path::new("/current");
+    let file = dir.join("file");
+    let hit = br#"["file"]"#;
+    assert_eq!(fs.search(dir, 0, "original").unwrap(), hit);
+    let id = fs.open(&file, libc::O_RDWR | libc::O_TRUNC, None).unwrap();
+    assert_eq!(fs.search(dir, 0, "original").unwrap(), b"[]");
+    fs.write(id, b"original", 0).unwrap();
+    assert_eq!(fs.search(dir, 0, "original").unwrap(), hit);
+    fs.truncate(&file, 4, Some(id)).unwrap();
+    assert_eq!(fs.search(dir, 0, "original").unwrap(), b"[]");
+    fs.release(id).unwrap();
+    let id = fs
+        .open(&file, libc::O_WRONLY | libc::O_APPEND, None)
+        .unwrap();
+    fs.write(id, b"inal", 0).unwrap();
+    assert_eq!(fs.search(dir, 0, "original").unwrap(), hit);
+    fs.release(id).unwrap();
+    fs.truncate(&file, 0, None).unwrap();
+    assert_eq!(fs.search(dir, 0, "original").unwrap(), b"[]");
+    fs.commit().unwrap();
+    assert_eq!(fs.search(dir, 0, "original").unwrap(), b"[]");
+}
+
+#[test]
+fn writable_search_tracks_atomic_saves_links_and_directory_replacement() {
+    let mut f = fixture("current_path=/,search_index=notes");
+    let fs = &mut f.fs;
+    let dir = Path::new("/notes");
+    let note = dir.join("note");
+    let file = Path::new("/file");
+    fs.mkdir(dir, 0o755).unwrap();
+    assert_eq!(fs.search(dir, 0, "original").unwrap(), b"[]");
+    fs.link(file, &note).unwrap();
+    assert_eq!(fs.search(dir, 0, "original").unwrap(), br#"["note"]"#);
+    let writer = fs.open(file, libc::O_RDWR, None).unwrap();
+    fs.unlink(file).unwrap();
+    fs.write(writer, b"replaced", 0).unwrap();
+    assert_eq!(fs.search(dir, 0, "original").unwrap(), b"[]");
+    assert_eq!(fs.search(dir, 0, "replaced").unwrap(), br#"["note"]"#);
+    fs.release(writer).unwrap();
+
+    let draft = dir.join("draft");
+    let id = fs.open(&draft, libc::O_RDWR, Some(0o644)).unwrap();
+    assert_eq!(fs.search(dir, 0, "fresh").unwrap(), b"[]");
+    fs.write(id, b"fresh", 0).unwrap();
+    assert_eq!(fs.search(dir, 0, "fresh").unwrap(), br#"["draft"]"#);
+    fs.rename(&draft, &note).unwrap();
+    assert_eq!(fs.search(dir, 0, "fresh").unwrap(), br#"["note"]"#);
+    assert_eq!(fs.search(dir, 0, "replaced").unwrap(), b"[]");
+    fs.write(id, b"\0", 5).unwrap();
+    assert_eq!(fs.search(dir, 0, "fresh").unwrap(), b"[]");
+    fs.truncate(&note, 5, Some(id)).unwrap();
+    fs.release(id).unwrap();
+    assert_eq!(fs.search(dir, 0, "fresh").unwrap(), br#"["note"]"#);
+    fs.rename(&note, file).unwrap();
+    fs.symlink(Path::new("../file"), &note).unwrap();
+    assert_eq!(fs.search(dir, 0, "fresh").unwrap(), b"[]");
+    fs.rename(file, &note).unwrap();
+    assert_eq!(fs.search(dir, 0, "fresh").unwrap(), br#"["note"]"#);
+    fs.rename(dir, Path::new("/old")).unwrap();
+    fs.symlink(Path::new("old"), dir).unwrap();
+    assert!(fs.search(dir, 0, "fresh").is_err());
+    fs.unlink(dir).unwrap();
+    fs.mkdir(dir, 0o755).unwrap();
+    assert_eq!(fs.search(dir, 0, "fresh").unwrap(), b"[]");
+    fs.rmdir(dir).unwrap();
+    assert!(fs.search(dir, 0, "fresh").is_err());
+}
+
+#[test]
+fn writable_search_tracks_lfs_pointer_replacement_and_expansion() {
+    let mut f = fixture("search_index=.,lfs_size_threshold=0");
+    let fs = &mut f.fs;
+    let dir = Path::new("/current");
+    write(fs, "/current/.gitattributes", b"*.bin filter=lfs\n");
+    write(fs, "/current/data.bin", b"payload");
+    assert_eq!(fs.search(dir, 0, "payload").unwrap(), br#"["data.bin"]"#);
+    fs.commit().unwrap();
+    assert_eq!(fs.search(dir, 0, "payload").unwrap(), b"[]");
+    assert_eq!(fs.search(dir, 0, "sha256").unwrap(), b"[]");
+    let id = fs.open(&dir.join("data.bin"), libc::O_RDWR, None).unwrap();
+    assert_eq!(fs.search(dir, 0, "payload").unwrap(), br#"["data.bin"]"#);
+    fs.release(id).unwrap();
+    fs.commit().unwrap();
+    assert_eq!(fs.search(dir, 0, "payload").unwrap(), b"[]");
+}
