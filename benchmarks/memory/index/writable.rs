@@ -123,72 +123,123 @@ impl Changes {
     }
 }
 
-fn measure(pair: usize, binary: &str, hosts: &[(Host, PathBuf); 2], initial: &[String]) {
+struct Client<'a> {
+    binary: &'a str,
+    dir: &'a Path,
+    raw: reader::Reader,
+    query: CString,
+    stream: Child,
+    output: BufReader<std::process::ChildStdout>,
+    line: String,
+}
+
+impl<'a> Client<'a> {
+    fn new(binary: &'a str, dir: &'a Path, clock: &Clock, seed: &str) -> (Self, String) {
+        let mut raw = reader::Reader::new(File::open(dir).unwrap());
+        let query = attr(QUERY);
+        let (cold, cpu) = clock.measure(|| read(&mut raw, &query, seed));
+        let mut stream = Command::new(binary)
+            .arg("search")
+            .arg("--stdin")
+            .arg(dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = BufReader::new(stream.stdout.take().unwrap());
+        let mut client = Self {
+            binary,
+            dir,
+            raw,
+            query,
+            stream,
+            output,
+            line: String::new(),
+        };
+        client.search("stdin", seed);
+        (client, format!("{cold},{cpu}"))
+    }
+
+    fn search(&mut self, case: &str, expected: &str) -> u128 {
+        if !matches!(case, "stdin" | "single") {
+            return read(&mut self.raw, &self.query, expected);
+        }
+        self.line.clear();
+        let start = Instant::now();
+        if case == "stdin" {
+            writeln!(self.stream.stdin.as_mut().unwrap(), "{QUERY}").unwrap();
+            self.output.read_line(&mut self.line).unwrap();
+        } else {
+            let out = Command::new(self.binary)
+                .arg("search")
+                .arg(self.dir)
+                .arg(QUERY)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            self.line = String::from_utf8(out.stdout).unwrap();
+        }
+        let ns = start.elapsed().as_nanos();
+        assert_eq!(self.line.strip_suffix('\n'), Some(expected));
+        ns
+    }
+
+    fn check(
+        &mut self,
+        clock: &Clock,
+        case: &str,
+        edits: &Changes,
+        expected: &str,
+    ) -> ((u128, i64), u128, (u128, i64)) {
+        let first = clock.measure(|| self.search(case, expected));
+        let repeat = self.search(case, expected);
+        // Verify all touched names and evict the cached answer on both builds.
+        read(&mut self.raw, &attr(&edits.token), &edits.matches);
+        for miss in ["absent-a", "absent-b", "absent-c"] {
+            read(&mut self.raw, &attr(miss), "[]");
+        }
+        let uncached = clock.measure(|| self.search(case, expected));
+        (first, repeat, uncached)
+    }
+
+    fn finish(mut self) {
+        assert!(self.stream.wait().unwrap().success());
+    }
+}
+
+fn measure(
+    pair: usize,
+    binary: &str,
+    hosts: &[(Host, PathBuf); 2],
+    initial: &[String],
+    compare: bool,
+) {
     let [base, indexed] = hosts.each_ref().map(|(h, _)| Clock::for_host(h));
     let [plain, dir] = hosts.each_ref().map(|(h, _)| h.view.join("archive"));
-    let dir = dir.as_path();
-    let mut raw = reader::Reader::new(File::open(dir).unwrap());
-    let query = attr(QUERY);
     let mut extra = initial.to_vec();
     extra.insert(0, "case-0000".to_string());
     let answers = [json(initial), json(&extra)];
-    let (cold, cold_cpu) = indexed.measure(|| read(&mut raw, &query, &answers[0]));
-    let build = format!("{cold},{cold_cpu}");
-
-    let command = || {
-        let mut cmd = Command::new(binary);
-        cmd.arg("search");
-        cmd
-    };
-    let mut stream = command()
-        .arg("--stdin")
-        .arg(dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = stream.stdin.take().unwrap();
-    let mut output = BufReader::new(stream.stdout.take().unwrap());
-    let mut line = String::new();
-    let mut cli = |case: &str, expected: &str| {
-        line.clear();
-        let start = Instant::now();
-        if case == "stdin" {
-            writeln!(input, "{QUERY}").unwrap();
-            output.read_line(&mut line).unwrap();
-        } else {
-            let out = command().arg(dir).arg(QUERY).output().unwrap();
-            assert!(out.status.success(), "{out:?}");
-            line = String::from_utf8(out.stdout).unwrap();
-        }
-        let ns = start.elapsed().as_nanos();
-        assert_eq!(line.strip_suffix('\n'), Some(expected));
-        ns
-    };
-    cli("stdin", &answers[0]);
+    // Use the same CLI for both servers. Only the daemon binary varies.
+    let mut reference = compare.then(|| Client::new(binary, &plain, &base, &answers[0]).0);
+    let (mut client, build) = Client::new(binary, &dir, &indexed, &answers[0]);
 
     for round in 0..=20 {
         for (step, case) in CASES.iter().enumerate() {
             let serial = round * CASES.len() + step + 1;
             let edits = Changes::new(case, serial);
             let expected = &answers[serial % 2];
-            let mut search = |client: &mut reader::Reader| match *case {
-                "stdin" | "single" => cli(case, expected),
-                _ => read(client, &query, expected),
-            };
             let off_first = (serial + pair) % 2 == 0;
-            let control = || base.measure(|| edits.save(&plain));
-            let before = off_first.then(control);
-            let (on, on_cpu) = indexed.measure(|| edits.save(dir));
-            let (first, first_cpu) = indexed.measure(|| search(&mut raw));
-            let repeat = search(&mut raw);
-            // Four distinct requests evict the answer. Check all touched
-            // names and measure the same query without any pending changes.
-            read(&mut raw, &attr(&edits.token), &edits.matches);
-            for miss in ["absent-a", "absent-b", "absent-c"] {
-                read(&mut raw, &attr(miss), "[]");
-            }
-            let (uncached, uncached_cpu) = indexed.measure(|| search(&mut raw));
+            let mut control = || {
+                let time = base.measure(|| edits.save(&plain));
+                if let Some(other) = &mut reference {
+                    other.check(&base, case, &edits, expected);
+                }
+                time
+            };
+            let before = off_first.then(&mut control);
+            let (on, on_cpu) = indexed.measure(|| edits.save(&dir));
+            let ((first, first_cpu), repeat, (uncached, uncached_cpu)) =
+                client.check(&indexed, case, &edits, expected);
             let (off, off_cpu) = before.unwrap_or_else(control);
             let build = if serial == 1 { build.as_str() } else { "," };
             println!(
@@ -197,18 +248,22 @@ fn measure(pair: usize, binary: &str, hosts: &[(Host, PathBuf); 2], initial: &[S
             );
         }
     }
-    drop(input);
-    assert!(stream.wait().unwrap().success());
+    if let Some(other) = reference {
+        other.finish();
+    }
+    client.finish();
 }
 
 pub(crate) fn run(root: &Path, binary: &str, expected: &[String]) {
     env::set_var("INTERVAL", "300");
     // A configured but unqueried mount keeps FUSE getxattr enabled without
     // building an index. This separates protocol cost from dirty tracking.
-    let control = match env::var("WRITABLE_CONTROL").as_deref() {
-        Err(env::VarError::NotPresent) | Ok("off") => "",
-        Ok("cold") => OPT,
-        _ => panic!("WRITABLE_CONTROL must be off or cold"),
+    let mode = env::var("WRITABLE_CONTROL");
+    let (control, baseline) = match mode.as_deref() {
+        Err(env::VarError::NotPresent) | Ok("off") => ("", None),
+        Ok("cold") => (OPT, None),
+        Ok(path) if Path::new(path).is_absolute() && Path::new(path).is_file() => (OPT, Some(path)),
+        _ => panic!("WRITABLE_CONTROL must be off, cold or an absolute path to a baseline binary"),
     };
     // Count requests in a separate run. Debug logging changes the timings.
     let debug = if env::var("WRITABLE_TRACE").as_deref() == Ok("1") {
@@ -223,20 +278,23 @@ pub(crate) fn run(root: &Path, binary: &str, expected: &[String]) {
     let pairs = env::var("WRITABLE_PAIRS").map_or(12, |s| s.parse::<usize>().unwrap());
     assert!(pairs > 0);
     for pair in 1..=pairs {
-        let mut order = [(control, "plain"), (OPT, "indexed")];
+        let mut order = [
+            (control, "plain", baseline.unwrap_or(binary)),
+            (OPT, "indexed", binary),
+        ];
         if pair % 2 == 0 {
             order.reverse();
         }
-        let mut hosts = order.map(|(opts, name)| {
+        let mut hosts = order.map(|(opts, name, server)| {
             let repo = remote(root, &format!("write-{pair}-{name}"));
             let host =
-                Host::start_with(&repo, name, Some(binary), false, &format!("{opts}{debug}"));
+                Host::start_with(&repo, name, Some(server), false, &format!("{opts}{debug}"));
             (host, repo)
         });
         if pair % 2 == 0 {
             hosts.reverse();
         }
-        measure(pair, binary, &hosts, expected);
+        measure(pair, binary, &hosts, expected, baseline.is_some());
         let trees = hosts.map(|(mut host, repo)| {
             let checkout = host.dir.join("repo");
             let seed = git(&root.join("seed"), &["rev-parse", "HEAD"]);
