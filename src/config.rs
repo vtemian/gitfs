@@ -151,6 +151,7 @@ impl Cli {
             merge: Duration::from_secs(5),
             min_idle: 10,
         };
+        let mut search_ioctl = None;
         for item in self.options.iter().flat_map(|s| s.split(',')) {
             // mount.fuse supplies rw (or ro) and often appends dev,suid.
             // Keep libfuse's safer nodev,nosuid defaults even for those hints.
@@ -187,11 +188,11 @@ impl Cli {
                 "repo_path" => opts.repo = Some(std::path::absolute(value)?),
                 "search_transport" => {
                     ensure!(cfg!(target_os = "linux"), "search_transport requires Linux");
-                    opts.search_ioctl = match value {
+                    search_ioctl = Some(match value {
                         "xattr" => false,
                         "ioctl" => true,
                         _ => bail!("search_transport must be xattr or ioctl"),
-                    };
+                    });
                 }
                 "search_index" => {
                     ensure!(
@@ -271,12 +272,14 @@ impl Cli {
                 _ => bail!("unknown mount option {key}"),
             }
         }
-        if opts.search_ioctl {
-            ensure!(
-                opts.search_index.is_some() && !opts.read_only(),
-                "search_transport=ioctl requires search_index on a writable Linux mount"
-            );
-        }
+        // Resolve the default after the last ro/rw flag, including mount.fuse hints.
+        let writable_index =
+            cfg!(target_os = "linux") && opts.search_index.is_some() && !opts.read_only();
+        opts.search_ioctl = search_ioctl.unwrap_or(writable_index);
+        ensure!(
+            !opts.search_ioctl || writable_index,
+            "search_transport=ioctl requires search_index on a writable Linux mount"
+        );
         if let Some(dir) = &opts.search_index {
             ensure!(
                 opts.current != "/" || !dir.starts_with(&opts.history),
@@ -425,17 +428,38 @@ mod tests {
     }
 
     #[test]
-    fn search_index_is_explicit_and_scoped_to_the_current_tree() {
+    fn search_transport_follows_the_final_mount_mode() {
+        let linux = cfg!(target_os = "linux");
+        assert!(!config("rw").unwrap().search_ioctl);
+        assert_eq!(config("search_index=.").unwrap().search_ioctl, linux);
+        assert_eq!(config("ro,search_index=.,rw").unwrap().search_ioctl, linux);
+        assert!(!config("rw,search_index=.,ro").unwrap().search_ioctl);
         assert!(config("search_transport=ioctl").is_err());
         assert!(config("search_index=.,ro,search_transport=ioctl").is_err());
         assert!(config("search_index=.,search_transport=other").is_err());
-        let ioctl = config("search_transport=ioctl,search_index=.,rw");
-        assert_eq!(ioctl.is_ok(), cfg!(target_os = "linux"));
+        assert_eq!(
+            config("search_transport=ioctl,search_index=.,rw").is_ok(),
+            linux
+        );
+        assert_eq!(
+            config("search_transport=xattr,search_index=.").is_ok(),
+            linux
+        );
         #[cfg(target_os = "linux")]
         {
-            assert!(!ioctl.unwrap().search_xattrs());
-            assert!(config("search_index=.").unwrap().search_xattrs());
+            assert!(!config("rw").unwrap().search_xattrs());
+            assert!(!config("search_index=.").unwrap().search_xattrs());
+            assert!(config("search_index=.,ro").unwrap().search_xattrs());
+            assert!(
+                config("search_transport=ioctl,search_index=.,search_transport=xattr")
+                    .unwrap()
+                    .search_xattrs()
+            );
         }
+    }
+
+    #[test]
+    fn search_index_is_explicit_and_scoped_to_the_current_tree() {
         assert!(config("ro").unwrap().search_index.is_none());
         assert!(config("rw").unwrap().search_index.is_none());
         assert!(config("search_index=.").is_ok());

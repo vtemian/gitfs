@@ -1034,8 +1034,8 @@ fn writable_search_sees_local_changes_before_and_after_sync() {
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires permission to mount GitFS"]
-fn ioctl_search_sees_writes_without_search_xattrs() {
-    check_writable_search("search_index=.,search_transport=ioctl,merge_timeout=60");
+fn writable_search_supports_explicit_xattrs() {
+    check_writable_search("search_index=.,search_transport=xattr,merge_timeout=60");
 }
 
 #[cfg(target_os = "linux")]
@@ -1068,24 +1068,30 @@ fn check_writable_search(options: &str) {
     let seed = dir.join("seed");
     m.until(|| seed.is_file());
     #[cfg(target_os = "linux")]
-    if options.contains("search_transport=ioctl") {
+    {
         use std::os::fd::AsRawFd;
         // A write can be the very first operation to trigger GETXATTR.
         fs::write(&seed, "before").unwrap();
         let file = fs::File::open(&dir).unwrap();
+        let mut buf = [0u8; 64];
         let n = unsafe {
             libc::fgetxattr(
                 file.as_raw_fd(),
                 c"user.gitfs.search.before".as_ptr(),
-                std::ptr::null_mut(),
-                0,
+                buf.as_mut_ptr().cast(),
+                buf.len(),
             )
         };
-        assert_eq!(n, -1);
-        assert_eq!(
-            std::io::Error::last_os_error().raw_os_error(),
-            Some(libc::EOPNOTSUPP)
-        );
+        if options.contains("search_transport=xattr") {
+            assert!(n >= 0, "{}", std::io::Error::last_os_error());
+            assert_eq!(&buf[..n as usize], br#"["seed"]"#);
+        } else {
+            assert_eq!(n, -1);
+            assert_eq!(
+                std::io::Error::last_os_error().raw_os_error(),
+                Some(libc::EOPNOTSUPP)
+            );
+        }
     }
     let search = |q: &str| {
         let out = Command::new(BIN)
@@ -1100,7 +1106,7 @@ fn check_writable_search(options: &str) {
     assert_eq!(search("before"), ["seed"]);
     assert!(search("decision").is_empty());
     // Linux may probe security.capability for both truncate and write.
-    // Subsequent search attributes must still reach the index.
+    // Both transports must still reach the index after those probes.
     fs::write(&seed, "replacement").unwrap();
     assert!(search("before").is_empty());
     assert_eq!(search("replacement"), ["seed"]);
