@@ -3,7 +3,11 @@ title: GitFS manual
 description: Mount a Git branch, save files and recover older versions from the same directory.
 ---
 
-GitFS mounts one branch of a Git repository. Edit files in `current/` with your usual tools. GitFS groups the edits into commits and pushes them to the remote.
+GitFS is a FUSE filesystem for Git repositories. It lets you work on a branch with a file manager, an editor or a shell.
+
+## Mount
+
+Choose a repository, an existing branch and an empty directory. GitFS mounts `main` by default. Edit files in `current/` and GitFS groups your changes into commits and pushes them to the remote.
 
 [Install GitFS and make your first commit](usage.md#installation)
 
@@ -26,7 +30,7 @@ Open the copy under `history/` to read it as it was at that commit. You can comp
 
 [Compare two versions and restore a deleted file](filesystem.md#restore-a-deleted-file)
 
-## Manual
+## Chapters
 
 - [Getting started](usage.md) — install GitFS, mount a branch and check the remote.
 - [Filesystem](filesystem.md) — read snapshots, restore files and understand permissions.

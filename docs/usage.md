@@ -18,6 +18,17 @@ If `add-apt-repository` is missing, install `software-properties-common` first. 
 
 The [release archives](https://github.com/vtemian/gitfs/releases/tag/v2.5.0) include Linux and macOS binaries. Verify the archive against `SHA256SUMS` before extracting it. Linux requires FUSE 3 and OpenSSL 3. On macOS, install and enable macFUSE. The macOS binaries are not notarized.
 
+### Build from source
+
+The [source tree](https://github.com/vtemian/gitfs) requires Rust 1.91 or later, Cargo, a C compiler, pkg-config and the OpenSSL development files. From the project root on Linux, run
+
+```sh
+cargo build --release --locked
+target/release/gitfs --version
+```
+
+Put the resulting `gitfs` binary on your path. For `sudo mount` the binary must be on the system path.
+
 ## Local example
 
 Start in a directory you can write to. This example uses a local repository as the remote so you can try GitFS without a GitHub account. Run the commands in one terminal as your own user.
@@ -61,7 +72,11 @@ On macOS use `umount` instead. Keep `gitfs-demo/` to [restore a deleted file](fi
 
 ## Linux mount
 
-The Ubuntu package also works with `mount`. This example reads a WordPress theme without downloading the full history. Run it in a directory where `wp` does not already exist.
+The Ubuntu package also works with `mount -t fuse.gitfs`. The mount point must exist and be empty.
+
+### WordPress on GitHub
+
+Read a theme from the [WordPress fork](https://github.com/vtemian/WordPress/tree/gitfs-demo-search) without downloading the full history. Start in a directory where `wp` does not already exist.
 
 ```sh
 mkdir wp
@@ -81,11 +96,17 @@ sudo umount wp
 
 ## Checking and requesting sync
 
-Run `gitfs status notes` to see whether a file is still open, a commit is waiting to go out or a fetch failed. Close the files and run `gitfs sync --wait notes` to check the push. See [synchronization](synchronization.md) for a [two-writer example](synchronization.md#two-writers).
+Run `gitfs status notes` to see whether a file is still open, a commit is waiting to go out or a fetch failed. Close the files and run `gitfs sync --wait notes` to check the push. See what happens when [two writers edit the same file](synchronization.md#two-writers).
 
-## Replay the Linux kernel demo
+## Sharing notes
+
+### Replay the Linux kernel demo
 
 In the [recording](../recordings/linux-240.cast), one shell leaves a question about Rust drivers for the next. The second shell answers it, removes the question and reads it again from history. [Run both sessions](examples.md#linux-kernel) on a disposable repository.
+
+### WordPress for a coding agent
+
+In the [WordPress recording](../recordings/wordpress-240.cast), two sessions compare theme directories across 16 years. They share lists through a writable notebook. To try the same approach, [compare two snapshots](examples.md#wordpress) and [search a handoff](examples.md#search-a-shared-notebook).
 
 ## Git LFS
 
