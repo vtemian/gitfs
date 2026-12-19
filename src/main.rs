@@ -3,6 +3,8 @@ mod config;
 mod control;
 mod diagnostic;
 mod fs;
+#[cfg(all(test, target_os = "macos"))]
+mod fskit;
 mod fuse;
 mod history;
 mod lfs;
