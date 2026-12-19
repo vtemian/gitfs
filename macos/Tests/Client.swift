@@ -36,7 +36,7 @@ struct ClientTest {
         let after = try items.read(renamed, at: 0, length: payload.count + 8)
         precondition(after == payload)
         try items.close(renamed)
-        let volume = GitVolume(id: FSVolume.Identifier(uuid: UUID()), channel: channel)
+        let volume = GitVolume(id: FSVolume.Identifier(uuid: UUID()), channel: channel, readOnly: false)
         precondition(volume.volumeStatistics.totalBlocks > 0)
         let (dir, _) = try await volume.lookupItem(named: FSFileName(string: "current"), inDirectory: volume.root)
         let name = FSFileName(string: "notes.md")
@@ -60,6 +60,17 @@ struct ClientTest {
         let (history, _) = try await volume.lookupItem(named: FSFileName(string: "history"), inDirectory: volume.root)
         do {
             _ = try await volume.createItem(named: name, type: .file, inDirectory: history, attributes: attrs)
+            throw POSIXError(.EIO)
+        } catch POSIXError.EROFS {}
+        let ro = GitVolume(id: FSVolume.Identifier(uuid: UUID()), channel: channel, readOnly: true)
+        let (readonly, _) = try await ro.lookupItem(named: FSFileName(string: "current"), inDirectory: ro.root)
+        let (existing, _) = try await ro.lookupItem(named: FSFileName(string: "renamed"), inDirectory: readonly)
+        do {
+            try await ro.openItem(existing, modes: [.write])
+            throw POSIXError(.EIO)
+        } catch POSIXError.EROFS {}
+        do {
+            try await ro.removeItem(existing, named: FSFileName(string: "renamed"), fromDirectory: readonly)
             throw POSIXError(.EIO)
         } catch POSIXError.EROFS {}
         try channel.finish()

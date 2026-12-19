@@ -19,7 +19,14 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
     var root: FSItem { items.root }
     private var channel: Channel { items.channel }
 
-    init(id: FSVolume.Identifier, channel: Channel) {
+    private let readOnly: Bool
+
+    private func requireWritable() throws {
+        if readOnly { throw POSIXError(.EROFS) }
+    }
+
+    init(id: FSVolume.Identifier, channel: Channel, readOnly: Bool) {
+        self.readOnly = readOnly
         items = Items(channel: channel)
         super.init(volumeID: id, volumeName: FSFileName(string: "GitFS"))
     }
@@ -64,6 +71,7 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
     func createItem(named name: FSFileName, type: FSItem.ItemType, inDirectory directory: FSItem,
                     attributes: FSItem.SetAttributesRequest) async throws -> (FSItem, FSFileName) {
         try lock.withLock {
+            try requireWritable()
             let parent = try directory.node()
             let path = try parent.child(name)
             guard type == .file || type == .directory else { throw POSIXError(.ENOTSUP) }
@@ -77,6 +85,7 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
     func createSymbolicLink(named name: FSFileName, inDirectory directory: FSItem,
                             attributes: FSItem.SetAttributesRequest, linkContents: FSFileName) async throws -> (FSItem, FSFileName) {
         try lock.withLock {
+            try requireWritable()
             let parent = try directory.node()
             let path = try parent.child(name)
             try channel.perform("symlink", ["path": path, "target": linkContents.data])
@@ -86,6 +95,7 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
 
     func createLink(to item: FSItem, named name: FSFileName, inDirectory directory: FSItem) async throws -> FSFileName {
         try lock.withLock {
+            try requireWritable()
             let node = try item.node()
             guard !node.detached else { throw POSIXError(.ESTALE) }
             try channel.perform("link", ["path": node.path, "destination": directory.node().child(name)])
@@ -104,6 +114,7 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
     func renameItem(_ item: FSItem, inDirectory source: FSItem, named name: FSFileName, to newName: FSFileName,
                     inDirectory target: FSItem, overItem existing: FSItem?) async throws -> FSFileName {
         try lock.withLock {
+            try requireWritable()
             let old = try source.node().child(name)
             let parent = try target.node()
             let new = try parent.child(newName)
@@ -115,6 +126,7 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
 
     func removeItem(_ item: FSItem, named name: FSFileName, fromDirectory directory: FSItem) async throws {
         try lock.withLock {
+            try requireWritable()
             let path = try directory.node().child(name)
             let op = try items.metadata(path).kind == .directory ? "rmdir" : "unlink"
             try channel.perform(op, ["path": path])
@@ -132,10 +144,11 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
 
     func setAttributes(_ request: FSItem.SetAttributesRequest, on item: FSItem) async throws -> FSItem.Attributes {
         try lock.withLock {
+            try requireWritable()
             let node = try item.node()
             guard !node.detached else { throw POSIXError(.ESTALE) }
             let path = node.path
-            if request.isValid(.size) {
+            if request.isValid(.size), try items.metadata(path).kind == .file {
                 var args: [String: Any] = ["path": path, "size": request.size]
                 if node.writing { args["handle"] = node.handle }
                 try channel.perform("truncate", args)
@@ -204,6 +217,7 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
     func openItem(_ item: FSItem, modes: FSVolume.OpenModes) async throws {
         try lock.withLock {
             let node = try item.node()
+            if modes.contains(.write) { try requireWritable() }
             if try items.metadata(node.path).kind == .file {
                 _ = try items.open(node, writing: modes.contains(.write))
             }
@@ -231,7 +245,8 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
     }
 
     func write(contents: Data, to item: FSItem, at offset: off_t) async throws -> Int {
-        try lock.withLock { try items.write(contents, to: item.node(), at: offset) }
+        try requireWritable()
+        return try lock.withLock { try items.write(contents, to: item.node(), at: offset) }
     }
 }
 

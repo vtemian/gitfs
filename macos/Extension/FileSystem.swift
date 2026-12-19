@@ -25,14 +25,16 @@ final class GitFileSystem: FSUnaryFileSystem, FSUnaryFileSystemOperations {
     }
 
     func loadResource(resource: FSResource, options: FSTaskOptions) async throws -> FSVolume {
-        guard let url = (resource as? FSPathURLResource)?.url else { throw POSIXError(.EINVAL) }
+        guard let path = resource as? FSPathURLResource else { throw POSIXError(.EINVAL) }
+        let url = path.url
         guard !options.taskOptions.contains("-f") else { throw POSIXError(.ENOTSUP) }
         guard url.startAccessingSecurityScopedResource() else { throw POSIXError(.EACCES) }
         defer { url.stopAccessingSecurityScopedResource() }
         let channel = try Channel(directory: url)
         connection = channel
         containerStatus = .ready
-        return GitVolume(id: identifier(url).volumeIdentifier, channel: channel)
+        let readOnly = !path.isWritable || options.taskOptions.contains("--rdonly")
+        return GitVolume(id: identifier(url).volumeIdentifier, channel: channel, readOnly: readOnly)
     }
 
     func unloadResource(resource: FSResource, options: FSTaskOptions) async throws {

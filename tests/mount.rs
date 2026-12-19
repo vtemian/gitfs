@@ -122,10 +122,9 @@ fn mounted_roundtrip() {
     roundtrip(&seeded_project());
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
-fn mount_fuse_flags_enforce_read_only() {
+#[ignore = "requires permission to mount GitFS"]
+fn mount_flags_enforce_read_only() {
     let project = seeded_project();
     // Arguments emitted by mount.fuse when called by mount -t fuse.gitfs.
     let mut m = Mounted::start_with_options(&project, &["-o", "ro,branch=main,dev,suid"]);
@@ -210,7 +209,12 @@ fn paged_directory_reads_and_replacement_after_sync() {
 #[ignore = "requires permission to mount a FUSE filesystem"]
 fn cached_metadata_tracks_remote_changes_after_expiry() {
     let project = seeded_project();
-    let mut m = Mounted::start_with_options(&project, &["-o", "metadata_timeout=1"]);
+    let timeout = if cfg!(target_os = "linux") {
+        "metadata_timeout=1"
+    } else {
+        "metadata_timeout=0"
+    };
+    let mut m = Mounted::start_with_options(&project, &["-o", timeout]);
     let path = m.mount.join("current/seed");
     m.until(|| path.is_file());
     assert_eq!(fs::metadata(&path).unwrap().len(), 6);
