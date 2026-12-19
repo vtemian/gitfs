@@ -91,6 +91,6 @@ fusermount3 -u notes
 
 On shutdown GitFS makes a final attempt to commit and push. If it fails, GitFS keeps the checkout and logs its path. Copy that directory, including `.git/`, to safe storage before troubleshooting. The OS can remove temporary directories.
 
-In the saved copy, inspect `git status --short` and `git diff HEAD` for edits. Use `git log --oneline --branches --not --remotes` to find unpublished commits. Check the remote before pushing. If you use Git LFS, upload the [LFS objects](usage.md#git-lfs) first.
+In the saved copy, inspect `git status --short` and `git diff HEAD` for edits. Use `git log --oneline --branches --not --remotes` to find unpublished commits. Check the remote before pushing. If you use Git LFS, upload the [LFS objects](arguments.md#git-lfs) first.
 
 A persistent checkout must be clean, unlocked and fully pushed before GitFS can reuse it. Keep the saved copy until you have checked the files on the remote.

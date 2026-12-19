@@ -1,35 +1,55 @@
 ---
 title: How GitFS works
-linktitle: GitFS internals
-menu:
-  global:
-    weight: 1
+description: How GitFS serves two views of a branch, collects edits and merges incoming changes.
 ---
+
+A mount has one private Git checkout. `current/` reads and writes its working files. `history/` reads Git objects directly, so opening an old file leaves the working tree alone.
+
+```text
+Application
+    │
+    └── FUSE mount
+        ├── current/ ─── working tree
+        └── history/ ─── commits, trees and blobs
+
+Private checkout                      Remote
+    working tree
+        │ commit
+        ▼
+    local branch ────── push ───────► branch
+        ▲                                │
+        │ fast-forward or merge          │ fetch
+        └──────────── origin/main ◄──────┘
+```
 
 ## Request handling
 
-`src/fuse.rs` loads the high-level FUSE runtime when mounting. The operation table uses the macFUSE 2.9 layout on macOS and the FUSE 3 layout on Linux. Callbacks translate OS errors into negative errno values and dispatch into `src/fs.rs`. Filesystem state is serialized by a mutex. Open handles hold the real working file or immutable snapshot data, so reads use the requested offset.
+When an editor opens `current/plan.txt`, the kernel sends a request through FUSE. [The FUSE adapter](../src/fuse.rs) passes the path to the [filesystem](../src/fs.rs). GitFS checks the parent directories, permissions and ignore rules before writing. It records the affected paths while the editor works.
 
-Paths are matched by directory component. The working view hides Git metadata, checks parent directories for symlinks and applies ignore rules before writes. An empty directory is represented by a hidden `.keep` file. Only modes 0644 and 0755 are accepted by chmod.
+A save can involve several writes, a rename and a deletion. GitFS waits until every writable handle is closed and the quiet period has passed. It commits the resulting tree once. If the tree matches the last commit, there is nothing to push.
 
 ## Snapshots
 
-`src/history.rs` walks reachable commits from HEAD and groups them by local calendar day. Each snapshot is identified by its time and ten hexadecimal digits of the commit ID. A bounded cache holds immutable tree lookups. When HEAD advances the walker excludes the previous ancestry. A history lookup never passes a user-supplied revision expression to Git.
+[The history walker](../src/history.rs) starts at `HEAD`. It groups reachable commits by local date and names each snapshot with the time and a short commit ID. When the branch advances, GitFS walks the new history without revisiting the previous ancestry.
+
+Opening `plan.txt` in a snapshot resolves the path in that commit's tree. GitFS keeps a bounded cache of these lookups. For a Git LFS pointer, it checks the size and SHA-256 of the payload before returning the bytes.
 
 ## Synchronization
 
-GitFS starts its workers during FUSE initialization, after daemonization. Filesystem changes accumulate until the configured quiet period and the last writable handle closes. One change keeps its descriptive commit message. A batch receives a summary of affected paths, additions and removals. An unchanged tree produces no commit.
+The [sync worker](../src/worker.rs) schedules a fetch on a separate Git handle. While a fetch is running, editors can write files and GitFS can make local commits. Fetch and push take turns because both update the remote-tracking branch.
 
-The sync worker in `src/worker.rs` schedules a background fetch on a separate repository handle, including while files are open for writing. The fetch worker updates the remote-tracking ref. The sync worker alone commits, changes the checkout and pushes. It can commit while a download stalls. Fetch and push run one at a time because both update the tracking ref. Neither holds the filesystem lock during network transfer.
+Before changing the working tree, the worker checks again for writers and pending edits. This is why `gitfs status` can report an incoming commit before its files appear.
 
-Before applying a fetched tip, GitFS rechecks the open handles and pending edits under the filesystem lock. A new writer delays checkout across the entire mount. An incoming commit can therefore appear in [status](usage.md#checking-and-requesting-sync) before its files appear in `current/` or its snapshot appears in `history/`.
+- If only the remote advanced, GitFS moves the local branch to that commit.
+- If only the local branch advanced, GitFS pushes it.
+- If both advanced, GitFS [merges the trees](../src/repository.rs) and records both parents. On a conflict, the local version wins. See [two writers](synchronization.md#two-writers).
 
-The local control listener in `src/control.rs` accepts status and sync requests on a Unix socket in a private directory owned by the mounting user. It hashes the canonical mount path to name the socket. Status reads the latest local state without contacting the remote. A sync request wakes the sync worker and requests a fresh fetch. The downloader stops before the final shutdown sync.
+If the remote rejects the push, GitFS fetches again before retrying. On unmount it makes one last attempt. A failed final sync leaves the checkout on disk for [recovery](synchronization.md#after-a-failed-unmount).
 
-A remote-only change fast-forwards the branch. For divergence, `src/repository.rs` uses libgit2 to merge the two tips in memory. Nonconflicting changes are combined. For conflicts the entire local version wins, including deletions. GitFS checks out the result and records both parents. It pushes without force. A rejected push triggers another fetch and integration attempt with exponential backoff capped at 32 seconds.
+## Checkout and cache invalidation
 
-Conflicts produce a warning with both commit IDs. Debug logging also identifies each affected path. A file that wins a conflict excludes any incompatible incoming directory at the same path. Renaming a directory containing a protected submodule is rejected to keep the gitlink and `.gitmodules` paths aligned.
+On Linux, GitFS tells the kernel which paths changed during checkout. This includes parent directories, file data and affected history dates. With FUSE entry expiry (protocol 7.38 or newer), the next lookup also rechecks changed names. Negative lookups are never cached.
 
-GitFS merges Git data without executing code from the repository. A clean merge can still break dependencies when one commit removes an API and another introduces a caller. Build and test the merged revision in CI. Both parent snapshots remain available under `history/` for recovery.
+An open directory scan keeps its original list of names. Start a new scan to see added or removed files. On supported read-only mounts the kernel can skip repeated open requests, so a missing LFS object may produce an error on the first read.
 
-On shutdown the worker closes remaining handles, commits pending writes and attempts to send outstanding commits. A failure retains the checkout and reports its path. See [recovery](usage.md#shutdown-and-recovery).
+If a name cannot be expired, the worker waits out the metadata timeout before reporting success. If file pages cannot be invalidated, GitFS disables page reuse or stops the mount when the kernel is skipping open requests. See [kernel cache behavior](arguments.md#kernel-cache-behavior) for defaults.
