@@ -1,0 +1,42 @@
+import CryptoKit
+import Foundation
+import FSKit
+
+@main
+struct GitFSExtension: UnaryFileSystemExtension {
+    let fileSystem = GitFileSystem()
+}
+
+final class GitFileSystem: FSUnaryFileSystem, FSUnaryFileSystemOperations {
+    private var connection: Channel?
+
+    private func identifier(_ url: URL) -> FSContainerIdentifier {
+        // Probe and load can occur in different extension processes.
+        let digest = SHA256.hash(data: Data(url.standardizedFileURL.path.utf8))
+        return FSContainerIdentifier(uuid: digest.withUnsafeBytes {
+            UUID(uuid: $0.loadUnaligned(as: uuid_t.self))
+        })
+    }
+
+    func probeResource(resource: FSResource) async throws -> FSProbeResult {
+        guard let url = (resource as? FSPathURLResource)?.url,
+              url.lastPathComponent.hasPrefix("gitfs-") else { return .notRecognized }
+        return .usable(name: "GitFS", containerID: identifier(url))
+    }
+
+    func loadResource(resource: FSResource, options: FSTaskOptions) async throws -> FSVolume {
+        guard let url = (resource as? FSPathURLResource)?.url else { throw POSIXError(.EINVAL) }
+        guard !options.taskOptions.contains("-f") else { throw POSIXError(.ENOTSUP) }
+        guard url.startAccessingSecurityScopedResource() else { throw POSIXError(.EACCES) }
+        defer { url.stopAccessingSecurityScopedResource() }
+        let channel = try Channel(directory: url)
+        connection = channel
+        containerStatus = .ready
+        return GitVolume(id: identifier(url).volumeIdentifier, channel: channel)
+    }
+
+    func unloadResource(resource: FSResource, options: FSTaskOptions) async throws {
+        defer { connection = nil }
+        try connection?.finish()
+    }
+}

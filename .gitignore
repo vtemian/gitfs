@@ -22,3 +22,4 @@ test_venv/
 vagrantenv/
 
 *~
+/macos/GitFS.xcodeproj/
