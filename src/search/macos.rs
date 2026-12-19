@@ -145,4 +145,58 @@ mod tests {
         assert_eq!(reader.read("orig").unwrap(), br#"["file"]"#);
         worker.finish().unwrap();
     }
+
+    #[test]
+    #[ignore = "requires the gitfs executable built by make test-protocol"]
+    fn search_cli() {
+        use std::process::{Command, Stdio};
+
+        let cli = std::env::var_os("GITFS_TEST_CLI").unwrap();
+        let f = fixture("ro,search_index=notes");
+        let dir = f.fs.config.mount.join("current/notes");
+        fs::create_dir_all(&dir).unwrap();
+        let source = f.fs.root.join("notes");
+        fs::create_dir(&source).unwrap();
+        let names = (0..400)
+            .map(|id| format!("note-{id:04}.md"))
+            .collect::<Vec<_>>();
+        for name in &names {
+            fs::write(source.join(name), "memorie comună").unwrap();
+        }
+        let expected = serde_json::to_string(&names).unwrap();
+        assert!(expected.len() > 4096);
+        let worker = worker::Worker::start(Arc::new(Mutex::new(f.fs))).unwrap();
+        let once = Command::new(&cli)
+            .arg("search")
+            .arg(&dir)
+            .arg("comună")
+            .output()
+            .unwrap();
+        assert!(once.status.success(), "{once:?}");
+        assert_eq!(
+            String::from_utf8(once.stdout).unwrap(),
+            format!("{expected}\n")
+        );
+
+        let mut child = Command::new(&cli)
+            .args(["search", "--stdin"])
+            .arg(&dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"memorie\r\nMemorie\nmemorie\n")
+            .unwrap();
+        let repeated = child.wait_with_output().unwrap();
+        assert!(repeated.status.success());
+        assert_eq!(
+            String::from_utf8(repeated.stdout).unwrap(),
+            format!("{expected}\n[]\n{expected}\n")
+        );
+        worker.finish().unwrap();
+    }
 }

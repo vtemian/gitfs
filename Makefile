@@ -41,8 +41,11 @@ test-protocol:
 	    -parse-as-library -application-extension -warnings-as-errors \
 	    $(filter-out macos/Extension/FileSystem.swift,$(wildcard macos/Extension/*.swift)) \
 	    macos/Tests/Client.swift -o "$(CARGO_TARGET_DIR)/test-fskit"
-	GITFS_SWIFT_TEST="$(abspath $(CARGO_TARGET_DIR))/test-fskit" $(CARGO) test --locked --bin gitfs \
-	    -- --ignored --exact fskit::channel::tests::swift_client --nocapture
+	$(CARGO) build --locked --bin gitfs
+	GITFS_SWIFT_TEST="$(abspath $(CARGO_TARGET_DIR))/test-fskit" \
+	    GITFS_TEST_CLI="$(abspath $(CARGO_TARGET_DIR))/debug/gitfs" \
+	    $(CARGO) test --locked --bin gitfs -- --ignored --exact --nocapture \
+	    fskit::channel::tests::swift_client search::macos::tests::search_cli
 
 DOCKER_CONTEXT_TAR := target/gitfs-test.tar
 DOCKER_BUILD := docker build -f Dockerfile.test -t gitfs-test -
