@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail, ensure};
 use channel::Endpoint;
 use std::{
     env,
-    io::{IsTerminal, Read},
+    io::{IsTerminal, Read, Write},
     net::Shutdown,
     os::{fd::OwnedFd, unix::net::UnixStream},
     path::Path,
@@ -76,24 +76,32 @@ pub fn background(cfg: &Config) -> Result<bool> {
         );
         return Ok(false);
     }
+    let mut command = Command::new(env::current_exe()?);
+    command.args(env::args_os().skip(1));
+    launch_background(command)?;
+    Ok(true)
+}
+
+fn launch_background(mut command: Command) -> Result<Child> {
     let (mut parent, child) = UnixStream::pair()?;
-    let mut process = Command::new(env::current_exe()?)
-        .args(env::args_os().skip(1))
+    let mut process = command
         .env(CHILD, "1")
         .stdin(Stdio::from(OwnedFd::from(child)))
         .spawn()?;
+    // Drop the command's copy of the socket so an early exit delivers EOF.
+    drop(command);
     let mut ready = [0];
     if parent.read_exact(&mut ready).is_err() || ready != [1] {
         bail!("mount process stopped before startup ({})", process.wait()?);
     }
-    Ok(true)
+    Ok(process)
 }
 
 fn ready(cfg: &Config) -> Result<()> {
     if !cfg.foreground {
-        nix::unistd::write(std::io::stdin(), &[1])?;
-        // Release the parent's pipes after reporting startup diagnostics.
-        use std::os::fd::AsRawFd;
+        use std::os::fd::{AsFd, AsRawFd};
+        let mut parent = UnixStream::from(std::io::stdin().as_fd().try_clone_to_owned()?);
+        // Release the parent's pipes before acknowledging startup.
         let null = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -104,6 +112,7 @@ fn ready(cfg: &Config) -> Result<()> {
                 return Err(std::io::Error::last_os_error().into());
             }
         }
+        parent.write_all(&[1])?;
     }
     Ok(())
 }
@@ -128,7 +137,6 @@ pub fn mount(fs: Filesystem, cfg: &Config) -> Result<()> {
         unsafe { libc::signal(signal, stop as *const () as libc::sighandler_t) };
     }
     session(fs, cfg, endpoint, &mut mount)
-        .context("FSKit mount failed. Open GitFS.app and enable GitFS in System Settings → General → Login Items & Extensions → File System Extensions")
 }
 
 fn session(fs: Filesystem, cfg: &Config, endpoint: Endpoint, mount: &mut Command) -> Result<()> {
@@ -145,6 +153,11 @@ fn supervise(fs: Filesystem, cfg: &Config, endpoint: Endpoint, helper: &mut Chil
     let start = Instant::now();
     let check = |helper: &mut Child| -> Result<bool> {
         if let Some(status) = helper.try_wait()? {
+            if status.code() == Some(69) {
+                bail!(
+                    "FSKit unavailable ({status}). Open GitFS.app and enable GitFS in System Settings → General → Login Items & Extensions → File System Extensions"
+                );
+            }
             ensure!(status.success(), "mount helper failed ({status})");
             return Ok(true);
         }
@@ -173,11 +186,14 @@ fn supervise(fs: Filesystem, cfg: &Config, endpoint: Endpoint, helper: &mut Chil
     let result = thread::scope(|scope| -> Result<()> {
         let server = scope.spawn(move || channel::serve(stream, &state));
         let startup = (|| {
-            while !check(helper)? {
+            loop {
+                let mounted = check(helper)?;
                 ensure!(!server.is_finished(), "FSKit disconnected during startup");
+                if mounted {
+                    return ready(cfg);
+                }
                 thread::sleep(Duration::from_millis(25));
             }
-            ready(cfg)
         })();
         if let Err(e) = startup {
             let _ = cancel.shutdown(Shutdown::Both);
@@ -213,6 +229,14 @@ mod tests {
         let err =
             check_extension(&dir.path().join("GitFS.app/Contents/Helpers/gitfs")).unwrap_err();
         assert!(err.to_string().contains("provisioning profile"));
+    }
+
+    #[test]
+    fn background_rejects_exit_without_a_ready_signal() {
+        for program in ["/usr/bin/true", "/usr/bin/false"] {
+            let err = launch_background(Command::new(program)).unwrap_err();
+            assert!(err.to_string().contains("before startup"));
+        }
     }
 
     #[test]

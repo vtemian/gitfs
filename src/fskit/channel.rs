@@ -129,11 +129,34 @@ mod tests {
     #[test]
     #[ignore = "requires the Swift client test executable"]
     fn swift_client() {
-        let f = fixture("foreground=true,merge_timeout=0.25");
+        use std::{env, process::Command};
+
+        if env::var_os(super::super::CHILD).is_some() {
+            run_client("merge_timeout=0.25");
+            return;
+        }
+        run_client("foreground=true,merge_timeout=0.25");
+        // Exercise the real child process and readiness socket. Wait for
+        // the child to verify the final remote contents after unmount.
+        let mut command = Command::new(env::current_exe().unwrap());
+        command.args([
+            "--ignored",
+            "--exact",
+            "fskit::channel::tests::swift_client",
+            "--nocapture",
+        ]);
+        let mut process = super::super::launch_background(command).unwrap();
+        assert!(process.wait().unwrap().success());
+    }
+
+    fn run_client(options: &str) {
+        let f = fixture(options);
         let cfg = f.fs.config.clone();
+        assert!(!super::super::background(&cfg).unwrap());
         let endpoint = Endpoint::bind().unwrap();
         let mut child = std::process::Command::new(std::env::var_os("GITFS_SWIFT_TEST").unwrap())
             .arg(endpoint.directory.path())
+            .stdin(std::process::Stdio::null())
             .spawn()
             .unwrap();
         // Substitute only the mount helper. Use the real Rust server, sync
