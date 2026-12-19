@@ -247,11 +247,11 @@ fn measure(
 
 pub(crate) fn run(root: &Path, binary: &str, expected: &[String]) {
     env::set_var("INTERVAL", "300");
-    // Keep an older baseline on its default xattr protocol. A cold control
-    // uses the candidate transport but never receives a search request.
+    // Let each binary select its default unless a transport is requested.
+    // Older baseline binaries do not recognize search_transport at all.
     let indexed = match env::var("WRITABLE_TRANSPORT").as_deref() {
-        Err(env::VarError::NotPresent) | Ok("xattr") => OPT.to_owned(),
-        Ok("ioctl") => format!("{OPT},search_transport=ioctl"),
+        Err(env::VarError::NotPresent) => OPT.to_owned(),
+        Ok(transport @ ("xattr" | "ioctl")) => format!("{OPT},search_transport={transport}"),
         _ => panic!("WRITABLE_TRANSPORT must be xattr or ioctl"),
     };
     let mode = env::var("WRITABLE_CONTROL");
