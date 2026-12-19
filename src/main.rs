@@ -3,9 +3,14 @@ mod config;
 mod control;
 mod diagnostic;
 mod fs;
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 mod fskit;
+#[cfg(target_os = "linux")]
 mod fuse;
+#[cfg(target_os = "macos")]
+use fskit as platform;
+#[cfg(target_os = "linux")]
+use fuse as platform;
 mod history;
 mod lfs;
 mod logging;
@@ -27,6 +32,10 @@ fn run() -> Result<()> {
         return result;
     }
     let mut cfg = Cli::parse().config()?;
+    #[cfg(target_os = "macos")]
+    if fskit::background(&cfg)? {
+        return Ok(());
+    }
     cfg.prepare()?;
     logging::init(&cfg)?;
     let cfg = Arc::new(cfg);
@@ -37,7 +46,7 @@ fn run() -> Result<()> {
             checkout.path.display()
         )
     })?;
-    fuse::mount(fs, &cfg).with_context(|| {
+    platform::mount(fs, &cfg).with_context(|| {
         format!(
             "mount stopped, checkout retained at {}",
             checkout.path.display()
@@ -55,16 +64,6 @@ fn main() -> std::process::ExitCode {
         0
     };
     log::logger().flush();
-    #[cfg(target_os = "macos")]
-    if fuse::loaded() {
-        // macFUSE 2.9 can call CFRelease(NULL) in its process destructor
-        // after a denied mount. All workers, checkouts and Rust resources
-        // owned by run() have already been finalized here.
-        use std::io::Write;
-        let _ = std::io::stdout().flush();
-        let _ = std::io::stderr().flush();
-        unsafe { libc::_exit(status.into()) };
-    }
     status.into()
 }
 

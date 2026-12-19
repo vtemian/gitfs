@@ -497,6 +497,7 @@ impl Filesystem {
         Ok(s)
     }
 
+    #[cfg(any(test, target_os = "linux"))]
     pub fn access(&mut self, path: &Path, mode: i32) -> io::Result<()> {
         self.stat(path)?;
         if mode & libc::W_OK != 0 {

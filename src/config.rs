@@ -338,6 +338,7 @@ impl Config {
     }
 
     // Only raise the one-second ceiling after negotiating checkout invalidation.
+    #[cfg(any(test, target_os = "linux"))]
     pub fn initial_attribute_timeout(&self) -> Duration {
         self.attribute_timeout().min(Duration::from_secs(1))
     }

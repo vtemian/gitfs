@@ -129,26 +129,28 @@ mod tests {
     #[test]
     #[ignore = "requires the Swift client test executable"]
     fn swift_client() {
-        let f = fixture("");
-        let state = Arc::new(Mutex::new(f.fs));
+        let f = fixture("foreground=true");
+        let cfg = f.fs.config.clone();
         let endpoint = Endpoint::bind().unwrap();
         let mut child = std::process::Command::new(std::env::var_os("GITFS_SWIFT_TEST").unwrap())
             .arg(endpoint.directory.path())
             .spawn()
             .unwrap();
-        let start = std::time::Instant::now();
-        let connection = loop {
-            if let Some(client) = endpoint.accept().unwrap() {
-                break client;
-            }
-            assert!(child.try_wait().unwrap().is_none() && start.elapsed().as_secs() < 15);
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        connection
-            .set_read_timeout(Some(Duration::from_secs(30)))
-            .unwrap();
-        serve(connection, &state).unwrap();
+        // Substitute only the mount helper. Use the real Rust server, sync
+        // worker and Swift volume, including the last push on disconnect.
+        super::super::session(
+            f.fs,
+            &cfg,
+            endpoint,
+            &mut std::process::Command::new("/usr/bin/true"),
+        )
+        .unwrap();
         assert!(child.wait().unwrap().success());
-        state.lock().unwrap().commit().unwrap();
+        let repo = git2::Repository::open(&cfg.remote).unwrap();
+        let tree = repo.head().unwrap().peel_to_tree().unwrap();
+        let blob = repo
+            .find_blob(tree.get_name("renamed").unwrap().id())
+            .unwrap();
+        assert_eq!(blob.content(), vec![0x7f; 1024 * 1024 + 8]);
     }
 }
