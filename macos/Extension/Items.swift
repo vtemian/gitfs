@@ -3,7 +3,7 @@ import FSKit
 
 struct Metadata: Decodable {
     let mode, uid, gid, links: UInt32
-    let size, allocated: UInt64
+    let inode, size, allocated: UInt64
     let access, modified, changed, created: [Int]
 
     var kind: FSItem.ItemType {
@@ -71,6 +71,7 @@ final class Items {
     let root = Node(number: .rootDirectory, parent: .parentOfRoot, path: Data([47]))
     private var next: UInt64 = 3
     private var identifiers: [Data: FSItem.Identifier] = [:]
+    private var inodes: [UInt64: FSItem.Identifier] = [:]
     private var active: [Data: Node] = [:]
     let channel: Channel
 
@@ -86,12 +87,18 @@ final class Items {
 
     func lookup(_ path: Data, in parent: Node, retain: Bool = true) throws -> (Node, Metadata) {
         let stat = try metadata(path)
-        if let node = active[path] { return (node, stat) }
-        if identifiers[path] == nil {
-            identifiers[path] = FSItem.Identifier(rawValue: next)
-            next += 1
+        // Working files have a real inode. Share its identifier between
+        // hard links, but keep their parent and name separate. Virtual
+        // history entries have no backing inode and use their full path.
+        let previous = stat.inode == 0 ? identifiers[path] : inodes[stat.inode]
+        if let node = active[path] {
+            if node.number == previous { return (node, stat) }
+            forget(path)
         }
-        guard let id = identifiers[path] else { throw POSIXError(.EOVERFLOW) }
+        guard let id = previous ?? FSItem.Identifier(rawValue: next) else { throw POSIXError(.EOVERFLOW) }
+        if previous == nil { next += 1 }
+        if stat.inode != 0 { inodes[stat.inode] = id }
+        identifiers[path] = id
         let node = Node(number: id, parent: parent.number, path: path)
         if retain { active[path] = node }
         return (node, stat)

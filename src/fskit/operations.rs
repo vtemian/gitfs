@@ -29,6 +29,7 @@ impl Bytes {
 pub(super) enum Request {
     Stat {
         path: Bytes,
+        handle: Option<u64>,
     },
     Space,
     List {
@@ -112,10 +113,14 @@ impl Request {
     pub(super) fn run(&self, fs: &mut Filesystem) -> io::Result<Value> {
         use Request::*;
         match self {
-            Stat { path } => {
-                let s = fs.stat(path.path())?;
+            Stat { path, handle } => {
+                let s = if let Some(id) = handle {
+                    fs.open_file_stat(*id)?.ok_or_else(|| errno(libc::ESTALE))?
+                } else {
+                    fs.stat(path.path())?
+                };
                 return Ok(json!({
-                    "mode": s.st_mode, "uid": s.st_uid, "gid": s.st_gid, "links": s.st_nlink,
+                    "inode": s.st_ino, "mode": s.st_mode, "uid": s.st_uid, "gid": s.st_gid, "links": s.st_nlink,
                     "size": s.st_size, "allocated": s.st_blocks * 512,
                     "access": [s.st_atime, s.st_atime_nsec],
                     "modified": [s.st_mtime, s.st_mtime_nsec],

@@ -395,12 +395,12 @@ impl Filesystem {
     // A read handle for an ordinary working file already passed the LFS
     // pointer check in open(). Stat that descriptor, even after a rename.
     // Snapshots and LFS payloads still need their virtual path attributes.
-    #[cfg(target_os = "linux")]
     pub fn open_file_stat(&self, id: u64) -> io::Result<Option<libc::stat>> {
         let file = match self.handles.get(&id) {
             Some(Handle::Working {
                 file,
-                writable: false,
+                #[cfg(target_os = "linux")]
+                    writable: false,
                 ..
             }) => file,
             Some(Handle::Stale) => return Err(errno(libc::ESTALE)),

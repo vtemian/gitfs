@@ -59,7 +59,21 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
     func activate(options: FSTaskOptions) async throws -> FSItem { root }
     func deactivate(options: FSDeactivateOptions) async throws { try lock.withLock { try items.flush() } }
     func synchronize(flags: FSSyncFlags) async throws { try lock.withLock { try items.flush() } }
-    func reclaimItem(_ item: FSItem) async throws { try lock.withLock { try items.reclaim(item.node()) } }
+    func reclaimItem(_ item: FSItem) async throws {
+        try lock.withLock {
+            #if compiler(>=6.4)
+            if #available(macOS 27, *) {
+                var result: Result<Void, Error>?
+                _ = item.tryReclaim {
+                    result = Result { try self.items.reclaim(item.node()) }
+                }
+                try result?.get()
+                return
+            }
+            #endif
+            try items.reclaim(item.node())
+        }
+    }
 
     func lookupItem(named name: FSFileName, inDirectory directory: FSItem) async throws -> (FSItem, FSFileName) {
         try lock.withLock {
@@ -137,7 +151,11 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
     func attributes(_ request: FSItem.GetAttributesRequest, of item: FSItem) async throws -> FSItem.Attributes {
         try lock.withLock {
             let node = try item.node()
-            guard !node.detached else { throw POSIXError(.ESTALE) }
+            if node.detached {
+                guard let handle = node.handle else { throw POSIXError(.ESTALE) }
+                let stat: Metadata = try channel.call("stat", ["path": node.path, "handle": handle])
+                return stat.attributes(for: node)
+            }
             return try items.metadata(node.path).attributes(for: node)
         }
     }
@@ -227,7 +245,7 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
     func closeItem(_ item: FSItem, modes: FSVolume.OpenModes) async throws {
         try lock.withLock {
             let node = try item.node()
-            if modes.isEmpty || (node.writing && !modes.contains(.write)) {
+            if modes.isEmpty || (!node.detached && node.writing && !modes.contains(.write)) {
                 try items.close(node)
                 if modes.contains(.read) { _ = try items.open(node, writing: false) }
             }
