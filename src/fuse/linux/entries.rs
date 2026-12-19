@@ -13,7 +13,7 @@ type Expire = unsafe extern "C" fn(Buffer, u64, Name, usize, libc::c_uint) -> c_
 #[repr(C)]
 struct Io {
     writev: unsafe extern "C" fn(c_int, *mut libc::iovec, c_int, Buffer) -> isize,
-    read: unsafe extern "C" fn(c_int, Buffer, usize, Buffer) -> isize,
+    read: unsafe extern "C-unwind" fn(c_int, Buffer, usize, Buffer) -> isize,
     splice_receive: Unused,
     splice_send: Unused,
 }
@@ -73,11 +73,14 @@ const SETATTR: u32 = 4;
 const LINK: u32 = 13;
 const FUSE_NOTIFY_INVAL_INODE: i32 = 2;
 
-unsafe extern "C" fn read(fd: c_int, buf: Buffer, len: usize, _: Buffer) -> isize {
+// libfuse cancels threads blocked in read(2) during multi-threaded
+// shutdown. Allow glibc's forced unwind through both read callbacks.
+// Keep the cancellation point free of live Drop guards.
+unsafe extern "C-unwind" fn read(fd: c_int, buf: Buffer, len: usize, _: Buffer) -> isize {
     unsafe { libc::read(fd, buf, len) }
 }
 
-unsafe extern "C" fn read_request(fd: c_int, buf: Buffer, len: usize, _: Buffer) -> isize {
+unsafe extern "C-unwind" fn read_request(fd: c_int, buf: Buffer, len: usize, _: Buffer) -> isize {
     let n = unsafe { libc::read(fd, buf, len) };
     // linux/fuse.h: 40-byte fuse_in_header, then fuse_link_in.oldnodeid.
     REQUEST.set(if n >= 40 {
