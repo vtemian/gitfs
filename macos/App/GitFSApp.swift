@@ -4,12 +4,16 @@ import FSKit
 @main
 struct GitFSApp {
     @MainActor static func main() async {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
         let extensions = try? await FSClient.shared.installedExtensions
         let enabled = extensions?.contains { module in
             module.bundleIdentifier == "md.gitfs.app.filesystem" && module.isEnabled
         } == true
+        if CommandLine.arguments.contains("--check-extension") {
+            guard extensions != nil else { exit(EX_SOFTWARE) }
+            exit(enabled ? EXIT_SUCCESS : EX_UNAVAILABLE)
+        }
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
         let alert = NSAlert()
         if enabled {
             alert.messageText = "GitFS is ready"

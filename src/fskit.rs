@@ -8,9 +8,10 @@ use anyhow::{Context, Result, bail, ensure};
 use channel::Endpoint;
 use std::{
     env,
-    io::Read,
+    io::{IsTerminal, Read},
     net::Shutdown,
     os::{fd::OwnedFd, unix::net::UnixStream},
+    path::Path,
     process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex,
@@ -23,6 +24,36 @@ use std::{
 const CHILD: &str = "_GITFS_MOUNT_CHILD";
 static STOP: AtomicBool = AtomicBool::new(false);
 
+// A standalone cargo binary can use an already installed extension. For
+// the bundled helper, diagnose unsigned or disabled builds before cloning.
+fn check_extension(exe: &Path) -> Result<()> {
+    if !exe.ends_with("Contents/Helpers/gitfs") {
+        return Ok(());
+    }
+    let contents = exe
+        .parent()
+        .and_then(Path::parent)
+        .context("invalid app bundle")?;
+    let profile = contents.join("Extensions/GitFSModule.appex/Contents/embedded.provisionprofile");
+    ensure!(
+        profile.is_file(),
+        "this GitFS.app has no FSKit provisioning profile. Build a signed app with make macos-app"
+    );
+    let status = Command::new(contents.join("MacOS/GitFS"))
+        .arg("--check-extension")
+        .status()?;
+    // If discovery itself failed, let the system mount helper decide.
+    if status.code() == Some(69) {
+        if std::io::stdin().is_terminal()
+            && let Some(app) = contents.parent()
+        {
+            let _ = Command::new("/usr/bin/open").arg(app).status();
+        }
+        bail!("open GitFS.app, enable GitFS in File System Extensions, then retry");
+    }
+    Ok(())
+}
+
 // Re-exec before opening Git or creating threads. Wait for both the extension
 // handshake and /sbin/mount success before returning control to the shell.
 pub fn background(cfg: &Config) -> Result<bool> {
@@ -31,6 +62,9 @@ pub fn background(cfg: &Config) -> Result<bool> {
         cfg.attribute_timeout().is_zero(),
         "metadata_timeout is managed by FSKit on macOS"
     );
+    if env::var_os(CHILD).is_none() {
+        check_extension(&env::current_exe()?)?;
+    }
     if cfg.foreground {
         return Ok(false);
     }
@@ -171,6 +205,15 @@ fn supervise(fs: Filesystem, cfg: &Config, endpoint: Endpoint, helper: &mut Chil
 mod tests {
     use super::*;
     use crate::tests::fixture;
+
+    #[test]
+    fn unsigned_app_fails_before_opening_a_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        check_extension(&dir.path().join("target/debug/gitfs")).unwrap();
+        let err =
+            check_extension(&dir.path().join("GitFS.app/Contents/Helpers/gitfs")).unwrap_err();
+        assert!(err.to_string().contains("provisioning profile"));
+    }
 
     #[test]
     fn failed_mount_reaps_helper_and_removes_endpoint() {
