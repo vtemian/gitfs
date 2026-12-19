@@ -107,10 +107,12 @@ impl Api {
                         session,
                         loop_thread: libc::pthread_self(),
                     })));
-                    if !cfg.attribute_timeout().is_zero() {
+                    if !cfg.attribute_timeout().is_zero()
+                        || (!cfg.read_only() && cfg.search_index.is_some())
+                    {
                         mount.entries = self
                             .entries
-                            .and_then(|api| api.install(session, can_stop, !cfg.read_only()));
+                            .and_then(|api| api.install(session, can_stop, cfg));
                     }
                     let notify =
                         notifier(active.clone(), self.invalidate, cfg, mount.entries.clone());

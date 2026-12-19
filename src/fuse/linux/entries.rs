@@ -37,11 +37,19 @@ impl Api {
         self,
         session: Buffer,
         can_stop: bool,
-        writable: bool,
+        cfg: &Config,
     ) -> Option<Arc<Entries>> {
         let io = Io {
             writev,
-            read: if writable { read_request } else { read },
+            read: if cfg.read_only() {
+                read
+            } else if cfg.search_index.is_none() {
+                read_request
+            } else if cfg.allow_root {
+                read_indexed::<true>
+            } else {
+                read_indexed::<false>
+            },
             splice_receive: None,
             splice_send: None,
         };
@@ -78,6 +86,62 @@ const FUSE_NOTIFY_INVAL_INODE: i32 = 2;
 // Keep the cancellation point free of live Drop guards.
 unsafe extern "C-unwind" fn read(fd: c_int, buf: Buffer, len: usize, _: Buffer) -> isize {
     unsafe { libc::read(fd, buf, len) }
+}
+
+// Linux probes for file capabilities on truncate and write. GitFS never
+// exposes them. Answer the exact size probe without resolving a path or
+// locking the checkout. ENOSYS would disable search on the entire mount.
+fn capability_reply(request: &[u8], allow_root: bool) -> Option<Header> {
+    // linux/fuse.h: fuse_in_header, fuse_getxattr_in, NUL-terminated name.
+    const GETXATTR: u32 = 22;
+    if request.len() != 68
+        || request[..4] != 68u32.to_ne_bytes()
+        || request[4..8] != GETXATTR.to_ne_bytes()
+        || request[16..24] == [0; 8]
+        || request[36..48] != [0; 12]
+        || &request[48..] != b"security.capability\0"
+    {
+        return None;
+    }
+    let unique = u64::from_ne_bytes(request[8..16].try_into().ok()?);
+    let uid = u32::from_ne_bytes(request[24..28].try_into().ok()?);
+    // With allow_root libfuse checks the caller against the real mount
+    // owner and root. Leave other callers to the regular dispatcher.
+    if unique == 0 || (allow_root && uid != 0 && uid != unsafe { libc::getuid() }) {
+        return None;
+    }
+    Some(Header {
+        len: size_of::<Header>() as u32,
+        code: -libc::ENODATA,
+        unique,
+    })
+}
+
+unsafe extern "C-unwind" fn read_indexed<const ALLOW_ROOT: bool>(
+    fd: c_int,
+    buf: Buffer,
+    len: usize,
+    data: Buffer,
+) -> isize {
+    let n = unsafe { read_request(fd, buf, len, data) };
+    if n != 68 {
+        return n;
+    }
+    let bytes = unsafe { slice::from_raw_parts(buf.cast(), n as usize) };
+    let Some(reply) = capability_reply(bytes, ALLOW_ROOT) else {
+        return n;
+    };
+    // /dev/fuse accepts a complete reply or fails. ENOENT means the
+    // kernel already dropped the request. Otherwise let libfuse retry.
+    let written = unsafe { libc::write(fd, ptr::from_ref(&reply).cast(), size_of::<Header>()) };
+    if written < 0 && unsafe { *libc::__errno_location() } != libc::ENOENT {
+        return n;
+    }
+    // Both libfuse loops check for shutdown before retrying EINTR.
+    // A second blocking read here could miss SIGTERM during the reply.
+    REQUEST.set(None);
+    unsafe { *libc::__errno_location() = libc::EINTR };
+    -1
 }
 
 unsafe extern "C-unwind" fn read_request(fd: c_int, buf: Buffer, len: usize, _: Buffer) -> isize {
@@ -234,10 +298,13 @@ impl Entries {
         let cfg = unsafe { &mut *cfg.cast::<Options>() };
         const FUSE_CAP_EXPIRE_ONLY: u32 = 1 << 26;
         const FUSE_CAP_NO_OPEN_SUPPORT: u32 = 1 << 17;
-        if conn.major == 7 && conn.minor >= 38 && conn.capable & FUSE_CAP_EXPIRE_ONLY != 0 {
+        if cfg.attr_timeout > 0.
+            && conn.major == 7
+            && conn.minor >= 38
+            && conn.capable & FUSE_CAP_EXPIRE_ONLY != 0
+        {
             if self.can_stop
                 && let Some(ttl) = retention
-                && cfg.attr_timeout > 0.
                 && conn.capable & FUSE_CAP_NO_OPEN_SUPPORT != 0
             {
                 cfg.attr_timeout = ttl.as_secs_f64();
@@ -291,6 +358,76 @@ impl Entries {
 mod tests {
     use super::*;
 
+    fn size_probe() -> [u8; 68] {
+        let mut bytes = [0; 68];
+        bytes[..4].copy_from_slice(&68u32.to_ne_bytes());
+        bytes[4..8].copy_from_slice(&22u32.to_ne_bytes());
+        bytes[8..16].copy_from_slice(&987u64.to_ne_bytes());
+        bytes[16..24].copy_from_slice(&5u64.to_ne_bytes());
+        bytes[48..].copy_from_slice(b"security.capability\0");
+        bytes
+    }
+
+    #[test]
+    fn only_handle_exact_capability_size_probes_from_allowed_callers() {
+        let probe = size_probe();
+        assert!(capability_reply(&probe[..67], false).is_none());
+        assert!(capability_reply(&[0; 69], false).is_none());
+        for offset in [0, 4, 8, 16, 36, 40, 44, 48, 67] {
+            let mut other = probe;
+            match offset {
+                8 | 16 => other[offset..offset + 8].fill(0),
+                _ => other[offset] ^= 1,
+            }
+            assert!(capability_reply(&other, false).is_none(), "{offset}");
+        }
+        let mut other = probe;
+        let uid = unsafe { libc::getuid() };
+        other[24..28].copy_from_slice(&uid.to_ne_bytes());
+        assert!(capability_reply(&other, true).is_some());
+        other[24..28].copy_from_slice(&(if uid == 1 { 2u32 } else { 1 }).to_ne_bytes());
+        assert!(capability_reply(&other, true).is_none());
+        assert!(capability_reply(&other, false).is_some());
+    }
+
+    #[test]
+    fn answer_probes_and_forward_the_next_request_with_its_own_id() {
+        use std::os::{fd::AsRawFd, unix::net::UnixDatagram};
+        let (client, server) = UnixDatagram::pair().unwrap();
+        server.set_nonblocking(true).unwrap();
+        client.set_nonblocking(true).unwrap();
+        let mut request = size_probe();
+        for unique in [12u64, 13, 14] {
+            request[8..16].copy_from_slice(&unique.to_ne_bytes());
+            if unique == 14 {
+                request[48..].copy_from_slice(b"user.gitfs.search.a\0");
+            }
+            client.send(&request).unwrap();
+        }
+        let mut buf = [0u8; 80];
+        let receive = |buf: &mut [u8]| unsafe {
+            read_indexed::<true>(
+                server.as_raw_fd(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+                ptr::null_mut(),
+            )
+        };
+        for unique in [12u64, 13] {
+            assert_eq!(receive(&mut buf), -1);
+            assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::EINTR));
+            assert!(REQUEST.get().is_none());
+            assert_eq!(client.recv(&mut buf).unwrap(), 16);
+            assert_eq!(buf[..4], 16u32.to_ne_bytes());
+            assert_eq!(buf[4..8], (-libc::ENODATA).to_ne_bytes());
+            assert_eq!(buf[8..16], unique.to_ne_bytes());
+        }
+        assert_eq!(receive(&mut buf), 68);
+        assert_eq!(&buf[..68], &request);
+        assert_eq!(REQUEST.take(), Some((14, 22, 0)));
+        assert!(client.recv(&mut buf).is_err());
+    }
+
     unsafe extern "C" fn unused(_: Buffer, _: u64, _: Name, _: usize, _: u32) -> c_int {
         -libc::ENOSYS
     }
@@ -304,6 +441,7 @@ mod tests {
             (39, 1 << 17, Some(30.), true, 0., false),
             (38, capability, Some(30.), true, 1., false),
             (38, both, None, true, 0.25, false),
+            (38, both, Some(0.), true, 0., false),
             (38, both, Some(30.), false, 1., false),
             (38, both, Some(0.25), true, 0.25, true),
             (38, both, Some(30.), true, 30., true),

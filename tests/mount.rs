@@ -1046,12 +1046,18 @@ fn writable_search_sees_local_changes_before_and_after_sync() {
     };
     assert_eq!(search("before"), ["seed"]);
     assert!(search("decision").is_empty());
+    // Linux may probe security.capability for both truncate and write.
+    // Subsequent search attributes must still reach the index.
+    fs::write(&seed, "replacement").unwrap();
+    assert!(search("before").is_empty());
+    assert_eq!(search("replacement"), ["seed"]);
     let draft = dir.join("draft");
     let mut writer = fs::File::create(&draft).unwrap();
     writer.write_all(b"new decision").unwrap();
     assert_eq!(search("decision"), ["draft"]);
     drop(writer);
     fs::rename(draft, &seed).unwrap();
+    assert!(search("replacement").is_empty());
     assert!(search("before").is_empty());
     assert_eq!(search("decision"), ["seed"]);
     control(&project, &["sync", "--wait"], true);
