@@ -467,17 +467,11 @@ impl Filesystem {
         if crate::search::validate_query(query).is_err() {
             return Err(errno(libc::EINVAL));
         }
-        if self
-            .index
-            .as_ref()
-            .is_some_and(crate::search::Index::pending)
+        // Never expose a partially refreshed index after an error.
+        if let Some(mut index) = self.index.take_if(|index| index.pending())
+            && index.refresh(&self.local(dir)?, self.config.lfs.enabled)?
         {
-            let full = self.local(dir)?;
-            if let Some(index) = &mut self.index
-                && !index.refresh(&full, self.config.lfs.enabled)
-            {
-                self.index = None;
-            }
+            self.index = Some(index);
         }
         if self.index.is_none() {
             let overlay = (self.config.current == "/" && dir.as_os_str().is_empty())

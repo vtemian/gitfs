@@ -199,7 +199,7 @@ fn read_document(
 }
 
 impl Index {
-    pub fn build(dir: &Path, lfs: bool, history_overlay: Option<&str>) -> io::Result<Self> {
+    fn directory_id(dir: &Path) -> io::Result<(u64, u64)> {
         let meta = dir.symlink_metadata()?;
         if !meta.is_dir() {
             return Err(errno(libc::ENOTDIR));
@@ -207,8 +207,12 @@ impl Index {
         if meta.permissions().mode() & 0o500 != 0o500 {
             return Err(errno(libc::EACCES));
         }
+        Ok((meta.dev(), meta.ino()))
+    }
+
+    pub fn build(dir: &Path, lfs: bool, history_overlay: Option<&str>) -> io::Result<Self> {
         let mut index = Self {
-            directory: (meta.dev(), meta.ino()),
+            directory: Self::directory_id(dir)?,
             remaining: MAX_BYTES,
             overlay: history_overlay.map(str::to_owned),
             ..Self::default()
@@ -308,6 +312,12 @@ impl Index {
     // The writer may be open under another name, outside the indexed
     // directory, or even unlinked. Match the actual file descriptor.
     pub fn modified(&mut self, meta: &std::fs::Metadata) {
+        if meta.is_dir() {
+            // A chmod or chown may revoke access to the indexed directory
+            // or an ancestor. Recheck it before serving even cached results.
+            self.check_names = true;
+            return;
+        }
         if let Some(names) = self.aliases.get(&(meta.dev(), meta.ino())) {
             self.answers.clear();
             for name in names {
@@ -336,7 +346,7 @@ impl Index {
     // successful lookup of the old spelling doesn't mean it still exists.
     // Coalesce namespace edits and compare names and inode numbers only.
     pub fn namespace_changed(&mut self) {
-        self.check_names = cfg!(target_os = "macos");
+        self.check_names |= cfg!(target_os = "macos");
     }
 
     fn reconcile_names(&mut self, dir: &Path) -> io::Result<()> {
@@ -374,25 +384,24 @@ impl Index {
         Ok(())
     }
 
-    // The caller discards the index if a refresh fails. Reclaim every
-    // changed slot first so a rename never counts the same payload twice.
-    pub fn refresh(&mut self, dir: &Path, lfs: bool) -> bool {
-        if !dir.symlink_metadata().is_ok_and(|m| {
-            m.is_dir()
-                && (m.dev(), m.ino()) == self.directory
-                && m.permissions().mode() & 0o500 == 0o500
-        }) || self.dirty.len() > MAX_ENTRIES
-            || (self.check_names && self.reconcile_names(dir).is_err())
-        {
-            return false;
+    // Only a replaced directory or an incomplete change set warrants a
+    // rebuild. Propagate access, I/O and size errors without a second scan.
+    pub fn refresh(&mut self, dir: &Path, lfs: bool) -> io::Result<bool> {
+        if Self::directory_id(dir)? != self.directory || self.dirty.len() > MAX_ENTRIES {
+            return Ok(false);
         }
+        if self.check_names {
+            self.reconcile_names(dir)?;
+        }
+        // Reclaim every changed slot first so a rename never counts twice.
         let dirty = std::mem::take(&mut self.dirty);
         for name in &dirty {
             self.remove(name);
         }
-        dirty
-            .into_iter()
-            .all(|name| self.insert(dir, name, lfs).is_ok())
+        for name in dirty {
+            self.insert(dir, name, lfs)?;
+        }
+        Ok(true)
     }
 
     pub fn query(&mut self, query: &str) -> io::Result<&[u8]> {
@@ -507,7 +516,7 @@ mod tests {
             index.query("red").unwrap_err().raw_os_error(),
             Some(libc::EAGAIN)
         );
-        assert!(index.refresh(tmp.path(), false));
+        assert!(index.refresh(tmp.path(), false).unwrap());
         assert_eq!(index.query("red").unwrap(), b"[]");
         assert_eq!(index.query("blue").unwrap(), br#"["note"]"#);
     }
@@ -540,7 +549,7 @@ mod tests {
             let paths = HashSet::from([PathBuf::new(), PathBuf::from(name)]);
             assert!(index.invalidate(Path::new(""), &paths));
         }
-        assert!(index.refresh(dir, false));
+        assert!(index.refresh(dir, false).unwrap());
         assert_eq!(index.query("shared").unwrap(), b"[]");
         assert_eq!(
             index.query("edited").unwrap(),
@@ -616,7 +625,7 @@ mod tests {
             assert!(index.invalidate(Path::new(""), &changed(name)));
         }
         assert!(index.pending());
-        assert!(index.refresh(dir, true));
+        assert!(index.refresh(dir, true).unwrap());
         assert!(!index.pending());
         for q in ["same", "different", "text", "missing"] {
             assert_eq!(
@@ -634,7 +643,7 @@ mod tests {
         fs::remove_file(dir.join("064")).unwrap();
         symlink("001", dir.join("064")).unwrap();
         assert!(index.invalidate(Path::new(""), &changed("064")));
-        assert!(index.refresh(dir, true));
+        assert!(index.refresh(dir, true).unwrap());
         assert_eq!(index.query("different").unwrap(), br#"["001","129","new"]"#);
         assert_eq!(
             index.files[index.slots[OsStr::new("002")].id]
@@ -657,7 +666,7 @@ mod tests {
         fs::write(dir.join("a"), "new").unwrap();
         fs::write(dir.join("b"), "new").unwrap();
         index.check_names = true;
-        assert!(index.refresh(dir, false));
+        assert!(index.refresh(dir, false).unwrap());
         assert_eq!(index.query("new").unwrap(), br#"["a","b"]"#);
     }
 
@@ -675,7 +684,7 @@ mod tests {
             fs::write(dir.join(new), "abc").unwrap();
             index.mark(old.as_ref());
             index.mark(new.as_ref());
-            assert!(index.refresh(dir, true));
+            assert!(index.refresh(dir, true).unwrap());
             assert_eq!(
                 index.query("abc").unwrap(),
                 serde_json::to_vec(&[new]).unwrap()

@@ -1577,3 +1577,28 @@ fn writable_search_uses_directory_spelling_after_case_only_rename() {
         assert_eq!(fs.search(dir, 0, "original").unwrap(), b"[]");
     }
 }
+
+#[test]
+fn writable_search_rechecks_directory_access_and_recovers_after_overflow() {
+    let mut f = fixture("search_index=notes");
+    let fs = &mut f.fs;
+    let dir = Path::new("/current/notes");
+    fs.mkdir(dir, 0o755).unwrap();
+    write(fs, "/current/notes/note", b"match");
+    assert_eq!(fs.search(dir, 0, "match").unwrap(), br#"["note"]"#);
+    fs.chmod(dir, 0o644).unwrap();
+    assert_eq!(
+        fs.search(dir, 0, "match").unwrap_err().raw_os_error(),
+        Some(libc::EACCES)
+    );
+    fs.chmod(dir, 0o755).unwrap();
+    assert_eq!(fs.search(dir, 0, "match").unwrap(), br#"["note"]"#);
+    let note = dir.join("note");
+    fs.truncate(&note, 8 * 1024 * 1024 + 1, None).unwrap();
+    assert_eq!(
+        fs.search(dir, 0, "match").unwrap_err().raw_os_error(),
+        Some(libc::EFBIG)
+    );
+    fs.truncate(&note, 5, None).unwrap();
+    assert_eq!(fs.search(dir, 0, "match").unwrap(), br#"["note"]"#);
+}
