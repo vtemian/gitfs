@@ -129,7 +129,7 @@ mod tests {
     #[test]
     #[ignore = "requires the Swift client test executable"]
     fn swift_client() {
-        let f = fixture("foreground=true");
+        let f = fixture("foreground=true,merge_timeout=0.25");
         let cfg = f.fs.config.clone();
         let endpoint = Endpoint::bind().unwrap();
         let mut child = std::process::Command::new(std::env::var_os("GITFS_SWIFT_TEST").unwrap())
@@ -152,5 +152,17 @@ mod tests {
             .find_blob(tree.get_name("renamed").unwrap().id())
             .unwrap();
         assert_eq!(blob.content(), vec![0x7f; 1024 * 1024 + 8]);
+        let restored = repo.find_blob(tree.get_name("file").unwrap().id()).unwrap();
+        assert_eq!(restored.content(), b"original");
+        let commit = repo.head().unwrap().peel_to_commit().unwrap();
+        assert!(
+            commit
+                .parent(0)
+                .unwrap()
+                .tree()
+                .unwrap()
+                .get_name("file")
+                .is_none()
+        );
     }
 }

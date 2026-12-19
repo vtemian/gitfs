@@ -3,6 +3,18 @@ import FSKit
 
 @main
 struct ClientTest {
+    static func snapshots(_ channel: Channel) throws -> Set<Data> {
+        let root = Data("/history".utf8)
+        let days: [Data] = try channel.call("list", ["path": root])
+        var paths = Set<Data>()
+        for day in days {
+            let folder = root + Data([47]) + day
+            let versions: [Data] = try channel.call("list", ["path": folder])
+            for version in versions { paths.insert(folder + Data([47]) + version) }
+        }
+        return paths
+    }
+
     static func main() async throws {
         let channel = try Channel(directory: URL(fileURLWithPath: CommandLine.arguments[1]))
         let root: [Data] = try channel.call("list", ["path": Data("/".utf8)])
@@ -15,6 +27,8 @@ struct ClientTest {
         let content: Data = try channel.call("read", ["handle": handle, "offset": 0, "length": 1024])
         precondition(content == Data("original".utf8))
         try channel.perform("close", ["handle": handle])
+        let initial = try snapshots(channel)
+        precondition(initial.count == 1)
         let items = Items(channel: channel)
         let folder = try items.root.child(FSFileName(string: "current"))
         let (current, stat) = try items.lookup(folder, in: items.root)
@@ -84,6 +98,24 @@ struct ClientTest {
             try await ro.removeItem(existing, named: FSFileName(string: "renamed"), fromDirectory: readonly)
             throw POSIXError(.EIO)
         } catch POSIXError.EROFS {}
+        // Observe an automatic commit before unmount, then recover the
+        // deleted name from the old snapshot and verify the final push.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        while try snapshots(channel) == initial {
+            guard ContinuousClock.now < deadline else { throw POSIXError(.ETIMEDOUT) }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let oldPath = initial.first! + Data("/file".utf8)
+        let old: UInt64 = try channel.call("open", ["path": oldPath, "writable": false])
+        let oldData: Data = try channel.call("read", ["handle": old, "offset": 0, "length": 1024])
+        try channel.perform("close", ["handle": old])
+        precondition(oldData == content)
+        let (restored, _) = try await volume.createItem(
+            named: FSFileName(string: "file"), type: .file, inDirectory: dir, attributes: attrs)
+        try await volume.openItem(restored, modes: [.write])
+        let copied = try await volume.write(contents: oldData, to: restored, at: 0)
+        precondition(copied == content.count)
+        try await volume.closeItem(restored, modes: [])
         try channel.finish()
     }
 }
