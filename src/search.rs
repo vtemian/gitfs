@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
     ffi::{OsStr, OsString},
     io::{self, BufRead, Read, Write},
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::{DirEntryExt, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -108,6 +108,8 @@ pub fn client(dir: &Path, query: Option<&str>) -> Result<()> {
 // Hash collisions only add candidates. Always verify the exact substring.
 #[derive(Default)]
 pub struct Index {
+    directory: (u64, u64),
+    check_names: bool,
     // Stable slots keep an insertion or deletion from moving other files'
     // trigram bits. Skipped entries still count towards the directory limit.
     slots: HashMap<OsString, Slot>,
@@ -206,6 +208,7 @@ impl Index {
             return Err(errno(libc::EACCES));
         }
         let mut index = Self {
+            directory: (meta.dev(), meta.ino()),
             remaining: MAX_BYTES,
             overlay: history_overlay.map(str::to_owned),
             ..Self::default()
@@ -286,6 +289,9 @@ impl Index {
 
     // Git's diff includes both sides of renames and all ancestors.
     pub fn invalidate(&mut self, dir: &Path, changes: &HashSet<PathBuf>) -> bool {
+        if !changes.is_empty() {
+            self.namespace_changed();
+        }
         if !changes.contains(dir) {
             return true;
         }
@@ -323,16 +329,60 @@ impl Index {
     }
 
     pub fn pending(&self) -> bool {
-        !self.dirty.is_empty()
+        self.check_names || !self.dirty.is_empty()
+    }
+
+    // APFS accepts paths differing in case or Unicode normalization. A
+    // successful lookup of the old spelling doesn't mean it still exists.
+    // Coalesce namespace edits and compare names and inode numbers only.
+    pub fn namespace_changed(&mut self) {
+        self.check_names = cfg!(target_os = "macos");
+    }
+
+    fn reconcile_names(&mut self, dir: &Path) -> io::Result<()> {
+        let mut present = HashMap::new();
+        for entry in dir.read_dir()? {
+            if present.len() == MAX_ENTRIES {
+                return Err(errno(libc::EFBIG));
+            }
+            let entry = entry?;
+            present.insert(entry.file_name(), entry.ino());
+        }
+        // Free obsolete spellings before queuing new names so that a full
+        // queue cannot suppress a newly discovered file.
+        self.dirty.retain(|name| present.contains_key(name));
+        let removed: Vec<_> = self
+            .slots
+            .keys()
+            .filter(|name| !present.contains_key(*name))
+            .cloned()
+            .collect();
+        for name in removed {
+            self.answers.clear();
+            self.remove(&name);
+        }
+        for (name, inode) in present {
+            if self
+                .slots
+                .get(&name)
+                .is_none_or(|slot| slot.inode.1 != inode)
+            {
+                self.mark(&name);
+            }
+        }
+        self.check_names = false;
+        Ok(())
     }
 
     // The caller discards the index if a refresh fails. Reclaim every
     // changed slot first so a rename never counts the same payload twice.
     pub fn refresh(&mut self, dir: &Path, lfs: bool) -> bool {
-        if self.dirty.len() > MAX_ENTRIES
-            || !dir
-                .symlink_metadata()
-                .is_ok_and(|m| m.is_dir() && m.permissions().mode() & 0o500 == 0o500)
+        if !dir.symlink_metadata().is_ok_and(|m| {
+            m.is_dir()
+                && (m.dev(), m.ino()) == self.directory
+                && m.permissions().mode() & 0o500 == 0o500
+        }) || self.dirty.len() > MAX_ENTRIES
+            || (self.check_names && self.reconcile_names(dir).is_err())
         {
             return false;
         }
@@ -594,6 +644,21 @@ mod tests {
                 .as_ptr(),
             untouched
         );
+    }
+
+    #[test]
+    fn directory_aliases_do_not_crowd_out_new_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut index = Index::build(dir, false, None).unwrap();
+        for n in 0..MAX_ENTRIES {
+            index.mark(format!("old-{n}").as_ref());
+        }
+        fs::write(dir.join("a"), "new").unwrap();
+        fs::write(dir.join("b"), "new").unwrap();
+        index.check_names = true;
+        assert!(index.refresh(dir, false));
+        assert_eq!(index.query("new").unwrap(), br#"["a","b"]"#);
     }
 
     #[test]

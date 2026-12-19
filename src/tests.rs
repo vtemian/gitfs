@@ -1563,3 +1563,17 @@ fn writable_search_tracks_lfs_pointer_replacement_and_expansion() {
     fs.commit().unwrap();
     assert_eq!(fs.search(dir, 0, "payload").unwrap(), b"[]");
 }
+
+#[test]
+fn writable_search_uses_directory_spelling_after_case_only_rename() {
+    let mut f = fixture("search_index=.");
+    let fs = &mut f.fs;
+    let dir = Path::new("/current");
+    assert_eq!(fs.search(dir, 0, "original").unwrap(), br#"["file"]"#);
+    fs.rename(&dir.join("file"), &dir.join("FILE")).unwrap();
+    assert_eq!(fs.search(dir, 0, "original").unwrap(), br#"["FILE"]"#);
+    if fs.root.join("file").exists() {
+        fs.unlink(&dir.join("file")).unwrap();
+        assert_eq!(fs.search(dir, 0, "original").unwrap(), b"[]");
+    }
+}

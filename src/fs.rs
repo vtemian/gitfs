@@ -439,7 +439,12 @@ impl Filesystem {
             if dir.starts_with(path) {
                 // A directory or an ancestor was removed or replaced.
                 *index = None;
-            } else if path.parent() == Some(dir.as_path())
+                return;
+            }
+            if path.components().count() <= dir.components().count() + 1 {
+                warm.namespace_changed();
+            }
+            if path.parent() == Some(dir.as_path())
                 && let Some(name) = path.file_name()
             {
                 warm.mark(name);
