@@ -55,9 +55,19 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
     }
 
     func mount(options: FSTaskOptions) async throws {}
-    func unmount() async {}
+    func unmount() async {
+        lock.withLock {
+            do {
+                try items.unmount()
+            } catch {
+                // FSKit has no error return for unmount. Signal the failure
+                // to the CLI so it retains the checkout and reports its path.
+                channel.abort()
+            }
+        }
+    }
     func activate(options: FSTaskOptions) async throws -> FSItem { root }
-    func deactivate(options: FSDeactivateOptions) async throws { try lock.withLock { try items.flush() } }
+    func deactivate(options: FSDeactivateOptions) async throws {}
     func synchronize(flags: FSSyncFlags) async throws { try lock.withLock { try items.flush() } }
     func reclaimItem(_ item: FSItem) async throws {
         try lock.withLock {

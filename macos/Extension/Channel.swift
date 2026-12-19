@@ -84,6 +84,15 @@ final class Channel {
         let _: Bool = try call(op, args)
     }
 
+    // A disconnect without the final frame keeps the checkout for recovery.
+    func abort() {
+        lock.withLock {
+            guard !closed else { return }
+            closed = true
+            try? socket.close()
+        }
+    }
+
     func finish() throws {
         try lock.withLock {
             guard !closed else { return }

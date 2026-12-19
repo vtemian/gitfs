@@ -115,7 +115,24 @@ struct ClientTest {
         try await volume.openItem(restored, modes: [.write])
         let copied = try await volume.write(contents: oldData, to: restored, at: 0)
         precondition(copied == content.count)
-        try await volume.closeItem(restored, modes: [])
+        let (scratch, _) = try await volume.createItem(
+            named: name, type: .file, inDirectory: dir, attributes: attrs)
+        try await volume.openItem(scratch, modes: [.write])
+        try await volume.removeItem(scratch, named: name, fromDirectory: dir)
+        // End the mount with two live writers. FSKit can send the final
+        // reclaim after unmount, before deactivation and resource unload.
+        let writer = try restored.node()
+        let unlinked = try scratch.node()
+        precondition(writer.handle != nil && unlinked.handle != nil && unlinked.detached)
+        await volume.unmount()
+        precondition(writer.handle == nil && unlinked.handle == nil)
+        try await volume.reclaimItem(scratch)
+        try await volume.reclaimItem(restored)
+        try await volume.deactivate(options: [])
         try channel.finish()
+        do {
+            let _: [Data] = try channel.call("list", ["path": Data("/".utf8)])
+            throw POSIXError(.EIO)
+        } catch POSIXError.ENOTCONN {}
     }
 }

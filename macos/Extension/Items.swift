@@ -73,6 +73,9 @@ final class Items {
     private var identifiers: [Data: FSItem.Identifier] = [:]
     private var inodes: [UInt64: FSItem.Identifier] = [:]
     private var active: [Data: Node] = [:]
+    // A rename or unlink can remove an open file from the path table.
+    // Keep its handle until the last close or a forced unmount.
+    private var opened: [UInt64: Node] = [:]
     let channel: Channel
 
     init(channel: Channel) {
@@ -138,21 +141,44 @@ final class Items {
         let old = node.handle
         node.handle = id
         node.writing = writing
-        if let old { try channel.perform("close", ["handle": old]) }
+        opened[id] = node
+        if let old {
+            opened.removeValue(forKey: old)
+            try channel.perform("close", ["handle": old])
+        }
         return id
     }
 
     func close(_ node: Node) throws {
         guard let handle = node.handle else { return }
+        opened.removeValue(forKey: handle)
         node.handle = nil
         node.writing = false
         try channel.perform("close", ["handle": handle])
     }
 
     func flush() throws {
-        for node in active.values where node.writing {
-            if let handle = node.handle { try channel.perform("flush", ["handle": handle]) }
+        for (handle, node) in opened where node.writing {
+            try channel.perform("flush", ["handle": handle])
         }
+    }
+
+    func unmount() throws {
+        defer {
+            // A failed flush also ends this session. Reclaims after
+            // unmount must never try to use the disconnected channel.
+            for node in opened.values {
+                node.handle = nil
+                node.writing = false
+            }
+            opened.removeAll()
+            active.removeAll()
+            inodes.removeAll()
+            identifiers.removeAll()
+        }
+        try flush()
+        for node in Array(opened.values) { try close(node) }
+        try channel.finish()
     }
 
     func read(_ node: Node, at offset: off_t, length: Int) throws -> Data {
