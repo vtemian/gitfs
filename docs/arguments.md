@@ -135,5 +135,5 @@ names = json.loads(os.getxattr("notes/current/memory/archive", "user.gitfs.searc
 - **Linux access** is limited to root and the UID that owns the mounted files. `allow_other` can expose ordinary files to other local users. Queries may appear in traces.
 - **Files** must be regular, owner-readable UTF-8 text with UTF-8 names. Subdirectories, symlinks, NUL-containing files, GitFS metadata and active LFS pointers are excluded.
 - **Limits** are 1–237 bytes per query, 64 KiB per answer, 4,096 directory entries including skipped items, and 8 MiB of file contents including binary data. Excess input or output fails the query.
-- **Indexing** starts on the first query. GitFS keeps the index and up to four answers in memory. The next query after local edits or a Git checkout refreshes changed entries. Replacing the indexed directory triggers a rebuild.
+- **Indexing** starts on the first query. GitFS keeps the index and up to four answers in memory. The next query after local edits or a Git checkout refreshes changed entries. Replacing the indexed directory triggers a rebuild. See [search latency after a write](../benchmarks/memory/writable-index.md).
 - **`singlethread`** can help a dedicated Linux reader. On a shared mount, one slow read or LFS transfer would block other requests. See the [Linux search benchmarks](../benchmarks/memory/index.md).
