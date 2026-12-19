@@ -140,7 +140,7 @@ pub struct Server {
 
 impl Server {
     pub fn start(state: Shared, events: Sender<Event>) -> Result<Self> {
-        // The mount was canonicalized before FUSE init. Looking it up here
+        // The mount point was canonicalized before startup. Looking it up here
         // would send a request to the filesystem that is still starting.
         let path = socket(&directory()?, &lock(&state)?.config.mount);
         let listener = match UnixListener::bind(&path) {

@@ -312,7 +312,7 @@ impl Filesystem {
             .map_err(|_| errno(libc::ENOENT))
     }
 
-    // FUSE supplies normalized paths. Check every parent again because a remote
+    // Both adapters supply normalized paths. Recheck every parent because a remote
     // checkout can replace a directory by a symlink between two kernel requests.
     fn local(&self, relative: &Path) -> io::Result<PathBuf> {
         let mut full = self.root.clone();

@@ -1,4 +1,4 @@
-//! Run with cargo test --test mount -- --ignored on a host with FUSE.
+//! Run make test-mount with Linux FUSE 3 or the enabled GitFS FSKit extension.
 use std::{
     fs,
     path::PathBuf,
@@ -117,7 +117,7 @@ impl Drop for Mounted {
 }
 
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn mounted_roundtrip() {
     roundtrip(&seeded_project());
 }
@@ -140,7 +140,7 @@ fn mount_flags_enforce_read_only() {
 }
 
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn paged_directory_reads_and_replacement_after_sync() {
     let project = seeded_project();
     let dir = project.peer.join("notes");
@@ -206,7 +206,7 @@ fn paged_directory_reads_and_replacement_after_sync() {
 }
 
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn cached_metadata_tracks_remote_changes_after_expiry() {
     let project = seeded_project();
     let timeout = if cfg!(target_os = "linux") {
@@ -677,7 +677,7 @@ impl workflow::Client for Mounted {
 }
 
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn mounted_merge_and_locked_dependency_build() {
     merge_and_build(&Project::new());
 }
@@ -690,7 +690,7 @@ fn merge_and_build(project: &Project) {
 }
 
 #[test]
-#[ignore = "requires FUSE and git-lfs"]
+#[ignore = "requires permission to mount GitFS and the git-lfs tool"]
 fn mounted_lfs_roundtrip() {
     use std::os::unix::fs::FileExt;
     let project = Project::empty();
@@ -758,7 +758,7 @@ fn mounted_lfs_roundtrip() {
 }
 
 #[test]
-#[ignore = "requires FUSE and git-lfs"]
+#[ignore = "requires permission to mount GitFS and the git-lfs tool"]
 fn mounted_lfs_retries_before_publishing_git_ref() {
     use sha2::{Digest, Sha256};
     let project = seeded_project();
@@ -828,7 +828,7 @@ fn control(project: &Project, args: &[&str], success: bool) -> String {
 }
 
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn status_observes_fetch_during_writes_and_sync_waits_for_push() {
     use std::io::Write;
     let project = seeded_project();
@@ -885,7 +885,7 @@ fn status_observes_fetch_during_writes_and_sync_waits_for_push() {
 }
 
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn explicit_sync_reports_failure_and_can_retry_offline_commit() {
     let project = seeded_project();
     let mut m = Mounted::start_with_options(
@@ -933,7 +933,7 @@ fn explicit_sync_reports_failure_and_can_retry_offline_commit() {
 }
 
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn shallow_mount_pushes_and_remounts_after_upstream_advances() {
     let project = seeded_project();
     fs::write(project.peer.join("seed"), "two").unwrap();
@@ -977,7 +977,7 @@ fn shallow_mount_pushes_and_remounts_after_upstream_advances() {
 }
 
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn automatic_cache_reuses_the_same_checkout_across_mounts() {
     let project = seeded_project();
     let cache = project.mount.parent().unwrap().join("xdg");

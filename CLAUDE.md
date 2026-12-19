@@ -44,14 +44,16 @@ GitFS is a Rust filesystem for a writable Git branch and historical snapshots. S
 - `make format` runs rustfmt.
 - `make verify-lint` checks formatting and runs Clippy with warnings denied.
 - `make test` runs Rust tests against temporary repositories without kernel privileges.
-- `make test-mount` starts the executable and mounts a disposable repository using the host FUSE runtime.
+- `make test-mount` mounts a disposable repository using FUSE 3 on Linux or the signed, enabled GitFS extension on macOS.
+- `make test-protocol` exercises the Swift FSKit volume and Rust sync engine on macOS without a system mount.
 - `make all` builds `target/release/gitfs`.
 - `make docs` builds private module documentation with rustdoc.
 
 ## Code map
 
 - `src/config.rs` and `src/logging.rs` handle CLI options and diagnostics.
-- `src/fuse.rs` owns the Linux FUSE 3 and macFUSE callback boundary.
+- `src/fuse.rs` owns the Linux FUSE 3 callbacks.
+- `src/fskit.rs` manages macOS mounts and the connection to the Swift extension in `macos/Extension/`.
 - `src/fs.rs` handles path routing, metadata, handles, and working tree mutations.
 - `src/history.rs` indexes reachable commits and reads immutable Git trees.
 - `src/repository.rs` handles transport, checkout, staging, commits, and conflict resolution.
