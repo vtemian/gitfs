@@ -1,5 +1,7 @@
 # Search after a write on Linux
 
+See the [native Linux results on Bastion](writable-bastion.md) for ext4, a quieter host and a separate control for FUSE extended attribute requests.
+
 For an agent that repeatedly edits and searches memory, keep `gitfs search --stdin` open. On Docker's overlay filesystem, the median time from a completed 1 KiB save to the first search result was **0.81 ms** with the resident CLI and **5.55 ms** with a fresh process. Through the directory extended attribute directly, it was **0.34 ms**, including an estimated **0.11 ms** for incremental refresh.
 
 The first query on a new mount built the index over 1,000 notes in **25.83 ms** on overlay. Ten rewrites of the same note before searching had a similar refresh cost to one edit. Editing 100 distinct notes increased the median first search to **2.50 ms**.

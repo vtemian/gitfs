@@ -6,7 +6,7 @@ For read-only agents that search many notes, the [optional directory index](inde
 
 [Long-lived searches](resident.md) use the same directory handle for successive queries. The Linux development CLI supports `gitfs search --stdin DIRECTORY` for line-by-line requests. See the [single-thread and worker pool comparison](dispatch.md) for timings with one and four readers. The [answer cache benchmark](answers.md) covers answer reuse, distinct searches and checkout correctness.
 
-For agents that edit and search the same directory, the [writable mount benchmarks](writable-index.md) measure save time, incremental refresh and the first search after a write. These runs used Linux in Docker Desktop on an Apple M1 Max.
+For agents that edit and search the same directory, the [native Linux tests on Bastion](writable-bastion.md) measure the cost of enabling search, tracking changes and refreshing the index after a save. The [Docker Desktop runs on an Apple M1 Max](writable-index.md) use the same writable mount workload.
 
 ## Working prototype
 
