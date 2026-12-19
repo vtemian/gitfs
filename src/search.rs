@@ -5,21 +5,16 @@ use crate::{fs::errno, lfs::Pointer};
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::{BTreeSet, HashSet, VecDeque},
-    ffi::CString,
-    fs::OpenOptions,
     io::{self, BufRead, Read, Write},
-    os::unix::fs::OpenOptionsExt,
-    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
-use libc::{ERANGE, fgetxattr};
-#[path = "search/reader.rs"]
-mod reader;
-use reader::Reader;
+mod linux;
+pub use linux::PREFIX;
+use linux::Reader;
 
-pub const PREFIX: &str = "user.gitfs.search.";
-const MAX_QUERY: usize = 255 - PREFIX.len();
+const MAX_QUERY: usize = 237;
 const MAX_RESULT: usize = 65536;
 // At most 256 KiB of answer bytes plus four short query keys per index.
 const MAX_ANSWERS: usize = 4;
@@ -27,12 +22,13 @@ const MAX_ENTRIES: usize = 4096;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const BUCKETS: usize = 4096;
 
-fn attribute(query: &str) -> Result<CString> {
+fn validate_query(query: &str) -> Result<()> {
     ensure!(
         (1..=MAX_QUERY).contains(&query.len()),
         "search requires 1 to {MAX_QUERY} UTF-8 bytes"
     );
-    Ok(CString::new(format!("{PREFIX}{query}"))?)
+    ensure!(!query.contains('\0'), "search query contains NUL");
+    Ok(())
 }
 
 fn failure(dir: &Path, err: io::Error) -> anyhow::Error {
@@ -68,29 +64,16 @@ fn output(out: &mut impl Write, bytes: &[u8]) -> Result<()> {
 
 pub fn client(dir: &Path, query: Option<&str>) -> Result<()> {
     let mut out = io::stdout().lock();
-    if let Some(q) = query {
-        let attr = attribute(q)?;
-        let path = CString::new(dir.as_os_str().as_bytes())?;
-        let mut buf = vec![0u8; MAX_RESULT];
-        let len = unsafe {
-            libc::getxattr(
-                path.as_ptr(),
-                attr.as_ptr(),
-                buf.as_mut_ptr().cast(),
-                buf.len(),
-            )
-        };
-        if len < 0 {
-            return Err(failure(dir, io::Error::last_os_error()));
-        }
-        return output(&mut out, &buf[..len as usize]);
-    }
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY)
-        .open(dir)
+    let mut reader = Reader::new(dir, query.is_none())
         .with_context(|| format!("opening search directory {}", dir.display()))?;
-    let mut reader = Reader::new(file);
+    let mut answer = |q: &str| {
+        validate_query(q)?;
+        let bytes = reader.read(q).map_err(|e| failure(dir, e))?;
+        output(&mut out, bytes)
+    };
+    if let Some(q) = query {
+        return answer(q);
+    }
     let mut input = io::stdin().lock();
     let mut line = String::new();
     loop {
@@ -107,9 +90,7 @@ pub fn client(dir: &Path, query: Option<&str>) -> Result<()> {
         let q = line
             .strip_suffix('\n')
             .map_or(line.as_str(), |q| q.strip_suffix('\r').unwrap_or(q));
-        let attr = attribute(q)?;
-        let bytes = reader.read(&attr).map_err(|e| failure(dir, e))?;
-        output(&mut out, bytes)?;
+        answer(q)?;
     }
     Ok(())
 }
@@ -347,6 +328,14 @@ impl Index {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn query_limit_counts_utf8_bytes_and_rejects_nul() {
+        assert!(validate_query("").is_err());
+        assert!(validate_query("a\0b").is_err());
+        assert!(validate_query(&"a".repeat(237)).is_ok());
+        assert!(validate_query(&"é".repeat(119)).is_err());
+    }
 
     #[test]
     fn client_validates_before_forwarding_a_single_line() {
