@@ -51,6 +51,13 @@ def load(path, pairs):
                 t["refresh_cpu_ns"] = t["first_cpu_ns"] - t["uncached_cpu_ns"]
                 t["save_and_find_ns"] = t["on_ns"] + t["first_ns"]
                 series[case].append((pair, t))
+                # All three clients save the same 1 KiB note. Separate the
+                # two write orders to expose scheduling and cache effects.
+                if case in ("rewrite", "stdin", "single"):
+                    writes = {k: v for k, v in t.items() if k.startswith(("off_", "on_", "write_"))}
+                    order = "off_first" if expected == "true" else "on_first"
+                    series["one_save"].append((pair, writes))
+                    series[order].append((pair, writes))
     if missing:
         raise ValueError(f"{path} missing {len(missing)} samples")
     return series
