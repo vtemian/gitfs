@@ -1,89 +1,77 @@
 ---
-title: Install and use GitFS
-linktitle: Install GitFS
-menu:
-  global:
-    weight: 2
+title: Getting started
+description: Install GitFS on Ubuntu, create a local Git repository and see a file arrive on the remote.
 ---
 
 ## Installation
 
-Download the [GitFS 2.5.0 archive](https://github.com/vtemian/gitfs/releases/tag/v2.5.0) for your CPU and OS and verify it against `SHA256SUMS`. Linux builds require FUSE 3 and OpenSSL 3. macOS builds require macFUSE and are not notarized. Extract the archive and install `gitfs` on your PATH.
-
-On x86-64 Ubuntu 22.04, 24.04 or 26.04, install from the [GitFS PPA](https://launchpad.net/~vladtemian/+archive/ubuntu/gitfs).
+On Ubuntu 22.04, 24.04 or 26.04 for x86-64, use the [GitFS PPA](https://launchpad.net/~vladtemian/+archive/ubuntu/gitfs). The examples below use GitFS 2.5.0 and Git. The `tree` utility prints the directory layout.
 
 ```sh
-sudo add-apt-repository ppa:vladtemian/gitfs
+sudo add-apt-repository -y ppa:vladtemian/gitfs
 sudo apt-get update
-sudo apt-get install gitfs
+sudo apt-get install -y gitfs git tree
 gitfs --version
 ```
 
-If `add-apt-repository` is missing, install `software-properties-common` first. For ARM64 or a manual x86-64 install, download the [GitFS 2.5.0 Ubuntu packages and checksums](https://github.com/vtemian/gitfs-builder/releases/tag/v2.5.0-ppa84).
+If `add-apt-repository` is missing, install `software-properties-common` first. For ARM64, use the [Ubuntu packages](https://github.com/vtemian/gitfs-builder/releases/tag/v2.5.0-ppa84).
 
-### Build from source
-
-Use Rust 1.91 or later with Cargo, a C compiler and pkg-config. The native Git and TLS dependencies also need development libraries. Linux requires FUSE 3. On macOS install macFUSE and enable its filesystem support.
-
-Ubuntu or Debian
-
-```sh
-sudo apt-get install build-essential pkg-config libssl-dev fuse3 git
-cargo install --locked --path .
-```
-
-macOS with Homebrew and the Xcode command line tools
-
-```sh
-brew install pkg-config openssl@3
-brew install --cask macfuse
-cargo install --locked --path .
-```
-
-For a local build run `cargo build --release --locked`. The executable is `target/release/gitfs`. The CLI accepts the original two positional arguments and comma-separated `-o` options.
-
-## Linux mount
-
-Use GitFS 2.0.2 or later with FUSE 3. Linux `mount` calls `mount.fuse`, which looks for `gitfs` on the system path. The Ubuntu package installs it in `/usr/bin`. For a source build, run `sudo install -m 0755 target/release/gitfs /usr/local/bin/gitfs` only if you are managing the executable yourself.
-
-The public WordPress example uses `ro` to prevent writes and `allow_other` so users other than root can read the mounted files. Use this combination only for content you intend to share with local users.
-
-```sh
-mkdir wp
-sudo mount -t fuse.gitfs -o ro,allow_other,branch=gitfs-demo-search \
-  https://github.com/vtemian/WordPress.git wp
-ls wp/current
-ls wp/history | head
-sudo umount wp
-```
-
-For a writable mount with a local bare remote, run `sudo mount -t fuse.gitfs -o branch=main /srv/project.git /mnt/project` as the administrator. The mount point must exist and be empty. With `sudo`, GitFS uses root’s credentials. For personal SSH keys or private data, use the direct command as your own user.
+The [release archives](https://github.com/vtemian/gitfs/releases/tag/v2.5.0) include Linux and macOS binaries. Verify the archive against `SHA256SUMS` before extracting it. Linux requires FUSE 3 and OpenSSL 3. On macOS, install and enable macFUSE. The macOS binaries are not notarized.
 
 ## Local example
 
-This creates a temporary bare remote with a main branch and a single initial commit. Git must have a committer name and email configured.
+Start in a directory you can write to. This example uses a local repository as the remote so you can try GitFS without a GitHub account. Run the commands in one terminal as your own user.
+
+GitFS needs an existing branch. Create `main` with one empty commit. Keep the `writer` clone for later.
 
 ```sh
-work=$(mktemp -d)
-git init --bare --initial-branch=main "$work/remote.git"
-git clone "$work/remote.git" "$work/peer"
-git -C "$work/peer" commit --allow-empty -m "Initial commit"
-git -C "$work/peer" push origin HEAD:main
-mkdir "$work/mount"
-echo "$work"
-gitfs "$work/remote.git" "$work/mount" \
-    -o "repo_path=$work/checkout,foreground=true,allow_root=false,log=-,log_level=info"
+mkdir gitfs-demo
+cd gitfs-demo
+git init --bare --initial-branch=main origin.git
+git clone origin.git writer
+git -C writer config user.name Sam
+git -C writer config user.email sam@example.org
+git -C writer commit --allow-empty -m 'Start the notebook'
+git -C writer push origin main
 ```
 
-In another shell set `work` to the printed directory. Write a file and inspect the resulting commit after the worker logs a successful push.
+Mount the branch in an empty directory and write a file.
 
 ```sh
-printf 'hello\n' > "$work/mount/current/hello.txt"
-git -C "$work/remote.git" log -1 --stat
-ls "$work/mount/history"
+mkdir notes
+gitfs "$PWD/origin.git" notes -o allow_root=false
+printf 'Meet at the bridge\n' > notes/current/plan.txt
 ```
 
-Snapshots have names like `history/2026-01-15/12-33-26-b6758e0c38/`. Dates and times use the mounting machine's local time. Each snapshot contains the tree at the named commit, including Git's executable bits and symlinks. Following an absolute symlink can lead outside a mount. Only mount repositories you trust.
+GitFS commits and pushes automatically after the last writer closes and five seconds pass without edits. To check the result right away, ask GitFS to finish the batch and wait for the push.
+
+```sh
+gitfs sync --wait notes
+git -C origin.git log -1 --oneline
+git -C origin.git show main:plan.txt
+```
+
+The last command reads `Meet at the bridge` from the remote. Leave the mount before unmounting it. On Linux, run this from `gitfs-demo/`.
+
+```sh
+fusermount3 -u notes
+```
+
+On macOS use `umount` instead. Keep `gitfs-demo/` to [restore a deleted file](filesystem.md#restore-a-deleted-file).
+
+## Linux mount
+
+The Ubuntu package also works with `mount`. This example reads a WordPress theme without downloading the full history. Run it in a directory where `wp` does not already exist.
+
+```sh
+mkdir wp
+sudo mount -t fuse.gitfs -o ro,allow_other,branch=gitfs-demo-search,depth=1 \
+  https://github.com/vtemian/WordPress.git wp
+grep '^Theme Name:' wp/current/wp-content/themes/twentytwentyfive/style.css
+sudo umount wp
+```
+
+`ro` prevents writes. `allow_other` lets other local users read the public files. With `sudo`, GitFS uses root’s credentials. For private repositories, mount as your own user and omit `allow_other`.
 
 ## Shallow clones and persistent checkouts
 
