@@ -61,14 +61,19 @@ jobs:
         run: |
           : "${CLOUDFLARE_API_TOKEN:?Missing gitfs-pages deployment token}"
           wrangler pages deploy build/site --project-name gitfs-md --branch main --commit-hash "$GITHUB_SHA"
-      - name: Verify the production Pages build
+      - name: Verify the deployed homepage and usage examples on gitfs.md
         run: |
-          for _ in {1..12}; do
-            if curl -fsS --max-time 10 https://gitfs-md.pages.dev/ -o "$RUNNER_TEMP/live.html" &&
-               cmp -s build/site/index.html "$RUNNER_TEMP/live.html"; then
-              exit 0
-            fi
-            sleep 5
+          for path in / /docs/usage/; do
+            url="https://gitfs.md${path}"
+            for attempt in {1..12}; do
+              if curl -fsS --max-time 10 "$url" -o "$RUNNER_TEMP/live.html" &&
+                 cmp -s "build/site${path}index.html" "$RUNNER_TEMP/live.html"; then
+                break
+              fi
+              if [ "$attempt" -eq 12 ]; then
+                echo "::error::$url did not serve the expected build"
+                exit 1
+              fi
+              sleep 5
+            done
           done
-          echo "::error::Cloudflare Pages did not serve the expected homepage"
-          exit 1
