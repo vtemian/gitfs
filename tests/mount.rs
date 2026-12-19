@@ -1025,9 +1025,8 @@ fn automatic_cache_reuses_the_same_checkout_across_mounts() {
     m.finish();
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn search_tracks_peer_changes_through_a_read_only_mount() {
     let project = seeded_project();
     let dir = project.peer.join("notes");
@@ -1069,9 +1068,8 @@ fn search_tracks_peer_changes_through_a_read_only_mount() {
     m.finish();
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn resident_search_handles_large_answers_and_checkout() {
     use std::{
         io::{BufRead, BufReader, Write},
@@ -1089,7 +1087,11 @@ fn resident_search_handles_large_answers_and_checkout() {
         &project,
         &[
             "-o",
-            "ro,singlethread,search_index=notes,fetch_timeout=60,idle_fetch_timeout=60",
+            #[cfg(target_os = "linux")]
+            "singlethread",
+            #[cfg(target_os = "linux")]
+            "-o",
+            "ro,search_index=notes,fetch_timeout=60,idle_fetch_timeout=60",
         ],
     );
     let notes = m.mount.join("current/notes");

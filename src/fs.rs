@@ -124,9 +124,7 @@ pub struct Filesystem {
     reader: Option<(PathBuf, Handle)>,
     #[cfg(target_os = "linux")]
     probes: Option<Probes>,
-    #[cfg(target_os = "linux")]
     index: Option<crate::search::Index>,
-    #[cfg(target_os = "linux")]
     index_path: Option<PathBuf>,
     #[cfg(target_os = "linux")]
     directories: DirectoryCache,
@@ -157,8 +155,7 @@ impl Filesystem {
             root,
             repo,
             // Config validates each component and excludes the history
-            // overlay. FUSE supplies normalized absolute callback paths.
-            #[cfg(target_os = "linux")]
+            // overlay. Both transports use absolute paths within the mount.
             index_path: config.search_index.as_ref().map(|dir| {
                 let mut path = Path::new("/").join(&config.current);
                 if !dir.as_os_str().is_empty() {
@@ -178,7 +175,6 @@ impl Filesystem {
             reader: None,
             #[cfg(target_os = "linux")]
             probes: None,
-            #[cfg(target_os = "linux")]
             index: None,
             #[cfg(target_os = "linux")]
             directories: Default::default(),
@@ -266,7 +262,6 @@ impl Filesystem {
         );
         // Queries run under this same lock. Discard the index on a failed
         // checkout or when we have no reliable list of affected paths.
-        #[cfg(target_os = "linux")]
         if let (Some(index), Some(dir)) = (&mut self.index, &self.config.search_index)
             && (result.is_err()
                 || changed
@@ -431,7 +426,6 @@ impl Filesystem {
         Pointer::from_regular(full, size)
     }
 
-    #[cfg(target_os = "linux")]
     pub fn search(&mut self, path: &Path, uid: u32, query: &str) -> io::Result<&[u8]> {
         let Some(dir) = &self.config.search_index else {
             return Err(errno(libc::ENOSYS));
@@ -444,7 +438,7 @@ impl Filesystem {
         if uid != self.config.uid && uid != 0 {
             return Err(errno(libc::EACCES));
         }
-        if query.is_empty() {
+        if crate::search::validate_query(query).is_err() {
             return Err(errno(libc::EINVAL));
         }
         if self

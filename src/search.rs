@@ -1,6 +1,5 @@
-//! One bounded, in-memory index per opted-in read-only Linux mount.
-//! Querying a directory xattr works through a bind mount, with no socket,
-//! generated files in the tree or query-dependent page cache entries.
+//! One bounded, in-memory index per opted-in read-only mount.
+//! Only the query transport depends on the platform.
 use crate::{fs::errno, lfs::Pointer};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -10,9 +9,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
 pub use linux::PREFIX;
+#[cfg(target_os = "linux")]
 use linux::Reader;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos::Reader;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::respond;
 
 const MAX_QUERY: usize = 237;
 const MAX_RESULT: usize = 65536;
@@ -22,7 +30,7 @@ const MAX_ENTRIES: usize = 4096;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const BUCKETS: usize = 4096;
 
-fn validate_query(query: &str) -> Result<()> {
+pub(crate) fn validate_query(query: &str) -> Result<()> {
     ensure!(
         (1..=MAX_QUERY).contains(&query.len()),
         "search requires 1 to {MAX_QUERY} UTF-8 bytes"
@@ -33,7 +41,7 @@ fn validate_query(query: &str) -> Result<()> {
 
 fn failure(dir: &Path, err: io::Error) -> anyhow::Error {
     let hint = match err.raw_os_error() {
-        Some(libc::ENODATA | libc::ENOTSUP) => {
+        Some(libc::ENODATA | libc::ENOTSUP | libc::ENOSYS) => {
             "check that search_index names this directory on a read-only GitFS mount"
         }
         Some(libc::E2BIG) => "too many matches, narrow your search",
@@ -45,7 +53,7 @@ fn failure(dir: &Path, err: io::Error) -> anyhow::Error {
 }
 
 fn output(out: &mut impl Write, bytes: &[u8]) -> Result<()> {
-    // Treat other filesystems' xattr contents as untrusted.
+    // Validate responses before forwarding them to the caller.
     // A compact array of unescaped names can be validated by borrowing
     // the strings and then forwarded verbatim. Normalize other responses
     // so even pretty-printed JSON cannot inject extra output lines.
@@ -393,7 +401,7 @@ mod tests {
             "\"first",
             "A",
             "\\",
-            "a",
+            "b",
             "Ω",
             "🙂",
         ];

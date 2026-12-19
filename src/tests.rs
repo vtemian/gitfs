@@ -18,7 +18,7 @@ pub(crate) struct Fixture {
     checkout: Checkout,
 }
 
-fn upstream(repo: &Repository, changes: &[(&str, Option<&[u8]>)]) -> Oid {
+pub(crate) fn upstream(repo: &Repository, changes: &[(&str, Option<&[u8]>)]) -> Oid {
     let parent = repo.head().and_then(|h| h.peel_to_commit()).ok();
     let tree = parent.as_ref().map(|p| p.tree().unwrap());
     let mut builder = repo.treebuilder(tree.as_ref()).unwrap();

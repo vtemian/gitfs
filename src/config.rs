@@ -16,7 +16,7 @@ use nix::{
     version,
     disable_version_flag = true,
     about,
-    after_help = "Mounted branches:\n  gitfs status [MOUNT]\n  gitfs sync [--wait] [MOUNT]\n  gitfs search DIRECTORY <QUERY|--stdin> (Linux)\n\nExample: gitfs /srv/data.git /mnt/data -o branch=main,foreground=true\nSee docs/arguments.md for mount options."
+    after_help = "Mounted branches:\n  gitfs status [MOUNT]\n  gitfs sync [--wait] [MOUNT]\n  gitfs search DIRECTORY <QUERY|--stdin>\n\nExample: gitfs /srv/data.git /mnt/data -o branch=main,foreground=true\nSee docs/arguments.md for mount options."
 )]
 pub struct Cli {
     #[arg(short='v', long, action=ArgAction::Version)]
@@ -184,7 +184,6 @@ impl Cli {
                 }
                 "repo_path" => opts.repo = Some(std::path::absolute(value)?),
                 "search_index" => {
-                    ensure!(cfg!(target_os = "linux"), "search_index requires Linux");
                     ensure!(
                         value == "." || value.split('/').all(directory_name),
                         "search_index must be a relative directory under current or ."
@@ -423,10 +422,7 @@ mod tests {
         ] {
             assert!(config(opts).is_err(), "{opts}");
         }
-        assert_eq!(
-            config("rw,search_index=notes/day,ro").is_ok(),
-            cfg!(target_os = "linux")
-        );
+        assert!(config("rw,search_index=notes/day,ro").is_ok());
     }
 
     #[test]
