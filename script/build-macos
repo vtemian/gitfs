@@ -20,10 +20,6 @@ export OPENSSL_DIR="${OPENSSL_DIR:-$(brew --prefix openssl@3)}"
 export CARGO_PROFILE_RELEASE_STRIP=none
 "${CARGO:-cargo}" build --release --locked
 cli="$output/release/gitfs"
-if otool -L "$cli" | grep -Eq '^[[:space:]]+(/opt/|/usr/local/|.*libfuse)'; then
-    echo "GitFS must link only to system libraries" >&2
-    exit 1
-fi
 
 xcodegen generate --no-env --spec macos/project.yml
 xcodebuild -project macos/GitFS.xcodeproj -scheme GitFS -configuration Release \
@@ -33,7 +29,21 @@ xcodebuild -project macos/GitFS.xcodeproj -scheme GitFS -configuration Release \
 
 app="$output/macos/Build/Products/Release/GitFS.app"
 module="$app/Contents/Extensions/GitFSModule.appex/Contents"
-test -x "$module/MacOS/GitFSModule"
+extension="$module/MacOS/GitFSModule"
+for binary in "$app/Contents/Helpers/gitfs" "$app/Contents/MacOS/GitFS" "$extension"; do
+    test -x "$binary"
+    dependencies=$(otool -L "$binary")
+    # The old adapter used dlopen, which leaves no entry in otool -L.
+    if grep -Eq '^[[:space:]]+(/opt/|/usr/local/|.*libfuse)' <<< "$dependencies" ||
+        LC_ALL=C grep -aiEq 'lib(osx)?fuse[0-9.]*\.dylib' "$binary"; then
+        echo "Unexpected external filesystem or package dependency in $binary" >&2
+        exit 1
+    fi
+    if [[ "$binary" = "$extension" ]] && ! grep -Fq '/System/Library/Frameworks/FSKit.framework/' <<< "$dependencies"; then
+        echo "GitFSModule must link to the system FSKit framework" >&2
+        exit 1
+    fi
+done
 test "$(plutil -extract EXAppExtensionAttributes.FSShortName raw "$module/Info.plist")" = gitfs
 test "$("$app/Contents/Helpers/gitfs" --version)" = "gitfs $version"
 if [[ "${1:-}" != --unsigned ]]; then
