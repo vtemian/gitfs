@@ -96,20 +96,7 @@ sudo umount wp
 
 ## Checking and requesting sync
 
-Available in GitFS 2.2.0 and later. Use the same user that mounted the branch. For the WordPress mount created with `sudo mount`, run `sudo gitfs status wp`. Inside a mount you can omit the path.
-
-```sh
-gitfs status "$work/mount"
-gitfs sync --wait "$work/mount"
-```
-
-`status` shows pending paths, open writers, local and last fetched commit IDs, commits ahead and behind, network activity, retry timing and the last push by this mount. GitFS keeps fetching while you write. New versions become visible once all writers close and the batch settles.
-
-`sync` requests an immediate attempt and returns once queued. `sync --wait` skips the quiet period and waits for a fresh fetch, integration and any required push. Both require closed writers. The waiting command exits with an error on failure or after 120 seconds. A client timeout leaves the worker running. Normal retries continue after a network failure. The [LFS upload setting](#git-lfs) still applies.
-
-Since GitFS 2.3.0, `status` also shows the checkout path, whether storage persists, the history mode and the last sync failure. `sync --wait` reports the failed operation, a troubleshooting hint and the scheduled retry delay. A successful sync clears the error. For example, an LFS upload rejection can leave a local commit ahead of the remote. Check LFS access before retrying. GitFS uses fixed diagnostic text to keep credentials and signed URLs out of error reports.
-
-Use `./sync` or `./status` as the remote argument when mounting a local repository named after one of the commands.
+Run `gitfs status notes` to see whether a file is still open, a commit is waiting to go out or a fetch failed. Close the files and run `gitfs sync --wait notes` to check the push. See [synchronization](synchronization.md) for a [two-writer example](synchronization.md#two-writers).
 
 ## Replay the Linux kernel demo
 
@@ -214,25 +201,8 @@ The worker writes objects to the checkout’s `.git/lfs/objects` directory and p
 
 ## Permissions and limits
 
-The default branch is `main`. Specify `-o branch=other` for another existing branch. The mount point must be an empty directory. Use `allow_root=false` for an owner-only mount. Sharing through `allow_other` or `allow_root` may require `user_allow_other` in the host's FUSE configuration.
-
-GitFS hides `.git` and empty-directory placeholders from working listings. It rejects writes to ignored paths and submodules. Git stores file contents, executable bits and symlink targets. Hard-link relationships, owners, timestamps and extended attributes do not round-trip through Git. Special device nodes and extended attributes are unsupported.
+A mount starts in an empty directory. `allow_root=false` limits it to the mounting user. See [file permissions](filesystem.md#permissions-and-limits) and [mount options](arguments.md#fuse-and-logging) before sharing it.
 
 ## Shutdown and recovery
 
-After writers close, GitFS waits for the quiet period (five seconds by default), commits the batch, integrates fetched changes and pushes. **Local content wins on conflicting files**, including local deletions. The merge commit keeps both parents.
-
-Close open files and leave the mount point. Use Ctrl-C in the foreground, `fusermount3 -u MOUNT` on Linux, or `umount MOUNT` on macOS. Shutdown waits for a final synchronization. A file's successful close or fsync does not guarantee a completed push.
-
-If the final push or commit fails, inspect the path in the error or log. Preserve a copy before resolving divergent histories. These commands show pending work, including any edits that did not reach a commit.
-
-```sh
-checkout="$work/checkout"
-git -C "$checkout" status --short
-git -C "$checkout" diff HEAD
-git -C "$checkout" log --oneline --branches --not --remotes
-```
-
-An explicit `repo_path` stays on disk. A later mount requires the same remote, branch and depth, an unlocked GitFS checkout, a clean worktree, and no outstanding local commits. Recover pending work first or point the next mount at an empty directory. The default temporary checkout may be cleared by the OS.
-
-See [mount options](arguments.md) for authentication and timing.
+Close files, leave the mount and wait for sync before unmounting. If a push fails, [recover the checkout](synchronization.md#after-a-failed-unmount) before deleting anything.
