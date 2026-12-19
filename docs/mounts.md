@@ -127,7 +127,7 @@ GitFS uploads objects before pushing commits and retries on failure. Keep the ch
 
 ## Permissions and limits
 
-Start with an empty mount point and an existing branch. The default is `main`. Change it with `-o branch=other`. Use `allow_root=false` for an owner-only mount. Sharing through `allow_other` or `allow_root` may require `user_allow_other` in the host’s FUSE configuration.
+Start with an empty mount point and an existing branch. The default is `main`. Change it with `-o branch=other`. On Linux, use `allow_root=false` for an owner-only mount. Sharing through `allow_other` or `allow_root` may require `user_allow_other` in the host’s FUSE configuration. On macOS, FSKit manages access to the mount.
 
 GitFS hides `.git` and empty-directory placeholders. It rejects writes to ignored paths and submodules. Git preserves content, executable bits and symlink targets. Hard links, ownership, timestamps and extended attributes do not round-trip. Absolute symlinks can point outside the mount. Mount only repositories you trust.
 

@@ -29,7 +29,7 @@ Separate options with commas or repeat `-o`. Later values override earlier ones.
 | `history_path` | `history` | Read-only directory name. This name is reserved at the root, including in root mode |
 | `max_size` | 10 | Maximum resulting write end or truncate length in MiB. Zero disables the limit |
 | `max_offset` | 0 | Maximum write start in MiB. Zero disables the additional offset limit |
-| `metadata_timeout` | [By platform](#kernel-cache-behavior) | Kernel metadata lifetime in seconds. Zero disables metadata caching and page reuse across opens |
+| `metadata_timeout` | [By platform](#kernel-cache-behavior) | Linux kernel metadata lifetime in seconds. On macOS, omit this option or use zero |
 | `cache_size` | 800 | Number of cached snapshot path lookups. Zero disables caching |
 | `ignore_file` | Empty | Extra Git ignore rules loaded at startup |
 | `hard_ignore` | Empty | Additional glob patterns separated by a vertical bar, for example `*.bak&#124;cache` |
@@ -63,32 +63,32 @@ See [Git LFS setup and recovery](mounts.md#git-lfs). Install the Git LFS client 
 
 The legacy spellings `commiter_name`, `commiter_email`, `key` and `fetch_delay` are accepted. The polling and merge intervals accept positive fractional seconds.
 
-## FUSE and logging
+## Mount permissions and logging
 
 On Linux, [`mount -t fuse.gitfs`](mounts.md#linux-mount) also accepts `exec`, `noexec`, `atime`, `noatime`, `sync`, `async` and `dirsync`. GitFS keeps FUSE’s `nodev,nosuid` defaults even if the helper passes `dev,suid`. Bare `allow_other` and `allow_root` are equivalent to setting them to `true`.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `user`, `group` | Effective user and group | Names used for the ownership displayed by FUSE. Process privileges stay unchanged |
+| `user`, `group` | Effective user and group | Names used for the ownership displayed by GitFS. Process privileges stay unchanged |
 | `foreground` | false | Keep the mount in this terminal |
-| `allow_root` | true | Allow the mounting user and root |
-| `allow_other` | false | Allow other users subject to kernel permissions. Takes precedence over allow_root |
-| `debug` | false | Enable verbose FUSE diagnostics and debug logging. FUSE runs in the foreground |
+| `allow_root` | true | Linux only. Allow the mounting user and root |
+| `allow_other` | false | Linux only. Allow other users subject to kernel permissions. Takes precedence over allow_root |
+| `debug` | false | Enable debug logging. On Linux, also enable FUSE diagnostics and run in the foreground |
 | `log` | syslog | System log, a daily rotated file, or `-` for stdout in foreground mode |
 | `log_level` | warning | error, warning, info or debug |
 | `sentry_dsn` | `SENTRY_DSN` | Send fixed error categories and the GitFS version asynchronously. Detailed messages stay local. An empty value disables reporting |
 
 ## Kernel cache behavior
 
-Set `-o metadata_timeout=0` to disable kernel caching. This setting is independent of `fetch_timeout`, which controls how often GitFS checks the remote.
+On Linux, set `-o metadata_timeout=0` to disable kernel caching. This setting is independent of `fetch_timeout`, which controls how often GitFS checks the remote.
 
 | Mount | Default | Requirements |
 | --- | --- | --- |
 | Linux, writable | Up to 1 s | libfuse notifications and custom I/O. Otherwise metadata caching is off |
 | Linux, read-only | Up to 30 s | Requires zero-message opens. Falls back to at most 1 s without them and 0 without inode notifications |
-| macOS | 0 s | Optional caching up to 1 s. Changes can remain stale until expiry |
+| macOS | Managed by FSKit | GitFS rejects positive metadata timeouts |
 
-Fractional seconds are allowed. The upper limit is 30 seconds for Linux `ro` mounts and one second elsewhere. Edit files through `current/`. Changes in the private checkout bypass cache invalidation.
+Linux accepts fractional seconds, up to 30 seconds for `ro` mounts and one second for writable mounts. Edit files through `current/`. Changes in the private checkout bypass cache invalidation.
 
 On Linux, checkout invalidates changed paths, their parents and affected history dates before `gitfs sync --wait` succeeds. Writable mounts skip attribute caching for files with multiple hard links. A local commit also invalidates the affected history date.
 

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Breaking change on macOS.** Use the [GitFS.app FSKit extension](docs/usage.md#macos) on macOS 26 or later. The standalone Rust executable needs the enabled extension. Remove positive `metadata_timeout` values and `allow_other` from macOS mount options.
+- Fix intermittent Linux shutdown aborts when libfuse cancels a blocked read during unmount.
+
 ## 2.5.0 - 2026-12-18
 
 - Cache file attributes for one second by default on supported writable Linux mounts. Cache existing names when the kernel supports entry expiry. Use `metadata_timeout=0` to opt out. The macOS default stays at zero.

@@ -20,19 +20,27 @@ If `add-apt-repository` is missing, install `software-properties-common` first. 
 
 ### macOS
 
-Install [macFUSE](https://github.com/macfuse/macfuse/wiki/Getting-Started) with Homebrew and follow the setup prompts.
+The development version uses [Apple FSKit](https://developer.apple.com/documentation/fskit) on macOS 26 or later. One app contains the GitFS extension and the command-line tool. It works without macFUSE or a kernel extension.
+
+**Build from a checkout containing `script/build-macos`.** Use Xcode 26 or later, Rust 1.91 or later and an Apple Developer team that supports the [FSKit Module capability](https://developer.apple.com/help/account/reference/supported-capabilities-macos). A free Personal Team cannot sign the extension. Replace `YOUR_TEAM_ID` with your team ID. Xcode can register the app and extension identifiers and create the development profile.
 
 ```sh
-brew install --cask macfuse
+brew install xcodegen pkg-config openssl@3
+DEVELOPMENT_TEAM=YOUR_TEAM_ID make macos-app
+app="$PWD/target/macos/Build/Products/Release/GitFS.app"
+open "$app"
 ```
 
-Download GitFS 2.5.0 for [Apple silicon](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-aarch64-apple-darwin.tar.gz) or [Intel](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-x86_64-apple-darwin.tar.gz). The builds are not notarized. Verify the archive against [SHA256SUMS](https://github.com/vtemian/gitfs/releases/download/v2.5.0/SHA256SUMS), then run these commands from the extracted folder.
+In **System Settings → General → Login Items & Extensions → File System Extensions**, enable **GitFS**. Keep the app in place and use its CLI in the same terminal.
 
 ```sh
-sudo mkdir -p /usr/local/bin
-sudo install -m 755 gitfs /usr/local/bin/
+export PATH="$app/Contents/Helpers:$PATH"
 gitfs --version
 ```
+
+Try the [local example](mounts.md#local-example) or [mount your GitHub repository](#agent-memory). To unmount, close open files and run `umount memory`.
+
+**Older release.** Download GitFS 2.5.0 for [Apple silicon](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-aarch64-apple-darwin.tar.gz) or [Intel](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-x86_64-apple-darwin.tar.gz). These archives require [macFUSE](https://github.com/macfuse/macfuse/wiki/Getting-Started) and are unnotarized. [Verify the checksum](https://github.com/vtemian/gitfs/releases/download/v2.5.0/SHA256SUMS) before installing.
 
 ### Linux
 
@@ -47,10 +55,9 @@ gitfs --version
 
 ### Build from source
 
-Use Rust 1.91 or later with Cargo. Install the dependencies for your platform.
+For the FSKit build, follow the [macOS instructions](#macos). On Linux, use Rust 1.91 or later with Cargo.
 
 - **Ubuntu or Debian** — `sudo apt-get install build-essential pkg-config libssl-dev fuse3 git`
-- **macOS** — Install the Xcode command line tools and [macFUSE](https://github.com/macfuse/macfuse/wiki/Getting-Started), then run `brew install pkg-config openssl@3`.
 
 ```sh
 git clone --branch v2.5.0 https://github.com/vtemian/gitfs.git

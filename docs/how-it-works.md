@@ -44,7 +44,9 @@ GitFS attempts a final sync on shutdown. If it fails, GitFS retains the checkout
 
 ## Request handling
 
-[GitFS’s FUSE layer](../src/fuse.rs) receives filesystem calls through FUSE 3 on Linux or macFUSE on macOS. The [filesystem](../src/fs.rs) routes paths to the local checkout or the [snapshot reader](../src/history.rs). It hides Git metadata, applies ignore rules and represents each empty directory with a hidden `.keep` file.
+Linux sends requests through [FUSE 3](../src/fuse.rs). On macOS, the CLI invokes `mount -F -t gitfs` with a private session directory. The [FSKit extension](../macos/Extension/FileSystem.swift) reads the one-time connection details and sends file operations to the [Rust process](../src/fskit.rs) over loopback. Git credentials and the checkout stay with the CLI.
+
+On both platforms, the [filesystem](../src/fs.rs) routes paths to the local checkout or the [snapshot reader](../src/history.rs). It hides Git metadata, applies ignore rules and represents each empty directory with a hidden `.keep` file.
 
 The [sync worker](../src/worker.rs) controls commits, checkout and push. A separate worker fetches changes so local commits can continue during a slow download. Fetch and push run one at a time because both update the remote-tracking reference.
 
