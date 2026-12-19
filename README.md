@@ -24,6 +24,8 @@ https://github.com/user-attachments/assets/19b23722-0b73-4e2f-aac2-7e03e12fe17f
 
 ## Install
 
+**macOS 26 or later** — [Build and enable GitFS.app](docs/usage.md#macos) from the development branch. The app includes the native FSKit extension and the `gitfs` CLI. Mounting requires a signed extension.
+
 On Ubuntu 22.04, 24.04 or 26.04 (x86-64), use the [GitFS PPA](https://launchpad.net/~vladtemian/+archive/ubuntu/gitfs).
 
 ```sh
@@ -39,11 +41,8 @@ gitfs --version
 | Ubuntu 24.04 | [amd64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.5.0-ppa84/gitfs_2.5.0-1.ppa84.ubuntu24.04_amd64.deb) | [arm64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.5.0-ppa84/gitfs_2.5.0-1.ppa84.ubuntu24.04_arm64.deb) |
 | Ubuntu 22.04 | [amd64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.5.0-ppa84/gitfs_2.5.0-1.ppa84.ubuntu22.04_amd64.deb) | [arm64.deb](https://github.com/vtemian/gitfs-builder/releases/download/v2.5.0-ppa84/gitfs_2.5.0-1.ppa84.ubuntu22.04_arm64.deb) |
 | Linux | [x86_64.tar.gz](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-x86_64-unknown-linux-gnu.tar.gz) | [aarch64.tar.gz](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-aarch64-unknown-linux-gnu.tar.gz) |
-| macOS (legacy macFUSE) | [Intel (.tar.gz)](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-x86_64-apple-darwin.tar.gz) | [Apple silicon (.tar.gz)](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-aarch64-apple-darwin.tar.gz) |
 
 Linux requires FUSE 3 and OpenSSL 3. [Installation guide](docs/usage.md#installation)
-
-**macOS 26+** — The development version uses Apple FSKit. [Build and enable GitFS.app](docs/usage.md#macos) to run the bundled CLI without macFUSE. The 2.5.0 downloads above still require macFUSE.
 
 ## Try it on the Linux kernel
 

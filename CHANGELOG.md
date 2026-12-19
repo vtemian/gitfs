@@ -66,7 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## 2.0.0 - 2026-12-15
 
 - **BREAKING** The native Rust executable replaces the Python package. Python imports and virtual environment entry points are no longer available.
-- **BREAKING** Linux release binaries require FUSE 3 and OpenSSL 3. macOS requires macFUSE and the release binaries include OpenSSL.
+- **BREAKING** Linux release binaries require FUSE 3 and OpenSSL 3. The macOS archives for this release bundled OpenSSL and required a separate FUSE runtime.
 - Preserved the gitfs CLI, writable current tree, read-only snapshots and local conflict preference.
 - Explicit checkouts persist and can be reopened after a clean shutdown. Failed final syncs retain local work.
 - Invalid options are rejected. Directory removal requires an empty directory apart from its placeholder.
