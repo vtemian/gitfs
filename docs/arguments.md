@@ -140,7 +140,7 @@ gitfs /srv/memory.git notes \
   -o allow_root=false,search_index=memory/archive,search_transport=ioctl
 ```
 
-After the first unsupported attribute read, Linux stops forwarding `security.capability` probes to GitFS for the entire mount. Both `gitfs search` and `gitfs search --stdin` detect the transport automatically. Keep the default if you use `os.getxattr`, older clients or a sandbox that blocks directory ioctls. The same access rules and size limits apply. If a large answer changes between pages, retry the query.
+After the first unsupported attribute read, Linux stops forwarding `security.capability` probes to GitFS for the entire mount. Both `gitfs search` and `gitfs search --stdin` detect the transport automatically. Keep the default if you use `os.getxattr`, older clients or a sandbox that blocks directory ioctls. The same access rules and size limits apply. If a large answer changes between pages, retry the query. See the [write and search benchmarks](../benchmarks/memory/writable-ioctl.md).
 
 - **Linux access** is limited to root and the UID that owns the mounted files. `allow_other` can expose ordinary files to other local users. Queries may appear in traces.
 - **Files** must be regular, owner-readable UTF-8 text with UTF-8 names. Subdirectories, symlinks, NUL-containing files, GitFS metadata and active LFS pointers are excluded.

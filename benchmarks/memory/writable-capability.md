@@ -1,5 +1,7 @@
 # Handling file capability probes on writable GitFS mounts
 
+The [next experiment](writable-ioctl.md) removes recurring capability probes by moving search to an optional directory ioctl.
+
 The [Linux change](../../src/fuse/linux/entries.rs) saved a median **3.27 µs per 1 KiB save on tmpfs** on Bastion. The clearest gain came from writing 100 notes on one logical CPU. All 12 mount pairs were faster, with a median saving of **1.35 µs per note**. On ext4 the observed median increased by **19.27 µs** across two runs, about 0.23% of an 8.28 ms save. We did not measure a consistent disk speedup.
 
 ## What changed
