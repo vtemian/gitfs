@@ -24,6 +24,7 @@ Separate options with commas or repeat `-o`. Later values override earlier ones.
 | `cache_dir` | Unset | Enables caching in a dedicated directory owned by the mounting user with mode 0700. Conflicts with `cache=false` and `repo_path` |
 | `repo_path` | Temporary | Dedicated checkout. Initially empty or absent. Explicit paths persist and can be reused after a clean shutdown |
 | `search_index` | Off | [Index one directory for agent search](#agent-search) on writable or read-only mounts |
+| `search_transport` | `xattr` | Linux only. Choose `ioctl` to avoid repeated kernel attribute requests on writable mounts with `search_index` |
 | `singlethread` | Off | Linux flag to serve one FUSE request at a time for a dedicated reader |
 | `current_path` | `current` | Writable directory name. Use `/` to put the working tree at the mount root |
 | `history_path` | `history` | Read-only directory name. This name is reserved at the root, including in root mode |
@@ -122,7 +123,7 @@ printf '%s\n' 'escalate to payments' 'close after retry' |
 
 On macOS, run `gitfs search` as the user who mounted the repository. The CLI uses the same private socket as `gitfs status` and `gitfs sync`. The user must also own the mounted files unless running as root.
 
-On Linux, a process without the GitFS executable can read the same JSON through an extended attribute. This also works through a bind mount.
+On Linux, the default `search_transport=xattr` lets a process without the GitFS executable read the same JSON through an extended attribute. This also works through a bind mount.
 
 ```python
 import json
@@ -131,6 +132,15 @@ import os
 query = "escalate to payments"
 names = json.loads(os.getxattr("notes/current/memory/archive", "user.gitfs.search." + query))
 ```
+
+For frequent writes on Linux, you can choose `ioctl` at mount time. First upgrade both the mount and all search clients to a GitFS build that supports `ioctl`.
+
+```sh
+gitfs /srv/memory.git notes \
+  -o allow_root=false,search_index=memory/archive,search_transport=ioctl
+```
+
+After the first unsupported attribute read, Linux stops forwarding `security.capability` probes to GitFS for the entire mount. Both `gitfs search` and `gitfs search --stdin` detect the transport automatically. Keep the default if you use `os.getxattr`, older clients or a sandbox that blocks directory ioctls. The same access rules and size limits apply. If a large answer changes between pages, retry the query.
 
 - **Linux access** is limited to root and the UID that owns the mounted files. `allow_other` can expose ordinary files to other local users. Queries may appear in traces.
 - **Files** must be regular, owner-readable UTF-8 text with UTF-8 names. Subdirectories, symlinks, NUL-containing files, GitFS metadata and active LFS pointers are excluded.
