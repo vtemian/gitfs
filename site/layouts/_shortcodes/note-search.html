@@ -1,0 +1,21 @@
+<section class="lookup" aria-label="Search three example notes">
+  <div hidden>
+    <label for="phrase">Find in notes</label>
+    <input id="phrase" type="search" value="payments" spellcheck="false" autocomplete="off">
+    <div class="phrases">
+      {{ range slice "payments" "charged twice" "escalate to payments" }}
+        <button type="button">{{ . }}</button>
+      {{ end }}
+    </div>
+    <output for="phrase"></output>
+  </div>
+  <dl>
+    <dt>checkout.md</dt>
+    <dd>For a duplicate charge, escalate to payments.</dd>
+    <dt>refunds.md</dt>
+    <dd>For a double charge, send the case to billing.</dd>
+    <dt>support.md</dt>
+    <dd>Escalate to payments if a refund fails.</dd>
+  </dl>
+</section>
+<script type="module" src="/lookup.mjs?v={{ readFile "static/lookup.mjs" | crypto.SHA256 }}"></script>

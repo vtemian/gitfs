@@ -37,6 +37,25 @@
 .post th { color: var(--text) }
 .post tr > :first-child { padding-left: 0 }
 .post tr > :last-child { padding-right: 0; color: var(--green) }
+.lookup { margin: 1.6rem 0; background: #141715; border: 1px solid var(--line); padding: 1.25rem; border-radius: .9rem }
+.lookup label { font-size: .92rem; color: var(--text); font-weight: 550 }
+.lookup input {
+  display: block; width: 100%; background: #0c0d0c; border: 1px solid #444a45;
+  padding: .65rem .8rem; font: 1rem var(--mono); color: var(--text); border-radius: .4rem; margin-block: .4rem .8rem;
+}
+.phrases { display: flex; flex-wrap: wrap; gap: .55rem }
+.phrases button {
+  padding: .45rem .7rem; font: .82rem var(--mono); cursor: pointer; color: inherit;
+  border: 1px solid #39423b; border-radius: 2rem; background: #1b221e;
+}
+.phrases button:hover { border-color: var(--green) }
+.lookup output { display: block; color: var(--green); margin-block: 1rem; font: .9rem/1.5 var(--mono) }
+.lookup dl { margin: 0; font-size: .95rem }
+.lookup dt { font: .82rem var(--mono); color: var(--muted); padding-block: .9rem .3rem; border-top: 1px solid var(--line) }
+.lookup dt.found { color: var(--green) }
+.lookup dd { margin: 0 0 .9rem }
+.lookup dd:last-child { margin: 0 }
+.lookup mark { background: #94df9c; color: #0c0d0c; border-radius: .12em }
 @media (max-width: 62rem) {
   .post { display: block; max-width: 44rem }
   .post aside { display: none }
