@@ -6,13 +6,17 @@
 {{ if eq .RelPermalink "/docs/usage/" }}
   {{/* Keep fragment links to sections that used to live in the installation guide. */}}
   <script>
-    {{ range slice "/docs/mounts" "/docs/recordings" }}
-      {{ with site.GetPage . }}
-        if ({{ .Fragments.Identifiers }}.includes(location.hash.slice(1))) {
-          location.replace({{ .RelPermalink }} + location.hash);
-        }
+    function followMovedSection() {
+      {{ range slice "/docs/mounts" "/docs/recordings" }}
+        {{ with site.GetPage . }}
+          if ({{ .Fragments.Identifiers }}.includes(location.hash.slice(1))) {
+            return location.replace({{ .RelPermalink }} + location.hash);
+          }
+        {{ end }}
       {{ end }}
-    {{ end }}
+    }
+    addEventListener('hashchange', followMovedSection);
+    followMovedSection();
   </script>
   <script type="module" src="/install.mjs?v={{ readFile "static/install.mjs" | crypto.SHA256 }}"></script>
 {{ end }}

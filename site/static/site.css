@@ -338,6 +338,8 @@ aside:has(+ article .install-methods) #TableOfContents ul ul { display: none }
   .intro .tagline { font-size: 1.25rem }
 }
 @media (max-width: 24rem) {
+  header { gap: .7rem; font-size: .85rem }
+  header a:first-child { gap: .35rem; font-size: 1.1rem }
   .home { padding-top: 1.5rem }
   .brand h1 { font-size: 3rem }
   .brand img { width: 3rem }

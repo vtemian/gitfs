@@ -75,7 +75,8 @@ class Page(HTMLParser):
 def check_search(root, pages):
     domain = "https://gitfs.md"
     missing = Page(root / "404.html")
-    if missing.meta.get("robots") != "noindex" or missing.canonicals or "/" not in missing.anchors:
+    if (missing.meta.get("robots") != "noindex" or missing.canonicals
+            or not {"/", "/docs/", "/guides/", "/blog/"}.issubset(missing.anchors)):
         raise ValueError("Missing or indexable error page")
     if f"Sitemap: {domain}/sitemap.xml" not in (root / "robots.txt").read_text():
         raise ValueError("Missing sitemap in robots.txt")
