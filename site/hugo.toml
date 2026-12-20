@@ -27,6 +27,11 @@ source = "../benchmarks/writable"
 target = "content/docs/benchmarks"
 
 [[module.mounts]]
+source = "../benchmarks/memory/results/writable-ioctl"
+target = "static/data/writable-ioctl"
+files = ["ioctl-ext4.csv", "requests.csv", "pair-ext4.csv", "pair-tmpfs.csv", "pair-pin.csv"]
+
+[[module.mounts]]
 source = "../docs/assets"
 target = "static"
 

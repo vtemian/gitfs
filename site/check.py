@@ -99,6 +99,42 @@ def check_search(root, pages):
                 raise ValueError(f"Missing blog entry or incorrect structured data on {path}")
 
 
+def check_memory_results(root, source):
+    data = root / "data/writable-ioctl"
+    search = (root / "blog/search-agent-memory-after-a-write/index.html").read_text()
+    fuse = (root / "blog/fuse-security-capability/index.html").read_text()
+
+    def rows(name):
+        path = data / f"{name}.csv"
+        if path.read_bytes() != (source / path.name).read_bytes():
+            raise ValueError(f"Stale blog download {path.name}")
+        with path.open() as stream:
+            return list(csv.DictReader(stream))
+
+    def require(article, value):
+        if value not in article:
+            raise ValueError(f"Missing measured result in blog: {value}")
+
+    ext4 = rows("ioctl-ext4")
+    for case in ("rewrite", "stdin", "single", "same10", "rename", "batch10", "batch100"):
+        first = [int(r["first_ns"]) for r in ext4 if r["case"] == case and int(r["round"])]
+        if len(first) != 80:
+            raise ValueError(f"Incomplete search results for {case}")
+        ns = median(first)
+        require(search, f"{ns / 1000:.2f} µs" if ns < 1e6 else f"{ns / 1e6:.2f} ms")
+
+    for name in ("ioctl-ext4", "pair-ext4", "pair-pin", "pair-tmpfs"):
+        samples = [int(r["on_ns"]) - int(r["off_ns"]) for r in rows(name)
+                   if int(r["round"]) and r["case"] in ("rewrite", "single", "stdin")]
+        delta = f"{median(samples) / 1000:.2f} µs".replace("-", "−")
+        require(search if name == "ioctl-ext4" else fuse, delta)
+
+    for row in rows("requests"):
+        if row["mount"] == "indexed":
+            for key in ("write", "security_capability", "search_xattr", "search_ioctl"):
+                require(fuse, f">{int(row[key]):,}</td>")
+
+
 def check_timings(home, source):
     with source.open() as stream:
         rows = sorted(csv.DictReader(stream), key=lambda r: int(r["round"]))
@@ -174,6 +210,7 @@ with TemporaryDirectory() as output:
         if data not in pages[results].links or (root / results[1:] / data).read_bytes() != source.read_bytes():
             raise ValueError(f"Missing or outdated benchmark download {data}")
     check_timings(pages["/"], root / results[1:] / "python.csv")
+    check_memory_results(root, site.parent / "benchmarks/memory/results/writable-ioctl")
     for path, page in pages.items():
         for link in page.links:
             target = urlsplit(urljoin("https://gitfs.md" + path, link))
