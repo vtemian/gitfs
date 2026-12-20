@@ -99,6 +99,12 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
             let parent = try directory.node()
             let path = try parent.child(name)
             guard type == .file || type == .directory else { throw POSIXError(.ENOTSUP) }
+            // With current_path=/, even the event log's mkdir would commit
+            // a .keep file. Leave existing Git entries and subfolders visible.
+            if (type == .directory && path == Data("/.fseventsd".utf8)) ||
+                (type == .file && path == Data("/.fseventsd/fseventsd-uuid".utf8)) {
+                throw POSIXError(.EPERM)
+            }
             let mode = attributes.isValid(.mode) ? attributes.mode : (type == .file ? 0o644 : 0o755)
             try channel.perform(type == .file ? "create" : "mkdir", ["path": path, "mode": mode])
             if attributes.isValid(.mode) { attributes.consumedAttributes.insert(.mode) }

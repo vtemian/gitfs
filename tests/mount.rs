@@ -149,6 +149,39 @@ fn fskit_rejects_extended_attributes_without_committing_appledouble() {
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "requires the enabled GitFS FSKit extension"]
+fn fskit_keeps_the_volume_event_log_out_of_root_checkouts() {
+    let project = seeded_project();
+    let mut m = Mounted::start_with_options(&project, &["-o", "current_path=/"]);
+    let seed = m.mount.join("seed");
+    m.until(|| seed.is_file());
+    let log = m.mount.join(".fseventsd");
+    assert!(fs::create_dir(&log).is_err());
+    fs::write(&seed, "updated").unwrap();
+    m.finish();
+    assert_eq!(
+        git(&project.remote, &["ls-tree", "-r", "--name-only", "main"]),
+        "seed"
+    );
+    assert_eq!(git(&project.remote, &["show", "main:seed"]), "updated");
+
+    project.pull(&project.peer);
+    fs::create_dir(project.peer.join(".fseventsd")).unwrap();
+    fs::write(project.peer.join(".fseventsd/tracked"), "original").unwrap();
+    project.publish("tracked directory with the same name");
+    let mut m = Mounted::start_with_options(&project, &["-o", "current_path=/"]);
+    m.until(|| seed.is_file());
+    assert_eq!(fs::read(log.join("tracked")).unwrap(), b"original");
+    assert!(fs::write(log.join("fseventsd-uuid"), "event log").is_err());
+    m.finish();
+    assert_eq!(
+        git(&project.remote, &["ls-tree", "-r", "--name-only", "main"]),
+        ".fseventsd/tracked\nseed"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires the enabled GitFS FSKit extension"]
 fn fskit_writes_through_the_session_by_default_and_with_rw() {
     for options in [&[][..], &["-o", "rw"][..]] {
         let project = seeded_project();
