@@ -1,0 +1,98 @@
+.directory { width: min(100%, 67rem); margin: clamp(2.5rem, 5vw, 4rem) auto 5rem }
+.directory h1 { font-size: clamp(2.6rem, 6vw, 4.25rem); line-height: 1.12; letter-spacing: -.045em; font-weight: 600; margin: 0 }
+.directory em { position: relative; font-style: normal }
+.directory em svg { position: absolute; width: 100%; left: 0; bottom: -.06em; stroke: #ff6c60; stroke-width: 2 }
+.directory > p { color: #b7bab6; max-width: 39rem; font-size: 1.1rem; text-wrap: pretty; margin: 1.25rem 0 2.5rem }
+
+.guide-row, .guide-map { --accent: var(--green); --wash: #285643 }
+[data-guide="memory-md"] { --accent: #ffdc97; --wash: #664724 }
+[data-guide="codex-memory"] { --accent: #a4d3ff; --wash: #294f70 }
+[data-guide="claude-code-memory"] { --accent: #ffb594; --wash: #743e36 }
+[data-guide="mount-git-repository"] { --accent: #cbbaff; --wash: #4a3e72 }
+.guide-link {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: .45rem 1rem;
+  padding: 1.15rem 0; border-top: 1px solid var(--line);
+}
+.guide-link span { color: var(--muted); font: .85rem var(--mono) }
+.guide-link b { font-size: clamp(1.2rem, 1.9vw, 1.4rem); line-height: 1.25; letter-spacing: -.03em; font-weight: 550; text-wrap: balance }
+.guide-link small { grid-column: 2; color: var(--muted); font-size: .94rem; line-height: 1.5; text-wrap: pretty }
+.guide-link svg { width: 1.4rem; align-self: center; margin-right: .4rem; color: #757b78 }
+.guide-link:hover, .guide-link:focus-visible { color: var(--accent) }
+.guide-row button, .guide-map, .guide-preview { display: none }
+
+.snippet {
+  width: 100%; color: #d8dddb; background: #111514; border: 1px solid #ffffff25;
+  border-radius: .85rem; overflow: hidden; box-shadow: 0 16px 36px #0005;
+  font: clamp(.82rem, 1.15vw, .94rem)/1.6 var(--mono); overflow-wrap: anywhere;
+}
+.snippet-bar, .snippet-status { display: flex; align-items: center; gap: .55em; padding: 1em 1.3em; background: #191d1c }
+.snippet-bar { color: var(--text); border-bottom: 1px solid #ffffff10 }
+.snippet-bar img { width: 1.8em; height: auto; margin: -.25em 0 -.25em -.25em }
+.snippet-bar span { margin-left: auto; font-size: .85em; display: flex; align-items: center; gap: .3em; color: var(--muted) }
+.snippet-bar svg { width: 1.2em }
+.snippet-body { padding: 1.4em }
+.snippet-body strong { display: block; color: var(--accent); font-weight: 550 }
+.snippet-body strong:not(:first-child) { margin-top: .9em }
+.snippet-body code { color: var(--accent) }
+.snippet-body :is(ins,del) { display: block; margin-inline: -1.4em; padding: .3em 1.4em .3em 2.6em; text-indent: -1.2em; text-decoration: none }
+.snippet-body del { background: #40272a; color: #ffb0ac; margin-top: .8em }
+.snippet-body ins { background: #1c3928; color: #a4eeb9; margin-bottom: -.3em }
+.snippet-status { font-size: .9em; color: var(--accent); padding-inline: 1.55em }
+.snippet-status i { border-radius: 50%; width: .65em; height: .65em; background: currentColor; box-shadow: 0 0 0 4px #94df9c1c }
+.imported { padding-left: 1em; margin-top: 1.1em; border-left: 2px solid var(--accent) }
+.tree-line { display: flex; align-items: center; gap: .6em; padding-left: 1em; margin-top: .65em; color: var(--green) }
+.tree-line:last-child { color: #ffdc97 }
+.tree-line svg { fill: currentColor; stroke: none; width: 1.55em }
+.guide-map, .guide-preview {
+  background: radial-gradient(ellipse at 86% 0, var(--wash), transparent 83%), #101b18;
+  isolation: isolate; border-radius: 1rem;
+}
+.guide-preview a { display: grid; align-content: center; justify-items: center; height: 100%; padding: 8%; gap: 1.4rem }
+.guide-open { color: var(--text); font-size: .92rem; font-weight: 500 }
+.guide-preview a:hover .guide-open { color: var(--accent) }
+
+@media (min-width: 40rem) and (hover: hover) {
+  .directory nav.interactive { display: grid; grid-template-columns: 1fr 46%; grid-template-rows: repeat(var(--count), auto); column-gap: 6% }
+  .guide-row { display: contents }
+  .guide-link { grid-column: 1 }
+  .interactive .active .guide-link, .interactive .active .guide-link :is(span,svg) { color: var(--accent) }
+  .interactive .active .guide-link svg { transform: translateX(.35rem) }
+  .guide-map, .guide-preview {
+    grid-area: 1 / 2 / -1 / 3; align-self: start; position: sticky; top: 2rem;
+    height: clamp(25rem, 38vw, 29rem); border-radius: 1rem;
+  }
+  .interactive .guide-map { display: block }
+  .interactive .active .guide-preview { display: grid; align-items: center; background: none; pointer-events: none }
+  .guide-preview a { height: auto; margin: 0 8%; padding: 0; pointer-events: auto }
+}
+@media (40rem <= width < 56rem) and (hover: hover) {
+  .directory nav.interactive { grid-template-columns: 1fr 49%; column-gap: 4% }
+  .guide-link { grid-template-columns: 1fr auto; gap: .45rem }
+  .guide-link span { display: none }
+  .guide-link small { grid-column: 1 / -1; font-size: .9rem }
+  .guide-preview a { margin: 0 5% }
+  .snippet { font-size: .79rem }
+  .snippet-bar, .snippet-body { padding: 1em }
+  .snippet-body :is(ins,del) { margin-inline: -1em }
+}
+@media (width < 40rem), (hover: none) {
+  .directory { max-width: 38rem }
+  .guide-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; border-top: 1px solid var(--line) }
+  .guide-link { border: 0; grid-template-columns: 1fr auto; gap: .55rem; padding-right: .65rem }
+  .guide-link small { grid-column: 1 / -1 }
+  .guide-link span { display: none }
+  .guide-link svg { width: 1.1rem; margin: 0 }
+  .interactive .guide-row button {
+    display: grid; place-items: center; width: 2.75rem; height: 2.75rem; margin-top: .55rem;
+    background: #181c19; border: 1px solid #ffffff15; border-radius: .75rem; color: var(--accent); cursor: pointer;
+  }
+  .guide-row button[aria-expanded=true] { border-color: var(--accent); background: var(--wash) }
+  [aria-expanded=true] + .guide-preview { display: block; grid-column: 1 / -1; margin-bottom: 1.2rem }
+  .guide-preview a { padding: 6%; gap: .85rem }
+  .snippet { font-size: .81rem }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .guide-link, .guide-link svg { transition: transform .18s, color .18s }
+  .snippet { animation: reveal .24s ease-out }
+  @keyframes reveal { from { opacity: 0; transform: translateY(7px) } }
+}
