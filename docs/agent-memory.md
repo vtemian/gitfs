@@ -53,7 +53,7 @@ Give your agent access to the mounted `memory/current/` folder. For this exercis
 
 > At the start of a session, read `memory.md` if it exists. Before finishing, update the file with any lasting decision, why it changed, and the next check. Keep it short. Leave out credentials, customer data and chat transcripts.
 
-If your project is in another directory, give the agent access to the mount and replace `memory.md` in the instruction with the path it can actually open.
+If your project is in another directory, give the agent access to the mount and use the path it can actually open. See how to [set a read rule in Codex](https://gitfs.md/guides/codex-memory/) or [import the note in Claude Code](https://gitfs.md/guides/claude-code-memory/).
 
 Start a fresh session and ask one question.
 

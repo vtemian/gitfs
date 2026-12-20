@@ -116,8 +116,11 @@ with TemporaryDirectory() as output:
         raise ValueError("Missing home page or documentation")
     check_search(root, pages)
     template = "/templates/memory-md/"
+    for path in (template, "/guides/codex-memory/", "/guides/claude-code-memory/"):
+        if path not in pages["/guides/"].anchors or path not in pages["/docs/agent-memory/"].anchors:
+            raise ValueError(f"Missing guide link to {path}")
     note = template + "memory.md"
-    if note not in pages[template].anchors or template not in pages["/docs/agent-memory/"].anchors:
+    if note not in pages[template].anchors:
         raise ValueError("Missing memory.md template or download")
     example = (root / note[1:]).read_text()
     if example != (site / "static" / note[1:]).read_text() or example not in (site.parent / "docs/agent-memory.md").read_text():
