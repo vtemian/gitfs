@@ -23,7 +23,7 @@ grep '^version =' demo/history/*/*-ec55f4e2e5/Cargo.toml
 sudo umount demo
 ```
 
-`allow_other` lets other local users read the files. `sudo` uses root’s credentials. For a private repository, [mount as your own user](usage.md#agent-memory).
+`allow_other` lets other local users read the files. `sudo` uses root’s credentials. For a private repository, [mount as your own user](agent-memory.md#mount-a-private-repository).
 
 ## Local example
 

@@ -129,6 +129,9 @@ with TemporaryDirectory() as output:
         if missing := set(fragments.split()) - pages[path].ids:
             raise ValueError(f"Missing legacy sections on {path}: {missing}")
     guide = pages["/docs/usage/"]
+    for path in ("/", "/docs/", "/docs/usage/"):
+        if "/docs/agent-memory/" not in pages[path].anchors:
+            raise ValueError(f"Missing agent memory guide link on {path}")
     for section in ("installation", "ubuntu", "linux", "macos", "build-from-source", "agent-memory"):
         if section not in guide.ids:
             raise ValueError(f"Missing installation guide section {section}")

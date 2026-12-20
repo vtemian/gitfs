@@ -6,6 +6,7 @@
 
 <p align="center">
   <a href="#install">Install</a> ·
+  <a href="docs/agent-memory.md">Agent memory</a> ·
   <a href="#try-it-on-the-linux-kernel">Linux kernel example</a> ·
   <a href="#releases">Releases</a> ·
   <a href="#benchmarks">Benchmarks</a> ·

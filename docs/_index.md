@@ -28,7 +28,7 @@ memory/
 gitfs REPOSITORY DIRECTORY
 ```
 
-Try it with [your own GitHub repository](usage.md#agent-memory), a [read-only public repository](mounts.md#linux-mount) or a [local test repository](mounts.md#local-example).
+Try it with [your own GitHub repository](agent-memory.md), a [read-only public repository](mounts.md#linux-mount) or a [local test repository](mounts.md#local-example).
 
 ## Save changes to Git
 

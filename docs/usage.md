@@ -68,42 +68,14 @@ gitfs --version
 
 ## Agent memory
 
-Use a private GitHub repository with SSH push access and at least one commit on `main`. For a new repository, add a README and check the branch name.
-
-Replace `OWNER/agent` with your repository. Run GitFS as your own user and keep this terminal open.
-
-```sh
-mkdir memory
-gitfs git@github.com:OWNER/agent.git \
-  memory -o foreground=true \
-  -o allow_root=false
-```
-
-GitFS uses `~/.ssh/id_rsa` if present. Otherwise it asks your SSH agent. To select a different key, see [SSH options](arguments.md#synchronization-and-identity).
-
-Open a second terminal in the same directory. You should see two folders, `current/` and `history/`.
-
-```sh
-ls memory/
-vim memory/current/memory.md
-```
-
-Write “Use pnpm for this repo.” Save and close the file. GitFS commits and pushes it automatically. To verify the push, run this command and look for `memory.md` on GitHub.
-
-```sh
-gitfs sync --wait memory
-```
-
-Give your agent access to `memory/current/`. Add this instruction to its startup prompt.
-
-> Read memory.md at the start of each session. Before you finish, update it with decisions that will matter next time.
+Follow [Keep a coding agent’s memory across sessions](agent-memory.md) to mount a private GitHub repository, save a `memory.md` file and verify that a fresh session can read it. The guide also shows how to recover an earlier decision.
 
 ## Directory structure
 
 - `memory/current/` contains the files on your branch. Edit them with any editor.
 - `memory/history/` contains a read-only copy of each commit, grouped by date. You can [compare two versions](_index.md#browse-snapshots) or copy an old file back into `current/`.
 
-Press Ctrl-C in the first terminal to unmount. To try GitFS without GitHub credentials, use the [local example](mounts.md#local-example).
+For a foreground mount, leave the mounted directory and press Ctrl-C in the terminal running GitFS. To try GitFS without GitHub credentials, use the [local example](mounts.md#local-example).
 
 ## Sharing notes
 
