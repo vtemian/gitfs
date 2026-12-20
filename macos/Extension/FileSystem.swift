@@ -30,13 +30,23 @@ final class GitFileSystem: FSUnaryFileSystem, FSUnaryFileSystemOperations {
         guard !options.taskOptions.contains("-f") else { throw POSIXError(.ENOTSUP) }
         guard url.startAccessingSecurityScopedResource() else { throw POSIXError(.EACCES) }
         defer { url.stopAccessingSecurityScopedResource() }
-        let channel = try Channel(directory: url)
+        var watch = false
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) { watch = true }
+        #endif
+        let channel = try Channel(directory: url, watch: watch)
         connection = channel
         containerStatus = .ready
         // The resource only supplies the session file. Its access mode doesn't
         // govern writes to the checkout, which go through the Rust process.
         let readOnly = options.taskOptions.contains("--rdonly")
-        return GitVolume(id: identifier(url).volumeIdentifier, channel: channel, readOnly: readOnly)
+        let volume = GitVolume(id: identifier(url).volumeIdentifier, channel: channel, readOnly: readOnly)
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) {
+            channel.observe { [weak volume] paths in volume?.invalidate(paths) ?? true }
+        }
+        #endif
+        return volume
     }
 
     func unloadResource(resource: FSResource, options: FSTaskOptions) async throws {

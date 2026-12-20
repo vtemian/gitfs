@@ -1,14 +1,22 @@
 //! A security-scoped FSPathURLResource gives the sandboxed extension access
 //! to one disposable directory, never to the checkout or Git credentials.
 use super::operations::Request;
-use crate::worker::{self, Shared};
+use crate::{
+    fs::{CheckoutChanges, Filesystem, InvalidationFailure},
+    worker::{self, Shared},
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::json;
 use std::{
     fs::{self, OpenOptions},
     io::{self, Read, Write},
-    net::{Ipv4Addr, TcpListener, TcpStream},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{OpenOptionsExt, PermissionsExt},
+    },
+    path::Path,
+    sync::Arc,
     time::Duration,
 };
 
@@ -16,6 +24,8 @@ pub(super) struct Endpoint {
     pub directory: tempfile::TempDir,
     listener: TcpListener,
     key: [u8; 64],
+    notification_key: [u8; 64],
+    notifications: Option<TcpStream>,
 }
 
 impl Endpoint {
@@ -29,21 +39,30 @@ impl Endpoint {
         let mut key = [0; 64];
         // Darwin fills the supplied writable buffer with random bytes.
         unsafe { libc::arc4random_buf(key.as_mut_ptr().cast(), key.len()) };
+        let mut notification_key = [0; 64];
+        unsafe {
+            libc::arc4random_buf(notification_key.as_mut_ptr().cast(), notification_key.len())
+        };
         let mut file = OpenOptions::new()
             .create_new(true)
             .write(true)
             .mode(0o600)
             .open(directory.path().join("session"))?;
-        let session = json!({"port": listener.local_addr()?.port(), "key": STANDARD.encode(key)});
+        let session = json!({
+            "port": listener.local_addr()?.port(), "key": STANDARD.encode(key),
+            "notifications": STANDARD.encode(notification_key),
+        });
         file.write_all(session.to_string().as_bytes())?;
         Ok(Self {
             directory,
             listener,
             key,
+            notification_key,
+            notifications: None,
         })
     }
 
-    pub fn accept(&self) -> io::Result<Option<TcpStream>> {
+    pub fn accept(&mut self) -> io::Result<Option<TcpStream>> {
         let (mut client, _) = match self.listener.accept() {
             Ok(pair) => pair,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
@@ -53,7 +72,20 @@ impl Endpoint {
         client.set_nodelay(true)?;
         client.set_read_timeout(Some(Duration::from_secs(2)))?;
         let mut proof = [0; 32];
-        if client.read_exact(&mut proof).is_err() || proof != self.key[..32] {
+        if client.read_exact(&mut proof).is_err() {
+            return Ok(None);
+        }
+        // A cache-aware extension connects its notification socket first.
+        // The operation socket must stay available for reentrant FSKit calls.
+        if proof == self.notification_key[..32] && self.notifications.is_none() {
+            let timeout = Some(Duration::from_secs(15));
+            client.set_read_timeout(timeout)?;
+            client.set_write_timeout(timeout)?;
+            client.write_all(&self.notification_key[32..])?;
+            self.notifications = Some(client);
+            return Ok(None);
+        }
+        if proof != self.key[..32] {
             return Ok(None);
         }
         client.set_read_timeout(None)?;
@@ -61,11 +93,83 @@ impl Endpoint {
         fs::remove_file(self.directory.path().join("session"))?;
         Ok(Some(client))
     }
+
+    pub fn install_notifications(&mut self, fs: &mut Filesystem, operations: &Arc<TcpStream>) {
+        let Some(stream) = self.notifications.take() else {
+            return;
+        };
+        let current = Path::new("/").join(&fs.config.current);
+        let history = Path::new("/").join(&fs.config.history);
+        // Only the request loop owns the connection. The worker's final
+        // sync after unmount must not depend on an unloaded extension.
+        let active = Arc::downgrade(operations);
+        fs.invalidate = Some(Arc::new(move |changes| {
+            if active.strong_count() == 0 {
+                return Ok(false);
+            }
+            if let Err(error) = notify(&stream, &current, &history, changes) {
+                let Some(client) = active.upgrade() else {
+                    return Ok(false);
+                };
+                // Never accept writes after the sync worker has failed.
+                log::error!("FSKit cache invalidation failed: {error}");
+                let _ = client.shutdown(Shutdown::Both);
+                return Err(InvalidationFailure);
+            }
+            Ok(true)
+        }));
+    }
+}
+
+// The worker waits for the extension before acknowledging sync. Send raw
+// paths in bounded batches so even a large checkout fits in a channel frame.
+fn notify(
+    stream: &TcpStream,
+    current: &Path,
+    history: &Path,
+    changes: CheckoutChanges,
+) -> io::Result<()> {
+    let paths = changes
+        .current
+        .iter()
+        .map(|p| {
+            if p.as_os_str().is_empty() {
+                current.to_owned()
+            } else {
+                current.join(p)
+            }
+        })
+        .chain((!changes.days.is_empty()).then(|| history.to_owned()))
+        .chain(changes.days.iter().map(|day| history.join(day)));
+    let mut batch = Vec::new();
+    for path in paths {
+        batch.push(STANDARD.encode(path.as_os_str().as_bytes()));
+        if batch.len() == 512 {
+            send_changes(stream, &batch)?;
+            batch.clear();
+        }
+    }
+    if !batch.is_empty() {
+        send_changes(stream, &batch)?;
+    }
+    Ok(())
+}
+
+fn send_changes(mut stream: &TcpStream, paths: &[String]) -> io::Result<()> {
+    let data = serde_json::to_vec(paths)?;
+    stream.write_all(&(data.len() as u32).to_be_bytes())?;
+    stream.write_all(&data)?;
+    let mut ack = [0];
+    stream.read_exact(&mut ack)?;
+    if ack != [1] {
+        return Err(io::Error::other("cache update rejected"));
+    }
+    Ok(())
 }
 
 // One outstanding request. A zero-length frame means orderly teardown.
 // A lost connection is an error so that the checkout stays recoverable.
-pub(super) fn serve(mut client: TcpStream, state: &Shared) -> io::Result<()> {
+pub(super) fn serve(mut client: &TcpStream, state: &Shared) -> io::Result<()> {
     loop {
         let mut prefix = [0; 4];
         client.read_exact(&mut prefix)?;
@@ -97,12 +201,52 @@ pub(super) fn serve(mut client: TcpStream, state: &Shared) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::tests::fixture;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
+
+    #[test]
+    fn checkout_notifications_need_their_own_handshake_and_acknowledgement() {
+        let mut endpoint = Endpoint::bind().unwrap();
+        let addr = endpoint.listener.local_addr().unwrap();
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.write_all(&endpoint.notification_key[..32]).unwrap();
+        assert!(endpoint.accept().unwrap().is_none());
+        let mut proof = [0; 32];
+        client.read_exact(&mut proof).unwrap();
+        assert_eq!(proof, endpoint.notification_key[32..]);
+        assert!(endpoint.directory.path().join("session").exists());
+        let mut f = fixture("current_path=/,history_path=versions");
+        let mut operations = TcpStream::connect(addr).unwrap();
+        operations.write_all(&endpoint.key[..32]).unwrap();
+        let connection = Arc::new(endpoint.accept().unwrap().unwrap());
+        operations.read_exact(&mut proof).unwrap();
+        endpoint.install_notifications(&mut f.fs, &connection);
+        let notify = f.fs.invalidate.clone().unwrap();
+        let changes = CheckoutChanges {
+            current: [Path::new("note").to_owned()].into(),
+            days: ["2026-12-20".to_owned()].into(),
+        };
+        let worker = std::thread::spawn(move || notify(changes));
+        let mut length = [0; 4];
+        client.read_exact(&mut length).unwrap();
+        let mut frame = vec![0; u32::from_be_bytes(length) as usize];
+        client.read_exact(&mut frame).unwrap();
+        let paths: Vec<String> = serde_json::from_slice(&frame).unwrap();
+        assert_eq!(
+            paths,
+            ["/note", "/versions", "/versions/2026-12-20"].map(|p| STANDARD.encode(p))
+        );
+        assert!(!worker.is_finished());
+        client.write_all(&[0]).unwrap();
+        assert!(worker.join().unwrap().is_err());
+        assert_eq!(operations.read(&mut proof).unwrap(), 0);
+        drop(connection);
+        assert!(!f.fs.invalidate.unwrap()(CheckoutChanges::default()).unwrap());
+    }
 
     #[test]
     fn one_time_session_rejects_strangers_and_bounds_frames() {
-        let endpoint = Endpoint::bind().unwrap();
-        let dir = endpoint.directory.path();
+        let mut endpoint = Endpoint::bind().unwrap();
+        let dir = endpoint.directory.path().to_owned();
         assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o077, 0);
         let addr = endpoint.listener.local_addr().unwrap();
         TcpStream::connect(addr)
@@ -121,7 +265,7 @@ mod tests {
         let f = fixture("");
         let state = Arc::new(Mutex::new(f.fs));
         assert_eq!(
-            serve(connection, &state).unwrap_err().raw_os_error(),
+            serve(&connection, &state).unwrap_err().raw_os_error(),
             Some(libc::EMSGSIZE)
         );
     }

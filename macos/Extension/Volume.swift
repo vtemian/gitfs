@@ -267,6 +267,9 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
             let data = try items.read(item.node(), at: offset, length: length)
             return try buffer.withUnsafeMutableBytes { raw in
                 guard data.count <= raw.count else { throw POSIXError(.EIO) }
+                if data.count < raw.count {
+                    raw[data.count...].initializeMemory(as: UInt8.self, repeating: 0)
+                }
                 return data.copyBytes(to: raw)
             }
         }
@@ -277,6 +280,48 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
         return try lock.withLock { try items.write(contents, to: item.node(), at: offset) }
     }
 }
+
+#if compiler(>=6.4)
+// Git can replace a file behind the mount, and search reads the checkout
+// directly even while a writer is open. Keep both paths on the same bytes.
+@available(macOS 27, *)
+extension GitVolume: FSVolume.DataCacheHandler {
+    func invalidate(_ paths: [Data]) -> Bool {
+        // A data-only invalidation leaves old lengths and negative lookups
+        // cached on macOS 27.0. Retire changed vnodes and their parents,
+        // except the permanent volume root. FSKit can reenter during revoke.
+        let nodes = lock.withLock { items.cached(paths) }
+        for node in nodes where node !== root {
+            if let error = setCacheState(for: node, cacheMode: .none, coherencyType: .noCache,
+                                         action: .revoke),
+               lock.withLock({ items.isActive(node) }) {
+                NSLog("GitFS cache update failed: %@", error.localizedDescription)
+                return false
+            }
+        }
+        return true
+    }
+
+    func open(_ item: FSItem, modes: FSVolume.OpenModes, cacheMode: FSVolume.DataCacheMode,
+              context: FSContext) async throws -> FSOpenItemResult {
+        try await openItem(item, modes: modes)
+        return FSOpenItemResult(grantedCoherency: .noCache)
+    }
+
+    func upgrade(_ item: FSItem, cacheMode: FSVolume.DataCacheMode,
+                 context: FSContext) async throws -> FSUpgradeItemResult {
+        FSUpgradeItemResult(grantedCoherency: .noCache)
+    }
+
+    func close(_ item: FSItem, context: FSContext) async {
+        do {
+            try await closeItem(item, modes: [])
+        } catch {
+            channel.abort()
+        }
+    }
+}
+#endif
 
 // ENOTSUP tells macOS to store attributes in AppleDouble files, which would
 // commit ._ sidecars alongside the user's files.

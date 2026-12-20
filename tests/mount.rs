@@ -538,6 +538,29 @@ fn check_replaced_pages(name: &str) {
     m.finish();
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires the enabled GitFS FSKit extension"]
+fn fskit_refreshes_replaced_files_after_the_last_reader_closes() {
+    let project = seeded_project();
+    let mut m = Mounted::start_with_options(
+        &project,
+        &["-o", "ro,fetch_timeout=60,idle_fetch_timeout=60"],
+    );
+    let seed = m.mount.join("current/seed");
+    m.until(|| seed.is_file());
+    for text in ["x", "longer than before"] {
+        let reader = fs::File::open(&seed).unwrap();
+        fs::write(project.peer.join("seed"), text).unwrap();
+        project.publish("replace open file");
+        control(&project, &["sync", "--wait"], true);
+        drop(reader);
+        assert_eq!(fs::read(&seed).unwrap(), text.as_bytes());
+        assert_eq!(fs::metadata(&seed).unwrap().len(), text.len() as u64);
+    }
+    m.finish();
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires permission to mount a FUSE filesystem"]

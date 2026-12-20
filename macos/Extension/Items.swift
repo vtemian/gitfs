@@ -88,6 +88,12 @@ final class Items {
         try channel.call("stat", ["path": path])
     }
 
+    func isActive(_ node: Node) -> Bool { active[node.path] === node }
+
+    func cached(_ paths: [Data]) -> [Node] {
+        paths.compactMap { active[$0] }
+    }
+
     func lookup(_ path: Data, in parent: Node, retain: Bool = true) throws -> (Node, Metadata) {
         let stat = try metadata(path)
         // Working files have a real inode. Share its identifier between
@@ -96,7 +102,7 @@ final class Items {
         let previous = stat.inode == 0 ? identifiers[path] : inodes[stat.inode]
         if let node = active[path] {
             if node.number == previous { return (node, stat) }
-            forget(path)
+            if retain { forget(path) }
         }
         guard let id = previous ?? FSItem.Identifier(rawValue: next) else { throw POSIXError(.EOVERFLOW) }
         if previous == nil { next += 1 }

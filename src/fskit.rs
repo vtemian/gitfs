@@ -149,7 +149,12 @@ fn session(fs: Filesystem, cfg: &Config, endpoint: Endpoint, mount: &mut Command
     result
 }
 
-fn supervise(fs: Filesystem, cfg: &Config, endpoint: Endpoint, helper: &mut Child) -> Result<()> {
+fn supervise(
+    mut fs: Filesystem,
+    cfg: &Config,
+    mut endpoint: Endpoint,
+    helper: &mut Child,
+) -> Result<()> {
     let start = Instant::now();
     let check = |helper: &mut Child| -> Result<bool> {
         if let Some(status) = helper.try_wait()? {
@@ -179,12 +184,14 @@ fn supervise(fs: Filesystem, cfg: &Config, endpoint: Endpoint, helper: &mut Chil
         );
         thread::sleep(Duration::from_millis(25));
     };
+    let stream = Arc::new(stream);
+    endpoint.install_notifications(&mut fs, &stream);
     // FSKit may request root attributes before the helper exits.
     let state = Arc::new(Mutex::new(fs));
     let cancel = stream.try_clone()?;
     let worker = Worker::start(state.clone())?;
     let result = thread::scope(|scope| -> Result<()> {
-        let server = scope.spawn(move || channel::serve(stream, &state));
+        let server = scope.spawn(move || channel::serve(&stream, &state));
         let startup = (|| {
             loop {
                 let mounted = check(helper)?;
