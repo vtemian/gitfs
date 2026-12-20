@@ -17,6 +17,8 @@ class Page(HTMLParser):
     def __init__(self, path):
         super().__init__()
         self.canonical = None
+        self.scheme = None
+        self.canvas = None
         self.ids = set()
         self.links = []
         self.timings = {}
@@ -26,6 +28,10 @@ class Page(HTMLParser):
         self.close()
 
     def handle_starttag(self, tag, attrs):
+        if tag == "meta" and ("name", "color-scheme") in attrs:
+            self.scheme = dict(attrs).get("content")
+        if tag == "meta" and ("name", "theme-color") in attrs:
+            self.canvas = dict(attrs).get("content")
         if tag == "link" and ("rel", "canonical") in attrs:
             self.canonical = dict(attrs).get("href")
         for key, value in attrs:
@@ -87,7 +93,13 @@ with TemporaryDirectory() as output:
     if {loc.text for loc in sitemap.findall(".//{*}loc")} != {ORIGIN + path for path in pages}:
         raise ValueError("Sitemap does not match the Pages site")
     check_timings(pages["/"], root / results[1:] / "python.csv")
+    for stylesheet in ("site.css", "manual.css"):
+        css = (root / stylesheet).read_text()
+        if "color-scheme: dark;" not in css or f"background: {pages['/'].canvas};" not in css:
+            raise ValueError(f"{stylesheet} does not match the site's dark canvas")
     for path, page in pages.items():
+        if page.scheme != "dark" or page.canvas != pages["/"].canvas:
+            raise ValueError(f"{path} does not share the homepage color scheme")
         if page.canonical != ORIGIN + path:
             raise ValueError(f"{path} has unexpected canonical URL {page.canonical}")
         for link in page.links:
