@@ -19,6 +19,7 @@ class Page(HTMLParser):
         self.links = []
         self.anchors = []
         self.canonicals = []
+        self.stylesheets = []
         self.meta = {}
         self.title = ""
         self.in_title = False
@@ -43,6 +44,8 @@ class Page(HTMLParser):
             self.anchors.append(data["href"])
         if tag == "link" and data.get("rel") == "canonical":
             self.canonicals.append(data["href"])
+        if tag == "link" and data.get("rel") == "stylesheet":
+            self.stylesheets.append(urlsplit(data["href"]).path)
         if tag == "meta":
             self.meta[data.get("name") or data.get("property")] = data.get("content")
         for key, value in attrs:
@@ -92,6 +95,9 @@ def check_search(root, pages):
     titles = set()
     descriptions = set()
     for path, page in pages.items():
+        if (page.meta.get("color-scheme") != "dark" or "/site.css" not in page.stylesheets
+                or page.meta.get("theme-color") != pages["/"].meta["theme-color"]):
+            raise ValueError(f"Missing shared dark theme on {path}")
         if page.canonicals != [domain + path] or page.meta.get("og:url") != domain + path:
             raise ValueError(f"Incorrect canonical URL on {path}")
         if not page.title or page.title in titles or page.headings != 1:
