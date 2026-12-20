@@ -115,6 +115,16 @@ with TemporaryDirectory() as output:
     if "/" not in pages or "/docs/" not in pages:
         raise ValueError("Missing home page or documentation")
     check_search(root, pages)
+    # Keep inbound links from the original manual, including bookmarks.
+    for chapter, fragments in {
+        "": "chapters",
+        "examples/": "wordpress linux-kernel git-lfs search-a-shared-notebook",
+        "filesystem/": "working-files snapshots restore-a-deleted-file permissions-and-limits",
+        "synchronization/": "when-does-gitfs-push check-a-push two-writers when-the-remote-is-unavailable after-a-failed-unmount",
+    }.items():
+        path = "/docs/" + chapter
+        if missing := set(fragments.split()) - pages[path].ids:
+            raise ValueError(f"Missing legacy sections on {path}: {missing}")
     guide = pages["/docs/usage/"]
     for section in ("installation", "ubuntu", "linux", "macos", "build-from-source", "agent-memory"):
         if section not in guide.ids:

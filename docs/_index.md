@@ -59,3 +59,9 @@ diff -u "$old/memory.md" current/memory.md
 ```
 
 To bring back an old note, copy it into `current/`. GitFS records the change as a new commit. The earlier versions stay in `history/`.
+
+## Chapters
+
+- [Restore a deleted file](filesystem.md#restore-a-deleted-file) using a commit ID.
+- [Check a push](synchronization.md#check-a-push) and try two conflicting edits.
+- [Run an example](examples.md) with WordPress, Linux, Git LFS or a notebook.

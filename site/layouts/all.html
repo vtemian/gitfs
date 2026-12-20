@@ -28,9 +28,9 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
     </button>
     <nav id="docs-menu" aria-label="Documentation">
-      {{ range slice "/docs" "/docs/usage" "/docs/mounts" "/docs/arguments" "/docs/how-it-works" "/docs/benchmarks" "/docs/recordings" }}
+      {{ range slice "/docs" "/docs/usage" "/docs/mounts" "/docs/filesystem" "/docs/synchronization" "/docs/arguments" "/docs/how-it-works" "/docs/examples" "/docs/benchmarks" "/docs/recordings" }}
         {{ with site.GetPage . }}
-          <a {{ if eq $ . }}aria-current="page"{{ end }} href="{{ .RelPermalink }}">{{ if .IsSection }}{{ .LinkTitle }}{{ else }}{{ .Title }}{{ end }}</a>
+          <a {{ if eq $ . }}aria-current="page"{{ end }} href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>
           {{ if eq $ . }}{{ .TableOfContents }}{{ end }}
         {{ end }}
       {{ end }}
