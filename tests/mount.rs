@@ -122,6 +122,22 @@ fn mounted_roundtrip() {
     roundtrip(&seeded_project());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires the enabled GitFS FSKit extension"]
+fn fskit_writes_through_the_session_by_default_and_with_rw() {
+    for options in [&[][..], &["-o", "rw"][..]] {
+        let project = seeded_project();
+        let mut m = Mounted::start_with_options(&project, options);
+        let seed = m.mount.join("current/seed");
+        m.until(|| seed.is_file());
+        fs::write(&seed, "updated").unwrap();
+        control(&project, &["sync", "--wait"], true);
+        assert_eq!(git(&project.remote, &["show", "main:seed"]), "updated");
+        m.finish();
+    }
+}
+
 #[test]
 #[ignore = "requires permission to mount GitFS"]
 fn mount_flags_enforce_read_only() {

@@ -33,7 +33,9 @@ final class GitFileSystem: FSUnaryFileSystem, FSUnaryFileSystemOperations {
         let channel = try Channel(directory: url)
         connection = channel
         containerStatus = .ready
-        let readOnly = !path.isWritable || options.taskOptions.contains("--rdonly")
+        // The resource only supplies the session file. Its access mode doesn't
+        // govern writes to the checkout, which go through the Rust process.
+        let readOnly = options.taskOptions.contains("--rdonly")
         return GitVolume(id: identifier(url).volumeIdentifier, channel: channel, readOnly: readOnly)
     }
 
