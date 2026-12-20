@@ -224,6 +224,23 @@ article .highlight pre > code > span { display: block !important }
 article .language-sh > span { padding-left: 2ch; text-indent: -2ch }
 article .highlight code { color: inherit }
 article code { font-size: .9rem }
+.note { margin-block: 1.7rem; border-radius: .75rem; background: #171a19; border: 1px solid #303730; overflow: hidden }
+.note-bar:not([hidden]), .note label { display: flex; align-items: center; gap: .75rem }
+.note-bar { font-size: .85rem; padding: .8rem 1rem; color: var(--muted) }
+.note label { margin-right: auto; font-family: var(--mono); color: var(--green); gap: .4rem }
+.note button { background: transparent; padding: .25rem 0; border: 0; color: var(--text); font: inherit; cursor: pointer }
+.note button:disabled { opacity: .5; cursor: default }
+.note button:enabled:hover { color: var(--green) }
+#note-reset { margin-left: auto; white-space: nowrap }
+.note a { padding: .35rem .8rem; border-radius: 2rem; background: var(--green); color: #0c180c; font-weight: 600; text-decoration: none }
+.note a:hover { background: #b6efbb }
+.note textarea { display: block; width: 100%; padding: 1rem; resize: vertical; background: #101311; color: var(--text); font: .94rem/1.6 var(--mono); border: 0; border-block: 1px solid var(--line); outline-offset: -2px }
+@media (max-width: 35rem) {
+  .note-bar { font-size: .8rem; padding: .65rem }
+  .note-bar:not([hidden]) { gap: .5rem }
+  .note label svg { display: none }
+  .note textarea { font-size: 1rem; height: 21rem }
+}
 article table { display: block; overflow: auto; border-collapse: collapse; text-align: left }
 th, td { padding: .7rem; border: 1px solid var(--line); vertical-align: top; min-width: 7rem }
 td:last-child { min-width: 16rem }

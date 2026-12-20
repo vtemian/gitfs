@@ -24,7 +24,7 @@ Leave this terminal open. In a second terminal in the same directory, run `ls me
 
 ## Give the next session a useful clue
 
-Create `memory/current/memory.md`. Here’s a starter file for a sample project.
+Create `memory/current/memory.md`. Copy the example below or [edit and download the template](https://gitfs.md/templates/memory-md/).
 
 ```md
 # Project memory

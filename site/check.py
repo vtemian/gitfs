@@ -115,6 +115,13 @@ with TemporaryDirectory() as output:
     if "/" not in pages or "/docs/" not in pages:
         raise ValueError("Missing home page or documentation")
     check_search(root, pages)
+    template = "/templates/memory-md/"
+    note = template + "memory.md"
+    if note not in pages[template].anchors or template not in pages["/docs/agent-memory/"].anchors:
+        raise ValueError("Missing memory.md template or download")
+    example = (root / note[1:]).read_text()
+    if example != (site / "static" / note[1:]).read_text() or example not in (site.parent / "docs/agent-memory.md").read_text():
+        raise ValueError("Download and walkthrough must use the same note")
     mount_guide = "/guides/mount-git-repository/"
     if mount_guide not in pages["/"].anchors or mount_guide not in pages["/guides/"].anchors:
         raise ValueError("Missing mount guide in homepage or guide directory")
