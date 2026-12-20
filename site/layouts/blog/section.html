@@ -1,0 +1,28 @@
+{{ define "main" }}
+{{ partial "header.html" . }}
+<main class="journal">
+  <h1>GitFS <em>blog<svg aria-hidden="true" viewBox="0 0 90 8"><path d="M2 5Q43 1 88 4Q64 4 38 7"/></svg></em></h1>
+  <p>{{ .Description }}</p>
+  {{ range .RegularPages.ByWeight }}
+    <a class="story{{ if .Params.change }} featured{{ end }}" href="{{ .RelPermalink }}">
+      <div>
+        <span class="byline">{{ .Params.topic }} <span>·</span> {{ .ReadingTime }} min read</span>
+        <h2>{{ .Title }}</h2>
+        <p>{{ .Description }}</p>
+      </div>
+      {{ with .Params.change }}
+        <div class="paper" aria-hidden="true">
+          {{ partial "contours.html" $ }}
+          <div class="patch">
+            <code><svg viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5zM14 2v6h5M9 13h6m-6 4h4"/></svg>{{ .file }}</code>
+            <del>− {{ .before }}</del>
+            <ins>+ {{ .after }}</ins>
+          </div>
+        </div>
+      {{ else }}
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+      {{ end }}
+    </a>
+  {{ end }}
+</main>
+{{ end }}

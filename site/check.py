@@ -23,6 +23,8 @@ class Page(HTMLParser):
         self.title = ""
         self.in_title = False
         self.headings = 0
+        self.in_schema = False
+        self.schema = ""
         self.timings = {}
         self.trials = {}
         self.metric = None
@@ -31,6 +33,8 @@ class Page(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         data = dict(attrs)
+        if tag == "script":
+            self.in_schema = data.get("type") == "application/ld+json"
         if tag == "title":
             self.in_title = True
         if tag == "h1":
@@ -52,12 +56,16 @@ class Page(HTMLParser):
                 self.trials[value] = [json.loads(dict(attrs)[f"data-{name}"]) for name in ("python", "rust")]
 
     def handle_data(self, data):
+        if self.in_schema:
+            self.schema += data
         if self.in_title:
             self.title += data
         if self.metric and data.strip():
             self.timings[self.metric].append(data.strip())
 
     def handle_endtag(self, tag):
+        if tag == "script":
+            self.in_schema = False
         if tag == "title":
             self.in_title = False
         if tag == "tr":
@@ -83,6 +91,12 @@ def check_search(root, pages):
         titles.add(page.title)
         if not page.meta.get("description") or page.meta.get("og:title") != page.title:
             raise ValueError(f"Check metadata on {path}")
+        if path.startswith("/blog/") and path != "/blog/":
+            post = json.loads(page.schema)
+            if (post["@type"] != "BlogPosting" or post["mainEntityOfPage"] != domain + path
+                    or post["headline"] + " · GitFS" != page.title
+                    or path not in pages["/blog/"].anchors or page.meta.get("og:type") != "article"):
+                raise ValueError(f"Missing blog entry or incorrect structured data on {path}")
 
 
 def check_timings(home, source):
