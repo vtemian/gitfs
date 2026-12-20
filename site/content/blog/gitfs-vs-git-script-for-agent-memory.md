@@ -40,7 +40,7 @@ We stopped the agent just after it closed a complete note, leaving synchronizati
 
 Then we changed which process stopped. We killed the host sync process **before it committed**, keeping the checkout on disk. Restarting the shell loop picked up the edit and pushed it. GitFS 2.2.0 refused to remount the checkout with unpublished changes. We recovered the note with a manual commit and push. The data survived, but someone had to intervene.
 
-These tests kept the disk intact. If your job discards its storage on exit, confirm the push before tearing it down.
+These tests kept the disk intact. If your job discards its storage on exit, confirm the push before tearing it down. If an edit seems to be missing, here’s [where to look after a crash](/blog/agent-memory-after-a-crash/).
 
 ## Which would we use?
 
