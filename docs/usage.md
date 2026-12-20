@@ -104,3 +104,7 @@ Give your agent access to `memory/current/`. Add this instruction to its startup
 - `memory/history/` contains a read-only copy of each commit, grouped by date. You can [compare two versions](_index.md#browse-snapshots) or copy an old file back into `current/`.
 
 Press Ctrl-C in the first terminal to unmount. To try GitFS without GitHub credentials, use the [local example](mounts.md#local-example).
+
+## Sharing notes
+
+To pick up a note from a different checkout, [sync the writer](synchronization.md#check-a-push) before syncing the reader. Try the [shared notebook](examples.md#search-a-shared-notebook) or watch the [recorded sessions](recordings.md).

@@ -52,6 +52,10 @@ The [sync worker](../src/worker.rs) controls commits, checkout and push. A separ
 
 The [local control socket](../src/control.rs) lets the mounting user request status or trigger a sync. Reading status uses the last known state and makes no network request.
 
+## Checkout and cache invalidation
+
+On Linux, GitFS tells the kernel which paths changed during checkout, including parent directories and affected history dates. If it cannot expire a name, sync waits out the [metadata timeout](arguments.md#kernel-cache-behavior). A directory scan already in progress keeps its list of names. Start a new scan after sync to see additions and deletions.
+
 ## Indexed search
 
 Both platforms use the same [Rust index](../src/search.rs) for [agent search](arguments.md#agent-search) on writable and read-only mounts. GitFS builds it on the first query and caches up to four answers. Writes, checkout and search share a lock.

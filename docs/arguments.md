@@ -79,6 +79,10 @@ On Linux, [`mount -t fuse.gitfs`](mounts.md#linux-mount) also accepts `exec`, `n
 | `log_level` | warning | error, warning, info or debug |
 | `sentry_dsn` | `SENTRY_DSN` | Send fixed error categories and the GitFS version asynchronously. Detailed messages stay local. An empty value disables reporting |
 
+### FUSE and logging
+
+For a Linux mount that fails at startup, add `-o debug=true,log=-` to see the FUSE requests in your terminal. Debug output may contain filenames and search text. Remove the options when you finish troubleshooting.
+
 ## Kernel cache behavior
 
 On Linux, set `-o metadata_timeout=0` to disable kernel caching. This setting is independent of `fetch_timeout`, which controls how often GitFS checks the remote.

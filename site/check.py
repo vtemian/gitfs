@@ -118,6 +118,9 @@ with TemporaryDirectory() as output:
     # Keep inbound links from the original manual, including bookmarks.
     for chapter, fragments in {
         "": "chapters",
+        "usage/": "sharing-notes",
+        "arguments/": "fuse-and-logging",
+        "how-it-works/": "checkout-and-cache-invalidation",
         "examples/": "wordpress linux-kernel git-lfs search-a-shared-notebook",
         "filesystem/": "working-files snapshots restore-a-deleted-file permissions-and-limits",
         "synchronization/": "when-does-gitfs-push check-a-push two-writers when-the-remote-is-unavailable after-a-failed-unmount",
