@@ -35,6 +35,9 @@
   {{ if eq .Section "blog" }}
   <link rel="stylesheet" href="/blog.css?v={{ readFile "static/blog.css" | crypto.SHA256 }}">
   {{ end }}
+  {{ if in (slice "/" "/docs/agent-memory/" "/templates/memory-md/") .RelPermalink }}
+  <script type="module" src="/actions.mjs?v={{ readFile "static/actions.mjs" | crypto.SHA256 }}"></script>
+  {{ end }}
   {{ block "head" . }}{{ end }}
 </head>
 <body>
