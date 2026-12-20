@@ -594,9 +594,8 @@ fn fskit_refreshes_replaced_files_after_the_last_reader_closes() {
     m.finish();
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn checkout_invalidates_cached_attributes_before_sync_returns() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     for (mode, view) in [("ro", "live"), ("rw", "/")] {
@@ -629,6 +628,13 @@ fn checkout_invalidates_cached_attributes_before_sync_returns() {
         let parent = fs::File::open(&live).unwrap();
         let _cached = parent.metadata().unwrap();
         control(&project, &["sync", "--wait"], true);
+        // FSKit reclaims a changed directory on its last close. Check a
+        // fresh lookup immediately afterwards, without polling for expiry.
+        #[cfg(target_os = "macos")]
+        let parent = {
+            drop(parent);
+            fs::File::open(&live).unwrap()
+        };
         let actual = parent.metadata().unwrap();
         let backing = fs::metadata(project.checkout.join("nested")).unwrap();
         assert_eq!(actual.nlink(), backing.nlink());
