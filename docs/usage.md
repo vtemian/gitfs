@@ -40,6 +40,10 @@ gitfs --version
 
 Try the [local example](mounts.md#local-example) or [mount your GitHub repository](#agent-memory). To unmount, close open files and run `umount memory`.
 
+**Receiving changes from another clone.** Keep the default `current/` layout. GitFS uses FSKit cache notifications on macOS 27 or later when built with Swift 6.4 or later. If an app still shows an old version after `gitfs sync --wait memory`, close and reopen the affected file or directory.
+
+On macOS 27.0.1 with `current_path=/`, looking up a missing top-level name can keep it inaccessible after a peer adds it. Remount to clear that lookup. GitFS also blocks creation of the volume’s `.fseventsd` directory and its `fseventsd-uuid` file to keep the system event log out of Git.
+
 **Testing without a signing team.** Run `make test-protocol` from the checkout. It exercises the Swift volume and Rust sync engine against a local Git repository without mounting a directory in macOS.
 
 ### Linux
