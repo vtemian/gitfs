@@ -115,6 +115,9 @@ with TemporaryDirectory() as output:
     if "/" not in pages or "/docs/" not in pages:
         raise ValueError("Missing home page or documentation")
     check_search(root, pages)
+    mount_guide = "/guides/mount-git-repository/"
+    if mount_guide not in pages["/"].anchors or mount_guide not in pages["/guides/"].anchors:
+        raise ValueError("Missing mount guide in homepage or guide directory")
     # Keep inbound links from the original manual, including bookmarks.
     for chapter, fragments in {
         "": "chapters",

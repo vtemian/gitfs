@@ -14,6 +14,10 @@ repo = "https://github.com/vtemian/gitfs"
 style = "github-dark"
 
 [[module.mounts]]
+source = "content"
+target = "content"
+
+[[module.mounts]]
 source = "../docs"
 target = "content/docs"
 files = ["*.md"]

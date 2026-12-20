@@ -16,19 +16,23 @@
   </script>
   <script type="module" src="/install.mjs?v={{ readFile "static/install.mjs" | crypto.SHA256 }}"></script>
 {{ end }}
-<header>
-  <a href="/"><img src="/gitfs.svg" width="32" height="32" alt="">GitFS</a>
-  <a href="/docs/">Docs <span>v{{ site.Data.cargo.package.version }}</span></a>
-  <a href="{{ site.Params.repo }}">GitHub</a>
-</header>
+{{ partial "header.html" . }}
+{{ $isGuide := eq .Section "guides" }}
 <main class="docs">
   <aside>
     <button hidden type="button" aria-controls="docs-menu" aria-expanded="false">
-      Browse docs
+      Browse {{ if $isGuide }}guides{{ else }}docs{{ end }}
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
     </button>
-    <nav id="docs-menu" aria-label="Documentation">
-      {{ range slice "/docs" "/docs/usage" "/docs/agent-memory" "/docs/mounts" "/docs/filesystem" "/docs/synchronization" "/docs/arguments" "/docs/how-it-works" "/docs/examples" "/docs/benchmarks" "/docs/recordings" }}
+    <nav id="docs-menu" aria-label="{{ if $isGuide }}Guides{{ else }}Documentation{{ end }}">
+      {{ $chapters := slice "/docs" "/docs/usage" "/docs/agent-memory" "/docs/mounts" "/docs/filesystem" "/docs/synchronization" "/docs/arguments" "/docs/how-it-works" "/docs/examples" "/docs/benchmarks" "/docs/recordings" }}
+      {{ if $isGuide }}
+        {{ $chapters = slice "/guides" "/docs/agent-memory" }}
+        {{ range .CurrentSection.RegularPages.ByWeight }}
+          {{ $chapters = $chapters | append .Path }}
+        {{ end }}
+      {{ end }}
+      {{ range $chapters }}
         {{ with site.GetPage . }}
           <a {{ if eq $ . }}aria-current="page"{{ end }} href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>
           {{ if eq $ . }}{{ .TableOfContents }}{{ end }}

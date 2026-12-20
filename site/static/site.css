@@ -178,6 +178,23 @@ header a:last-child { margin: 0 0 0 auto }
 
 header a:nth-child(2) { gap: .55rem }
 header a span { font: .78rem var(--mono); color: var(--green) }
+.directory { width: min(100%, 55rem); margin: clamp(2.5rem, 8vw, 6rem) auto }
+.directory h1 { font-size: clamp(2.5rem, 6vw, 4rem); line-height: 1.05; letter-spacing: -.055em; margin: 0 }
+.directory > p { color: #b7bab6; max-width: 39rem; font-size: 1.1rem; text-wrap: pretty; margin: 1rem 0 3rem }
+.directory nav a {
+  display: grid; grid-template-columns: 2rem 1fr auto; gap: .55rem 1rem;
+  padding: 1.7rem 0; border-top: 1px solid var(--line); align-items: baseline;
+}
+.directory nav span { grid-row: span 2; color: var(--green); font: .9rem var(--mono) }
+.directory nav b { font-size: clamp(1.25rem, 2.8vw, 1.65rem); line-height: 1.23; letter-spacing: -.03em; font-weight: 550; text-wrap: balance }
+.directory nav small { grid-column: 2; color: var(--muted); font-size: .98rem; max-width: 38rem; text-wrap: pretty }
+.directory nav svg { align-self: center; color: var(--green); width: 1.5rem }
+@media (max-width: 35rem) {
+  header a span { display: none }
+  .directory nav a { grid-template-columns: 1fr auto; gap: .6rem }
+  .directory nav span { display: none }
+  .directory nav small { grid-column: 1 / -1 }
+}
 .docs { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: 5%; margin-block: 3rem 6rem }
 aside { position: sticky; top: 2rem; align-self: start; max-height: 90svh; overflow: auto; font-size: .93rem }
 aside button { display: none }
