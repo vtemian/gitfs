@@ -125,6 +125,30 @@ fn mounted_roundtrip() {
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "requires the enabled GitFS FSKit extension"]
+fn fskit_rejects_extended_attributes_without_committing_appledouble() {
+    let project = seeded_project();
+    let mut m = Mounted::start(&project);
+    let seed = m.mount.join("current/seed");
+    m.until(|| seed.is_file());
+    fs::write(&seed, "updated").unwrap();
+    let output = Command::new("/usr/bin/xattr")
+        .args(["-w", "org.gitfs.test", "value"])
+        .arg(&seed)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(!seed.with_file_name("._seed").try_exists().unwrap());
+    m.finish();
+    assert_eq!(
+        git(&project.remote, &["ls-tree", "-r", "--name-only", "main"]),
+        "seed"
+    );
+    assert_eq!(git(&project.remote, &["show", "main:seed"]), "updated");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires the enabled GitFS FSKit extension"]
 fn fskit_writes_through_the_session_by_default_and_with_rw() {
     for options in [&[][..], &["-o", "rw"][..]] {
         let project = seeded_project();

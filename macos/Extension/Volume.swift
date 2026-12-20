@@ -278,12 +278,13 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
     }
 }
 
-// Advertise that Git has no extended attributes. This prevents macOS from
-// silently creating AppleDouble sidecars for Finder metadata.
+// ENOTSUP tells macOS to store attributes in AppleDouble files, which would
+// commit ._ sidecars alongside the user's files.
 extension GitVolume: FSVolume.XattrOperations {
     func xattr(named name: FSFileName, of item: FSItem) async throws -> Data { throw POSIXError(.ENOATTR) }
     func xattrs(of item: FSItem) async throws -> [FSFileName] { [] }
     func setXattr(named name: FSFileName, to data: Data?, on item: FSItem, policy: FSVolume.SetXattrPolicy) async throws {
-        throw POSIXError(.ENOTSUP)
+        try requireWritable()
+        throw POSIXError(policy == .delete || policy == .mustReplace ? .ENOATTR : .EPERM)
     }
 }
