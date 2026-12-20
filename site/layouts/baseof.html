@@ -3,18 +3,29 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  {{ $title := printf "%s · GitFS Docs" .Title }}
-  {{ if .IsSection }}{{ $title = "GitFS documentation" }}{{ end }}
+  {{ $title := printf "%s · GitFS" .Title }}
+  {{ if eq .Section "docs" }}
+    {{ $title = printf "%s · GitFS Docs" .Title }}
+    {{ if .IsSection }}{{ $title = "GitFS documentation" }}{{ end }}
+  {{ end }}
   {{ $description := .Description | default (.Summary | plainify | truncate 155) }}
   {{ if .IsHome }}
     {{ $title = "GitFS — Persistent memory for AI agents, backed by Git" }}
     {{ $description = "Keep your AI agent’s project notes in memory.md across sessions. GitFS commits and pushes changes to Git so you can browse and compare earlier versions." }}
   {{ end }}
+  {{ if eq .Kind "404" }}
+  <title>Page not found · GitFS</title>
+  <meta name="robots" content="noindex">
+  {{ else }}
   <title>{{ $title }}</title>
   <meta name="description" content="{{ $description }}">
   <meta property="og:title" content="{{ $title }}">
   <meta property="og:description" content="{{ $description }}">
+  <meta property="og:url" content="{{ .Permalink }}">
+  <meta property="og:site_name" content="GitFS">
+  <meta property="og:type" content="{{ if and .IsPage (eq .Section "blog") }}article{{ else }}website{{ end }}">
   <link rel="canonical" href="{{ .Permalink }}">
+  {{ end }}
   <link rel="icon" href="/gitfs.svg">
   <link rel="stylesheet" href="/site.css?v={{ readFile "static/site.css" | crypto.SHA256 }}">
   {{ block "head" . }}{{ end }}

@@ -9,6 +9,7 @@ from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
 from urllib.parse import urljoin, urlsplit
+from xml.etree import ElementTree
 
 
 class Page(HTMLParser):
@@ -16,6 +17,12 @@ class Page(HTMLParser):
         super().__init__()
         self.ids = set()
         self.links = []
+        self.anchors = []
+        self.canonicals = []
+        self.meta = {}
+        self.title = ""
+        self.in_title = False
+        self.headings = 0
         self.timings = {}
         self.trials = {}
         self.metric = None
@@ -23,6 +30,17 @@ class Page(HTMLParser):
         self.close()
 
     def handle_starttag(self, tag, attrs):
+        data = dict(attrs)
+        if tag == "title":
+            self.in_title = True
+        if tag == "h1":
+            self.headings += 1
+        if tag == "a" and "href" in data:
+            self.anchors.append(data["href"])
+        if tag == "link" and data.get("rel") == "canonical":
+            self.canonicals.append(data["href"])
+        if tag == "meta":
+            self.meta[data.get("name") or data.get("property")] = data.get("content")
         for key, value in attrs:
             if key == "id":
                 self.ids.add(value)
@@ -34,12 +52,37 @@ class Page(HTMLParser):
                 self.trials[value] = [json.loads(dict(attrs)[f"data-{name}"]) for name in ("python", "rust")]
 
     def handle_data(self, data):
+        if self.in_title:
+            self.title += data
         if self.metric and data.strip():
             self.timings[self.metric].append(data.strip())
 
     def handle_endtag(self, tag):
+        if tag == "title":
+            self.in_title = False
         if tag == "tr":
             self.metric = None
+
+
+def check_search(root, pages):
+    domain = "https://gitfs.md"
+    missing = Page(root / "404.html")
+    if missing.meta.get("robots") != "noindex" or missing.canonicals or "/" not in missing.anchors:
+        raise ValueError("Missing or indexable error page")
+    if f"Sitemap: {domain}/sitemap.xml" not in (root / "robots.txt").read_text():
+        raise ValueError("Missing sitemap in robots.txt")
+    locations = [n.text for n in ElementTree.parse(root / "sitemap.xml").findall("{*}url/{*}loc")]
+    if sorted(locations) != sorted(domain + path for path in pages):
+        raise ValueError(f"Sitemap mismatch: {locations}")
+    titles = set()
+    for path, page in pages.items():
+        if page.canonicals != [domain + path] or page.meta.get("og:url") != domain + path:
+            raise ValueError(f"Incorrect canonical URL on {path}")
+        if not page.title or page.title in titles or page.headings != 1:
+            raise ValueError(f"Check title and H1 on {path}")
+        titles.add(page.title)
+        if not page.meta.get("description") or page.meta.get("og:title") != page.title:
+            raise ValueError(f"Check metadata on {path}")
 
 
 def check_timings(home, source):
@@ -71,6 +114,7 @@ with TemporaryDirectory() as output:
     }
     if "/" not in pages or "/docs/" not in pages:
         raise ValueError("Missing home page or documentation")
+    check_search(root, pages)
     guide = pages["/docs/usage/"]
     for section in ("installation", "ubuntu", "linux", "macos", "build-from-source", "agent-memory"):
         if section not in guide.ids:
