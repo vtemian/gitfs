@@ -2,7 +2,7 @@
 {{ partial "header.html" . }}
 <main class="journal">
   <h1>GitFS <em>blog<svg aria-hidden="true" viewBox="0 0 90 8"><path d="M2 5Q43 1 88 4Q64 4 38 7"/></svg></em></h1>
-  <p>{{ .Description }}</p>
+  <p>{{ .Description }} {{ with .OutputFormats.Get "RSS" }}<a href="{{ .RelPermalink }}">RSS feed ↗</a>{{ end }}</p>
   {{ range .RegularPages.ByWeight }}
     <a class="story{{ if .Params.change }} featured{{ end }}" href="{{ .RelPermalink }}">
       <div>

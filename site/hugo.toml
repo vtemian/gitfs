@@ -4,8 +4,12 @@ baseURL = "https://gitfs.md/"
 title = "GitFS"
 publishDir = "../build/site"
 noBuildLock = true
-disableKinds = ["taxonomy", "term", "rss"]
+disableKinds = ["taxonomy", "term"]
 enableRobotsTXT = true
+
+[outputs]
+home = ["html"]
+section = ["html"]
 
 [params]
 repo = "https://github.com/vtemian/gitfs"

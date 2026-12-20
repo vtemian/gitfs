@@ -26,6 +26,9 @@
   <meta property="og:site_name" content="GitFS">
   <meta property="og:type" content="{{ if and .IsPage (eq .Section "blog") }}article{{ else }}website{{ end }}">
   <link rel="canonical" href="{{ .Permalink }}">
+  {{ with (site.GetPage "/blog").OutputFormats.Get "RSS" }}
+  <link rel="alternate" type="application/rss+xml" title="GitFS blog" href="{{ .Permalink }}">
+  {{ end }}
   {{ end }}
   <link rel="icon" href="/gitfs.svg">
   <link rel="stylesheet" href="/site.css?v={{ readFile "static/site.css" | crypto.SHA256 }}">

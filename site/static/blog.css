@@ -7,6 +7,7 @@
 .journal em svg { position: absolute; width: 100%; left: 0; bottom: -.06em; stroke: #ff6c60; stroke-width: 2 }
 .journal p { color: #b7bab6; max-width: 37rem; margin: .75rem 0 0; text-wrap: pretty }
 .journal > p { font-size: 1.1rem; margin: 1.25rem 0 2.8rem }
+.journal > p a { color: var(--green); white-space: nowrap }
 .story { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 1rem; border-top: 1px solid var(--line); padding-block: 2rem }
 .story:first-of-type { border: 0; padding-top: 0 }
 .story h2 { margin-top: .6rem; font-size: clamp(1.45rem, 3vw, 1.9rem); letter-spacing: -.03em }

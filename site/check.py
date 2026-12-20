@@ -82,21 +82,44 @@ def check_search(root, pages):
     locations = [n.text for n in ElementTree.parse(root / "sitemap.xml").findall("{*}url/{*}loc")]
     if sorted(locations) != sorted(domain + path for path in pages):
         raise ValueError(f"Sitemap mismatch: {locations}")
+    feed = ElementTree.parse(root / "blog/index.xml")
+    articles = [domain + p for p in pages if p.startswith("/blog/") and p != "/blog/"]
+    if not articles or sorted(articles) != sorted(item.text for item in feed.findall("channel/item/link")):
+        raise ValueError("Blog feed must include every article once")
+    if "/blog/index.xml" not in pages["/blog/"].anchors:
+        raise ValueError("Missing RSS link in blog")
     titles = set()
+    descriptions = set()
     for path, page in pages.items():
         if page.canonicals != [domain + path] or page.meta.get("og:url") != domain + path:
             raise ValueError(f"Incorrect canonical URL on {path}")
         if not page.title or page.title in titles or page.headings != 1:
             raise ValueError(f"Check title and H1 on {path}")
         titles.add(page.title)
-        if not page.meta.get("description") or page.meta.get("og:title") != page.title:
+        description = page.meta.get("description")
+        if (not description or description in descriptions or page.meta.get("og:description") != description
+                or page.meta.get("og:title") != page.title):
             raise ValueError(f"Check metadata on {path}")
+        descriptions.add(description)
         if path.startswith("/blog/") and path != "/blog/":
             post = json.loads(page.schema)
             if (post["@type"] != "BlogPosting" or post["mainEntityOfPage"] != domain + path
                     or post["headline"] + " · GitFS" != page.title
                     or path not in pages["/blog/"].anchors or page.meta.get("og:type") != "article"):
                 raise ValueError(f"Missing blog entry or incorrect structured data on {path}")
+
+    # A sitemap entry is no substitute for an ordinary link from the site.
+    reached = {"/"}
+    pending = ["/"]
+    while pending:
+        path = pending.pop()
+        for href in pages[path].anchors:
+            target = urlsplit(urljoin(domain + path, href))
+            if target.hostname == "gitfs.md" and target.path in pages and target.path not in reached:
+                pending.append(target.path)
+                reached.add(target.path)
+    if missing := pages.keys() - reached:
+        raise ValueError(f"No link path from the homepage to {missing}")
 
 
 def check_memory_results(root, source):
