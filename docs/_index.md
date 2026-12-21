@@ -22,10 +22,12 @@ memory/
 
 ## Mount
 
-[Install GitFS](usage.md#installation) and choose an empty directory for the mount. The repository can be a local path, an SSH address or an HTTPS URL.
+[Install GitFS](usage.md#installation). On Linux, replace `REPOSITORY` with a local path, an SSH address or an HTTPS URL. Mount an existing `main` branch in an empty directory you own.
 
 ```sh
-gitfs REPOSITORY DIRECTORY
+mkdir memory
+mount -t fuse.gitfs -o allow_root=false REPOSITORY memory
+ls memory/
 ```
 
 Try it with [your own GitHub repository](agent-memory.md), a [read-only public repository](mounts.md#linux-mount) or a [local test repository](mounts.md#local-example).
@@ -39,7 +41,7 @@ Suppose you switch from npm to pnpm. Open `memory/current/memory.md` in your edi
 + Use pnpm for this repo
 ```
 
-By default GitFS groups nearby edits into one commit. Once all writers have closed and five seconds have passed since the last change, GitFS commits locally and tries to push. If the remote is offline, GitFS retries while the mount stays open. Run [`gitfs sync --wait memory`](mounts.md#checking-and-requesting-sync) to request a sync and check whether it succeeded.
+By default GitFS groups nearby edits into one commit. Once all writers have closed and five seconds have passed since the last change, GitFS commits locally and tries to push. If the remote is offline, GitFS retries while the mount stays open. [Check the remote branch](mounts.md#checking-and-requesting-sync) before relying on the change elsewhere.
 
 ## Browse snapshots
 
@@ -58,7 +60,7 @@ old=history/2026-01-15/12-33-26-b6758e0c38
 diff -u "$old/memory.md" current/memory.md
 ```
 
-To bring back an old note, copy it into `current/`. GitFS records the change as a new commit. The earlier versions stay in `history/`.
+To bring back an old note, copy it into `current/`. GitFS records the change as a new commit. The earlier versions stay in `history/`. When finished, close open files, return to the parent directory with `cd ..` and run `umount memory`.
 
 ## Chapters
 
