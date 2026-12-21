@@ -7,6 +7,7 @@ on:
       - site/**
       - docs/**
       - benchmarks/writable/**
+      - benchmarks/memory/results/writable-ioctl/**
       - Cargo.toml
       - .github/workflows/website.yml
   workflow_dispatch:
@@ -34,6 +35,7 @@ jobs:
             site
             docs
             benchmarks/writable
+            benchmarks/memory/results/writable-ioctl
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
