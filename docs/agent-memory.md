@@ -79,4 +79,6 @@ If you want the entire old note back, copy it over the current file. To preserve
 cp "$old" memory/current/memory.md
 ```
 
-Check GitHub for a new commit with the restored text. The previous versions remain in the history. When you finish, close the files, leave the mounted directory and run `umount memory`.
+Keep the mount open while GitFS commits and pushes. Refresh the branch on GitHub until you see a new commit with the restored text. If the old text persists, [check the push](synchronization.md#check-a-push). The previous versions remain in the history.
+
+Once you’ve confirmed the restoration, close the files, leave the mounted directory and run `umount memory`.

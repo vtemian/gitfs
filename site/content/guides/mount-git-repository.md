@@ -48,7 +48,7 @@ mount -t fuse.gitfs -o branch=notes,allow_root=false \
 ls source/current/
 ```
 
-Edit a file under `source/current/` and close it. GitFS groups nearby edits, commits them and tries to push. Check the file on the selected branch on GitHub for your change. If a push fails, [check for unpublished work](/docs/synchronization/#when-the-remote-is-unavailable).
+Edit a file under `source/current/` and close it. By default, GitFS waits for all writers to close and five seconds without edits before committing. The push can take longer. Refresh the file on the selected branch on GitHub until you see your change. If the old version persists, [check for unpublished work](/docs/synchronization/#when-the-remote-is-unavailable).
 
 Once you’ve confirmed the change, close open files and unmount from the parent directory.
 

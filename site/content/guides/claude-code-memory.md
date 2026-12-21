@@ -51,4 +51,6 @@ An import reads a file. To keep the next decision, ask Claude to edit `memory/cu
 cat memory/current/memory.md
 ```
 
-To [confirm the push](/docs/synchronization/#check-a-push), open the notes repository on GitHub and look for the new decision in `memory.md` on `main`. If you need the earlier wording, [compare snapshots and restore the note](/docs/agent-memory/#recover-a-decision-you-want-back). Close the session, leave the mounted folder and run `umount memory` from the project root.
+To [confirm the push](/docs/synchronization/#check-a-push), open the notes repository on GitHub. Keep the mount open while GitFS commits and pushes. Refresh `memory.md` on `main` until the new decision appears.
+
+If you need the earlier wording, [compare snapshots and restore the note](/docs/agent-memory/#recover-a-decision-you-want-back). Close the session, leave the mounted folder and run `umount memory` from the project root.

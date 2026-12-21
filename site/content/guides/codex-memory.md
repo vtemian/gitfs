@@ -62,6 +62,6 @@ cat memory/current/memory.md
 git status --short
 ```
 
-The code repository can show the change to `AGENTS.md` while ignoring the mount. To [confirm the push](/docs/synchronization/#check-a-push), open the notes repository on GitHub and check `memory.md` on `main` for the new text.
+The code repository can show the change to `AGENTS.md` while ignoring the mount. To [confirm the push](/docs/synchronization/#check-a-push), open `memory.md` on the notes repository’s `main` branch on GitHub. Give GitFS time to commit and push, then refresh until you see the new text.
 
 You can [compare earlier decisions](/docs/agent-memory/#recover-a-decision-you-want-back) or repeat the test in a new session. Exit Codex, close the files and run `umount memory` from the project root.

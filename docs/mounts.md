@@ -23,7 +23,9 @@ grep '^version =' demo/history/*/*-ec55f4e2e5/Cargo.toml
 sudo umount demo
 ```
 
-`allow_other` lets other local users read the files. `sudo` uses root’s credentials. For a [private repository](agent-memory.md#mount-a-private-repository), run `mount` as your own user with `allow_root=false`. The user mounts below require a Linux system that supports unprivileged FUSE mounts and a mount point you own.
+`allow_other` lets other local users read the files. `sudo` uses root’s credentials. For a [private repository](agent-memory.md#mount-a-private-repository), run `mount` as your own user with `allow_root=false`.
+
+The user mounts below assume [util-linux 2.35 or later](https://man7.org/linux/man-pages/man8/mount.8.html), unprivileged FUSE access and an empty directory you own.
 
 ## Local example
 
@@ -128,7 +130,9 @@ GitFS hides `.git` and empty-directory placeholders. It rejects writes to ignore
 
 ## Shutdown and recovery
 
-Close open files and leave the mount directory. Run `umount MOUNT` as the mounting user or `sudo umount MOUNT` for a system mount. GitFS attempts one last sync. A successful close, `fsync` or unmount alone cannot confirm a push.
+Close open files and leave the mount directory. Run `umount MOUNT` as the mounting user or `sudo umount MOUNT` for a system mount. On Linux, [unprivileged unmounts](https://man7.org/linux/man-pages/man8/umount.8.html) work when the kernel mount table records your user ID. Use the mount point as the argument.
+
+GitFS attempts one last sync. A successful close, `fsync` or unmount alone cannot confirm a push.
 
 If the final commit or push fails, **copy the retained checkout** from the path in the error or log. The OS may clean up temporary directories. Inspect pending files and unpublished commits before attempting recovery.
 
