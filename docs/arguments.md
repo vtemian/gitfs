@@ -105,7 +105,7 @@ If a read returns `ESTALE`, reopen the file. A failed inode notification disable
 
 ## Agent search
 
-Using [GitFS 2.5.0](https://github.com/vtemian/gitfs/blob/v2.5.0/docs/arguments.md#agent-search)? Its index requires a read-only Linux mount. The examples below describe the development build. See [what happens to a search after a write](https://gitfs.md/blog/search-agent-memory-after-a-write/).
+GitFS 3.0.0 supports indexed search on writable mounts. On Linux, [GitFS 2.5.0](https://github.com/vtemian/gitfs/blob/v2.5.0/docs/arguments.md#agent-search) requires a read-only mount for indexing. See [what happens to a search after a write](https://gitfs.md/blog/search-agent-memory-after-a-write/).
 
 On Linux and macOS, set `search_index` to one directory relative to `current/`. Use `.` for the root of the working tree. This example gives an agent a writable mount and indexes text files directly under `memory/archive` in a local repository. Add `ro` for a read-only mount.
 
