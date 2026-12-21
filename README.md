@@ -6,6 +6,9 @@
 
 <p align="center">
   <a href="https://gitfs.md">gitfs.md</a> ·
+  <a href="https://gitfs.md/docs/agent-memory/">Agent memory</a> ·
+  <a href="https://gitfs.md/guides/">Guides</a> ·
+  <a href="https://gitfs.md/blog/">Blog</a> ·
   <a href="https://gitfs.md/docs/">Manual</a> ·
   <a href="https://gitfs.md/docs/arguments/">Mount options</a> ·
   <a href="https://gitfs.md/docs/benchmarks/">Benchmarks</a> ·
@@ -26,7 +29,9 @@ sudo apt-get update
 sudo apt-get install gitfs
 ```
 
-See the [installation guide](https://gitfs.md/docs/usage/#installation) for ARM64 packages, Linux and macOS binaries, and source builds.
+GitFS 2.5.0 for Linux is also available for [x86-64](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-x86_64-unknown-linux-gnu.tar.gz) and [ARM64](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-aarch64-unknown-linux-gnu.tar.gz). See the [installation guide](https://gitfs.md/docs/usage/#installation) for packages and source builds.
+
+On macOS 26 or later, [build GitFS.app from the main branch](https://gitfs.md/docs/usage/#macos). Mounting requires a signed FSKit extension.
 
 ## Try it on the Linux kernel
 
@@ -41,6 +46,6 @@ find linux/current/drivers -name '*.rs' | cut -d/ -f4 | sort | uniq -c
 sudo umount linux
 ```
 
-`allow_other` lets other local users read the mount. On a [writable mount](https://gitfs.md/docs/usage/#local-example), edit files in `current/` and [restore earlier versions](https://gitfs.md/docs/filesystem/#restore-a-deleted-file) from `history/`.
+`allow_other` lets other local users read the mount. On a [writable mount](https://gitfs.md/docs/mounts/#local-example), edit files in `current/` and [restore earlier versions](https://gitfs.md/docs/filesystem/#restore-a-deleted-file) from `history/`.
 
 Originally developed by [Presslabs](https://www.presslabs.com/). [EuroPython 2015 talk](https://www.youtube.com/watch?v=LEJb1VZxRoE) · [Contributing](CONTRIBUTING.md) · [Apache 2.0](LICENSE)

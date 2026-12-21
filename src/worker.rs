@@ -1,12 +1,13 @@
 use crate::{
     control::{Reply, Server},
     diagnostic::Issue,
-    fs::Filesystem,
+    fs::{Filesystem, errno},
     repository,
 };
 use anyhow::{Context, Result, anyhow};
 use git2::{Oid, Repository};
 use std::{
+    io,
     sync::{
         Arc, Mutex, MutexGuard,
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
@@ -19,6 +20,37 @@ pub type Shared = Arc<Mutex<Filesystem>>;
 
 pub(super) fn lock(fs: &Shared) -> Result<MutexGuard<'_, Filesystem>> {
     fs.lock().map_err(|_| anyhow!("filesystem lock poisoned"))
+}
+
+// Open, read and nonzero truncate may need an LFS payload before making
+// changes. Release the mount lock during network I/O, then resolve the path
+// again in case a checkout landed during download.
+pub fn request<T>(
+    state: &Shared,
+    mut operation: impl FnMut(&mut Filesystem) -> io::Result<T>,
+) -> io::Result<T> {
+    for _ in 0..3 {
+        let mut fs = state.lock().map_err(|_| errno(libc::EIO))?;
+        fs.last_access = Instant::now();
+        let error = match operation(&mut fs) {
+            Ok(value) => return Ok(value),
+            Err(error) => error,
+        };
+        let Some(missing) = error
+            .get_ref()
+            .and_then(|e| e.downcast_ref::<crate::lfs::Missing>())
+        else {
+            return Err(error);
+        };
+        let root = fs.root.clone();
+        let cfg = fs.config.clone();
+        drop(fs);
+        if let Err(e) = missing.fetch(&root, &cfg) {
+            log::error!("{missing}: {e:#}");
+            return Err(errno(libc::EIO));
+        }
+    }
+    Err(errno(libc::EAGAIN))
 }
 
 pub struct Progress {

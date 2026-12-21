@@ -1,27 +1,50 @@
+{{ define "head" }}
+<script type="module" src="/docs.mjs?v={{ readFile "static/docs.mjs" | crypto.SHA256 }}"></script>
+{{ end }}
+
 {{ define "main" }}
-<header>
-  <a href="/"><img src="/gitfs.svg" width="36" height="36" alt="">GitFS</a>
-  <a href="/docs/">Manual</a>
-  <span>v{{ site.Data.cargo.package.version }}</span>
-  <a href="{{ site.Params.repo }}">GitHub</a>
-</header>
-<main>
-  <aside>
-    <nav aria-label="Manual">
-      {{ range slice "/docs" "/docs/usage" "/docs/filesystem" "/docs/synchronization" "/docs/arguments" "/docs/how-it-works" "/docs/examples" "/docs/benchmarks" }}
+{{ if eq .RelPermalink "/docs/usage/" }}
+  {{/* Keep fragment links to sections that used to live in the installation guide. */}}
+  <script>
+    function followMovedSection() {
+      {{ range slice "/docs/mounts" "/docs/recordings" }}
         {{ with site.GetPage . }}
-          <a {{ if eq $ . }}aria-current="page"{{ end }} href="{{ .RelPermalink }}">{{ if .IsSection }}Overview{{ else }}{{ .Title }}{{ end }}</a>
+          if ({{ .Fragments.Identifiers }}.includes(location.hash.slice(1))) {
+            return location.replace({{ .RelPermalink }} + location.hash);
+          }
+        {{ end }}
+      {{ end }}
+    }
+    addEventListener('hashchange', followMovedSection);
+    followMovedSection();
+  </script>
+  <script type="module" src="/install.mjs?v={{ readFile "static/install.mjs" | crypto.SHA256 }}"></script>
+{{ end }}
+{{ partial "header.html" . }}
+{{ $isGuide := eq .Section "guides" }}
+<main class="docs">
+  <aside>
+    <button hidden type="button" aria-controls="docs-menu" aria-expanded="false">
+      Browse {{ if $isGuide }}guides{{ else }}docs{{ end }}
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+    </button>
+    <nav id="docs-menu" aria-label="{{ if $isGuide }}Guides{{ else }}Documentation{{ end }}">
+      {{ $chapters := slice "/docs" "/docs/usage" "/docs/agent-memory" "/docs/mounts" "/docs/filesystem" "/docs/synchronization" "/docs/arguments" "/docs/how-it-works" "/docs/examples" "/docs/benchmarks" "/docs/recordings" }}
+      {{ if $isGuide }}
+        {{ $chapters = slice "/guides" "/docs/agent-memory" }}
+        {{ range .CurrentSection.RegularPages.ByWeight }}
+          {{ $chapters = $chapters | append .Path }}
+        {{ end }}
+      {{ end }}
+      {{ range $chapters }}
+        {{ with site.GetPage . }}
+          <a {{ if eq $ . }}aria-current="page"{{ end }} href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>
+          {{ if eq $ . }}{{ .TableOfContents }}{{ end }}
         {{ end }}
       {{ end }}
     </nav>
-    {{ if not .IsSection }}
-      <div class="contents">
-        <strong>On this page</strong>
-        {{ .TableOfContents }}
-      </div>
-    {{ end }}
   </aside>
-  <article{{ if eq .RelPermalink "/docs/benchmarks/" }} class="results"{{ end }}>
+  <article{{ if eq .RelPermalink "/docs/benchmarks/" }} class="results"{{ else if eq .RelPermalink "/docs/arguments/" }} class="options"{{ end }}>
     <h1>{{ .Title }}</h1>
     {{ .Content }}
   </article>

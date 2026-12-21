@@ -1,4 +1,4 @@
-//! Run with cargo test --test mount -- --ignored on a host with FUSE.
+//! Run make test-mount with Linux FUSE 3 or the enabled GitFS FSKit extension.
 use std::{
     fs,
     path::PathBuf,
@@ -117,15 +117,87 @@ impl Drop for Mounted {
 }
 
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn mounted_roundtrip() {
     roundtrip(&seeded_project());
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
-fn mount_fuse_flags_enforce_read_only() {
+#[ignore = "requires the enabled GitFS FSKit extension"]
+fn fskit_rejects_extended_attributes_without_committing_appledouble() {
+    let project = seeded_project();
+    let mut m = Mounted::start(&project);
+    let seed = m.mount.join("current/seed");
+    m.until(|| seed.is_file());
+    fs::write(&seed, "updated").unwrap();
+    let output = Command::new("/usr/bin/xattr")
+        .args(["-w", "org.gitfs.test", "value"])
+        .arg(&seed)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(!seed.with_file_name("._seed").try_exists().unwrap());
+    m.finish();
+    assert_eq!(
+        git(&project.remote, &["ls-tree", "-r", "--name-only", "main"]),
+        "seed"
+    );
+    assert_eq!(git(&project.remote, &["show", "main:seed"]), "updated");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires the enabled GitFS FSKit extension"]
+fn fskit_keeps_the_volume_event_log_out_of_root_checkouts() {
+    let project = seeded_project();
+    let mut m = Mounted::start_with_options(&project, &["-o", "current_path=/"]);
+    let seed = m.mount.join("seed");
+    m.until(|| seed.is_file());
+    let log = m.mount.join(".fseventsd");
+    assert!(fs::create_dir(&log).is_err());
+    fs::write(&seed, "updated").unwrap();
+    m.finish();
+    assert_eq!(
+        git(&project.remote, &["ls-tree", "-r", "--name-only", "main"]),
+        "seed"
+    );
+    assert_eq!(git(&project.remote, &["show", "main:seed"]), "updated");
+
+    project.pull(&project.peer);
+    fs::create_dir(project.peer.join(".fseventsd")).unwrap();
+    fs::write(project.peer.join(".fseventsd/tracked"), "original").unwrap();
+    project.publish("tracked directory with the same name");
+    let mut m = Mounted::start_with_options(&project, &["-o", "current_path=/"]);
+    m.until(|| seed.is_file());
+    assert_eq!(fs::read(log.join("tracked")).unwrap(), b"original");
+    assert!(fs::write(log.join("fseventsd-uuid"), "event log").is_err());
+    m.finish();
+    assert_eq!(
+        git(&project.remote, &["ls-tree", "-r", "--name-only", "main"]),
+        ".fseventsd/tracked\nseed"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires the enabled GitFS FSKit extension"]
+fn fskit_writes_through_the_session_by_default_and_with_rw() {
+    for options in [&[][..], &["-o", "rw"][..]] {
+        let project = seeded_project();
+        let mut m = Mounted::start_with_options(&project, options);
+        let seed = m.mount.join("current/seed");
+        m.until(|| seed.is_file());
+        fs::write(&seed, "updated").unwrap();
+        control(&project, &["sync", "--wait"], true);
+        assert_eq!(git(&project.remote, &["show", "main:seed"]), "updated");
+        m.finish();
+    }
+}
+
+#[test]
+#[ignore = "requires permission to mount GitFS"]
+fn mount_flags_enforce_read_only() {
     let project = seeded_project();
     // Arguments emitted by mount.fuse when called by mount -t fuse.gitfs.
     let mut m = Mounted::start_with_options(&project, &["-o", "ro,branch=main,dev,suid"]);
@@ -141,7 +213,7 @@ fn mount_fuse_flags_enforce_read_only() {
 }
 
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn paged_directory_reads_and_replacement_after_sync() {
     let project = seeded_project();
     let dir = project.peer.join("notes");
@@ -207,10 +279,15 @@ fn paged_directory_reads_and_replacement_after_sync() {
 }
 
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn cached_metadata_tracks_remote_changes_after_expiry() {
     let project = seeded_project();
-    let mut m = Mounted::start_with_options(&project, &["-o", "metadata_timeout=1"]);
+    let timeout = if cfg!(target_os = "linux") {
+        "metadata_timeout=1"
+    } else {
+        "metadata_timeout=0"
+    };
+    let mut m = Mounted::start_with_options(&project, &["-o", timeout]);
     let path = m.mount.join("current/seed");
     m.until(|| path.is_file());
     assert_eq!(fs::metadata(&path).unwrap().len(), 6);
@@ -494,9 +571,31 @@ fn check_replaced_pages(name: &str) {
     m.finish();
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(target_os = "macos")]
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires the enabled GitFS FSKit extension"]
+fn fskit_refreshes_replaced_files_after_the_last_reader_closes() {
+    let project = seeded_project();
+    let mut m = Mounted::start_with_options(
+        &project,
+        &["-o", "ro,fetch_timeout=60,idle_fetch_timeout=60"],
+    );
+    let seed = m.mount.join("current/seed");
+    m.until(|| seed.is_file());
+    for text in ["x", "longer than before"] {
+        let reader = fs::File::open(&seed).unwrap();
+        fs::write(project.peer.join("seed"), text).unwrap();
+        project.publish("replace open file");
+        control(&project, &["sync", "--wait"], true);
+        drop(reader);
+        assert_eq!(fs::read(&seed).unwrap(), text.as_bytes());
+        assert_eq!(fs::metadata(&seed).unwrap().len(), text.len() as u64);
+    }
+    m.finish();
+}
+
+#[test]
+#[ignore = "requires permission to mount GitFS"]
 fn checkout_invalidates_cached_attributes_before_sync_returns() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     for (mode, view) in [("ro", "live"), ("rw", "/")] {
@@ -529,6 +628,13 @@ fn checkout_invalidates_cached_attributes_before_sync_returns() {
         let parent = fs::File::open(&live).unwrap();
         let _cached = parent.metadata().unwrap();
         control(&project, &["sync", "--wait"], true);
+        // FSKit reclaims a changed directory on its last close. Check a
+        // fresh lookup immediately afterwards, without polling for expiry.
+        #[cfg(target_os = "macos")]
+        let parent = {
+            drop(parent);
+            fs::File::open(&live).unwrap()
+        };
         let actual = parent.metadata().unwrap();
         let backing = fs::metadata(project.checkout.join("nested")).unwrap();
         assert_eq!(actual.nlink(), backing.nlink());
@@ -673,7 +779,7 @@ impl workflow::Client for Mounted {
 }
 
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn mounted_merge_and_locked_dependency_build() {
     merge_and_build(&Project::new());
 }
@@ -686,7 +792,7 @@ fn merge_and_build(project: &Project) {
 }
 
 #[test]
-#[ignore = "requires FUSE and git-lfs"]
+#[ignore = "requires permission to mount GitFS and the git-lfs tool"]
 fn mounted_lfs_roundtrip() {
     use std::os::unix::fs::FileExt;
     let project = Project::empty();
@@ -754,7 +860,7 @@ fn mounted_lfs_roundtrip() {
 }
 
 #[test]
-#[ignore = "requires FUSE and git-lfs"]
+#[ignore = "requires permission to mount GitFS and the git-lfs tool"]
 fn mounted_lfs_retries_before_publishing_git_ref() {
     use sha2::{Digest, Sha256};
     let project = seeded_project();
@@ -824,7 +930,7 @@ fn control(project: &Project, args: &[&str], success: bool) -> String {
 }
 
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn status_observes_fetch_during_writes_and_sync_waits_for_push() {
     use std::io::Write;
     let project = seeded_project();
@@ -881,7 +987,7 @@ fn status_observes_fetch_during_writes_and_sync_waits_for_push() {
 }
 
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn explicit_sync_reports_failure_and_can_retry_offline_commit() {
     let project = seeded_project();
     let mut m = Mounted::start_with_options(
@@ -929,7 +1035,7 @@ fn explicit_sync_reports_failure_and_can_retry_offline_commit() {
 }
 
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn shallow_mount_pushes_and_remounts_after_upstream_advances() {
     let project = seeded_project();
     fs::write(project.peer.join("seed"), "two").unwrap();
@@ -973,7 +1079,7 @@ fn shallow_mount_pushes_and_remounts_after_upstream_advances() {
 }
 
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
 fn automatic_cache_reuses_the_same_checkout_across_mounts() {
     let project = seeded_project();
     let cache = project.mount.parent().unwrap().join("xdg");
@@ -1021,9 +1127,109 @@ fn automatic_cache_reuses_the_same_checkout_across_mounts() {
     m.finish();
 }
 
+#[test]
+#[ignore = "requires permission to mount GitFS"]
+fn writable_search_sees_local_changes_before_and_after_sync() {
+    check_writable_search("search_index=.,merge_timeout=60");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
+#[ignore = "requires permission to mount GitFS"]
+fn writable_search_supports_explicit_xattrs() {
+    check_writable_search("search_index=.,search_transport=xattr,merge_timeout=60");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires permission to mount GitFS"]
+fn ioctl_fallback_keeps_the_hint_on_unindexed_mounts() {
+    let project = seeded_project();
+    let mut m = Mounted::start(&project);
+    let dir = m.mount.join("current");
+    m.until(|| dir.is_dir());
+    let out = Command::new(BIN)
+        .arg("search")
+        .arg(&dir)
+        .arg("seed")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("search_index"),
+        "{out:?}"
+    );
+    m.finish();
+}
+
+fn check_writable_search(options: &str) {
+    use std::io::Write;
+    let project = seeded_project();
+    let mut m = Mounted::start_with_options(&project, &["-o", options]);
+    let dir = m.mount.join("current");
+    let seed = dir.join("seed");
+    m.until(|| seed.is_file());
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        // A write can be the very first operation to trigger GETXATTR.
+        fs::write(&seed, "before").unwrap();
+        let file = fs::File::open(&dir).unwrap();
+        let mut buf = [0u8; 64];
+        let n = unsafe {
+            libc::fgetxattr(
+                file.as_raw_fd(),
+                c"user.gitfs.search.before".as_ptr(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+            )
+        };
+        if options.contains("search_transport=xattr") {
+            assert!(n >= 0, "{}", std::io::Error::last_os_error());
+            assert_eq!(&buf[..n as usize], br#"["seed"]"#);
+        } else {
+            assert_eq!(n, -1);
+            assert_eq!(
+                std::io::Error::last_os_error().raw_os_error(),
+                Some(libc::EOPNOTSUPP)
+            );
+        }
+    }
+    let search = |q: &str| {
+        let out = Command::new(BIN)
+            .arg("search")
+            .arg(&dir)
+            .arg(q)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<Vec<String>>(&out.stdout).unwrap()
+    };
+    assert_eq!(search("before"), ["seed"]);
+    assert!(search("decision").is_empty());
+    // Linux may probe security.capability for both truncate and write.
+    // Both transports must still reach the index after those probes.
+    fs::write(&seed, "replacement").unwrap();
+    assert!(search("before").is_empty());
+    assert_eq!(search("replacement"), ["seed"]);
+    let draft = dir.join("draft");
+    let mut writer = fs::File::create(&draft).unwrap();
+    writer.write_all(b"new decision").unwrap();
+    assert_eq!(search("decision"), ["draft"]);
+    drop(writer);
+    fs::rename(draft, &seed).unwrap();
+    assert!(search("replacement").is_empty());
+    assert!(search("before").is_empty());
+    assert_eq!(search("decision"), ["seed"]);
+    control(&project, &["sync", "--wait"], true);
+    assert_eq!(search("decision"), ["seed"]);
+    fs::remove_file(seed).unwrap();
+    assert!(search("decision").is_empty());
+    m.finish();
+}
+
+#[test]
+#[ignore = "requires permission to mount GitFS"]
 fn search_tracks_peer_changes_through_a_read_only_mount() {
     let project = seeded_project();
     let dir = project.peer.join("notes");
@@ -1065,10 +1271,22 @@ fn search_tracks_peer_changes_through_a_read_only_mount() {
     m.finish();
 }
 
+#[test]
+#[ignore = "requires permission to mount GitFS"]
+fn resident_search_handles_large_answers_and_checkout() {
+    check_resident_search("ro,search_index=notes,fetch_timeout=60,idle_fetch_timeout=60");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
-#[ignore = "requires permission to mount a FUSE filesystem"]
-fn resident_search_handles_large_answers_and_checkout() {
+#[ignore = "requires permission to mount GitFS"]
+fn ioctl_search_handles_large_answers_and_checkout() {
+    check_resident_search(
+        "search_transport=ioctl,search_index=notes,fetch_timeout=60,idle_fetch_timeout=60",
+    );
+}
+
+fn check_resident_search(options: &str) {
     use std::{
         io::{BufRead, BufReader, Write},
         process::Stdio,
@@ -1085,7 +1303,11 @@ fn resident_search_handles_large_answers_and_checkout() {
         &project,
         &[
             "-o",
-            "ro,singlethread,search_index=notes,fetch_timeout=60,idle_fetch_timeout=60",
+            #[cfg(target_os = "linux")]
+            "singlethread",
+            #[cfg(target_os = "linux")]
+            "-o",
+            options,
         ],
     );
     let notes = m.mount.join("current/notes");

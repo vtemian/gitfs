@@ -1,0 +1,36 @@
+{{ define "head" }}
+<link rel="stylesheet" href="/guides.css?v={{ readFile "static/guides.css" | crypto.SHA256 }}">
+<script type="module" src="/guides.mjs?v={{ readFile "static/guides.mjs" | crypto.SHA256 }}"></script>
+{{ end }}
+
+{{ define "main" }}
+{{ partial "header.html" . }}
+<main class="directory">
+  <h1>GitFS <em>guides<svg aria-hidden="true" viewBox="0 0 124 8"><path d="M2 5Q64 0 122 4Q95 4 46 7"/></svg></em></h1>
+  <p>{{ .Description }}</p>
+  {{ $items := slice (site.GetPage "/docs/agent-memory") | append .RegularPages.ByWeight }}
+  <nav aria-label="All guides" style="--count: {{ len $items }}">
+    <div class="guide-map" aria-hidden="true">{{ partial "contours.html" . }}</div>
+    {{ range $i, $item := $items }}
+      {{ $key := .File.ContentBaseName }}
+      <div class="guide-row{{ if eq $i 0 }} active{{ end }}" data-guide="{{ $key }}">
+        <a class="guide-link" href="{{ .RelPermalink }}">
+          <span aria-hidden="true">{{ printf "%02d" (add $i 1) }}</span>
+          <b>{{ .LinkTitle }}{{ if eq $key "agent-memory" }} with GitHub{{ else if eq $key "mount-git-repository" }} on Linux{{ end }}</b>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+          <small>{{ index $.Params.summaries $key | default .Description }}</small>
+        </a>
+        <button type="button" aria-label="Preview {{ .LinkTitle }}" aria-expanded="false" aria-controls="sample-{{ $key }}">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+        <div class="guide-preview" id="sample-{{ $key }}">
+          <a href="{{ .RelPermalink }}" tabindex="-1" aria-label="Open {{ .LinkTitle }}">
+            {{ partial "guide-sample.html" $key }}
+            <span class="guide-open">{{ if eq $key "memory-md" }}Edit template{{ else }}Open guide{{ end }} →</span>
+          </a>
+        </div>
+      </div>
+    {{ end }}
+  </nav>
+</main>
+{{ end }}

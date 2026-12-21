@@ -3,11 +3,13 @@
 set -euo pipefail
 case "${1:-}" in
     demo|handoff|flush|search|probes|idle|smoke) ;;
+    writable-index) [[ $# == 2 && $2 == /* && -x $2 ]] ||
+        { echo "Usage: $0 $1 /absolute/gitfs" >&2; exit 2; } ;;
     resident|dispatch) [[ $# == 4 && $2 == /* && $3 == /* && $4 == /* && -x $2 && -x $3 && -x $4 ]] ||
         { echo "Usage: $0 $1 /absolute/before /absolute/after /absolute/git-index-host" >&2; exit 2; } ;;
     compare|index|paired-index|profile|trace|checkout|reuse|fresh|listing) [[ $# == 3 && $2 == /* && $3 == /* && -x $2 && -x $3 ]] ||
         { echo "Usage: $0 $1 /absolute/before /absolute/after" >&2; exit 2; } ;;
-    *) echo "Usage: $0 {demo|handoff|flush|search|compare|index|paired-index|resident|dispatch|profile|trace|checkout|reuse|fresh|listing|probes|idle|smoke}" >&2; exit 2 ;;
+    *) echo "Usage: $0 {demo|handoff|flush|search|compare|index|writable-index|paired-index|resident|dispatch|profile|trace|checkout|reuse|fresh|listing|probes|idle|smoke}" >&2; exit 2 ;;
 esac
 [[ $(id -u) == 0 ]] || { echo "Private mounts and chroot require root." >&2; exit 1; }
 cd "$(dirname "$0")"

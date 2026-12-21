@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-15, macos-15-intel]
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-26, macos-26-intel]
     runs-on: ${{ matrix.os }}
     env:
       LIBGIT2_NO_PKG_CONFIG: "1"
@@ -29,21 +29,19 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y fuse3 git-lfs libssl-dev pkg-config
-      - name: Link OpenSSL statically on macOS
+      - name: Install macOS build dependencies
         if: runner.os == 'macOS'
         run: |
+          command -v xcodegen || brew install xcodegen
           echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
           echo "OPENSSL_STATIC=1" >> "$GITHUB_ENV"
       - run: make verify-lint
       - run: make test
-      - name: Check the native macFUSE protocol when the runtime is installed
+      - name: Exercise FSKit with a private Git remote and build the app
         if: runner.os == 'macOS'
         run: |
-          if test -r /usr/local/lib/libfuse.2.dylib; then
-            make test-protocol
-          else
-            echo "::notice::macFUSE unavailable. This job checks the build and standard tests only."
-          fi
+          make test-protocol
+          make macos-app-unsigned
       - name: Mount a local bare repository and check two-way synchronization
         if: runner.os == 'Linux'
         timeout-minutes: 5
@@ -52,20 +50,24 @@ jobs:
           sudo chmod a+rw /dev/fuse
           make test-mount
       - run: make all
+        if: runner.os == 'Linux'
       - name: Check and archive the release build
         shell: bash
         run: |
           version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')
           platform=$(rustc -vV | awk '/^host:/ { print $2 }')
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            otool -L target/release/gitfs | tee libraries.txt
-            if grep -Eq '/opt/homebrew/|/usr/local/' libraries.txt; then exit 1; fi
-          fi
           mkdir dist smoke
-          archive="dist/gitfs-$version-$platform.tar.gz"
-          COPYFILE_DISABLE=1 tar -czf "$archive" LICENSE README.md -C target/release gitfs
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            archive="dist/gitfs-$version-$platform-unsigned.tar.gz"
+            COPYFILE_DISABLE=1 tar -czf "$archive" LICENSE README.md -C target/macos/Build/Products/Release GitFS.app
+            binary=GitFS.app/Contents/Helpers/gitfs
+          else
+            archive="dist/gitfs-$version-$platform.tar.gz"
+            tar -czf "$archive" LICENSE README.md -C target/release gitfs
+            binary=gitfs
+          fi
           tar -xzf "$archive" -C smoke
-          test "$(smoke/gitfs --version)" = "gitfs $version"
+          test "$(smoke/$binary --version)" = "gitfs $version"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: gitfs-${{ matrix.os }}
@@ -83,20 +85,21 @@ jobs:
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          pattern: gitfs-*
+          # Never publish an unsigned FSKit module as an installable release.
+          pattern: gitfs-ubuntu-*
           merge-multiple: true
-      - name: Publish four verified binaries
+      - name: Publish verified Linux binaries
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -- gitfs-*.tar.gz
-          test "$#" -eq 4
+          test "$#" -eq 2
           version=$(cut -d- -f2 <<< "$1")
-          for platform in {x86_64,aarch64}-{unknown-linux-gnu,apple-darwin}; do
+          for platform in {x86_64,aarch64}-unknown-linux-gnu; do
             test -s "gitfs-$version-$platform.tar.gz"
           done
           sha256sum "$@" > SHA256SUMS
           sha256sum -c SHA256SUMS
           gh release create "v$version" "$@" SHA256SUMS --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "GitFS $version" --generate-notes \
-            --notes "Linux requires FUSE 3 and OpenSSL 3. macOS requires macFUSE. The macOS builds are not notarized."
+            --notes "Linux requires FUSE 3 and OpenSSL 3. The macOS FSKit app requires separate signing and provisioning."

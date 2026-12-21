@@ -552,7 +552,7 @@ find('#history').onclick = browseHistory;
 function startNotebook() {
   book = notebook();
   saver = autosave(book, fileSaved);
-  file = 'notes.md';
+  file = 'memory.md';
   expanded.clear();
   renderFiles();
   for (const list of historyLists) list.replaceChildren();
@@ -652,7 +652,7 @@ repo.ondragstart = event => {
   stopCountdown();
   draggingRepo = true;
   event.dataTransfer.effectAllowed = 'copy';
-  event.dataTransfer.setData('application/x-gitfs-repo', 'hike.git');
+  event.dataTransfer.setData('application/x-gitfs-repo', repo.textContent.trim());
 };
 folder.ondragover = event => {
   if (!draggingRepo) return;

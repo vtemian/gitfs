@@ -4,7 +4,9 @@
 
 For read-only agents that search many notes, the [optional directory index](index.md) returns matching filenames through a single extended attribute read. The [same index on a plain checkout](paired-index.md) made warm queries slightly faster through a separate Unix socket service. GitFS synchronized peer edits faster than the periodic script in explicit sync tests.
 
-[Long-lived searches](resident.md) use the same directory handle for successive queries. The Linux development CLI supports `gitfs search --stdin DIRECTORY` for line-by-line requests. See the [single-thread and worker pool comparison](dispatch.md) for timings with one and four readers. The [latest benchmark](answers.md) covers answer reuse, distinct searches and checkout correctness.
+[Long-lived searches](resident.md) use the same directory handle for successive queries. The Linux development CLI supports `gitfs search --stdin DIRECTORY` for line-by-line requests. See the [single-thread and worker pool comparison](dispatch.md) for timings with one and four readers. The [answer cache benchmark](answers.md) covers answer reuse, distinct searches and checkout correctness.
+
+For agents that edit and search the same directory, the [native Linux tests on Bastion](writable-bastion.md) measure the cost of enabling search, tracking changes and refreshing the index after a save. The [ioctl comparison](writable-ioctl.md) shows what changes when Linux stops forwarding capability probes on each save. The [Docker Desktop runs on an Apple M1 Max](writable-index.md) use the same writable mount workload.
 
 ## Working prototype
 

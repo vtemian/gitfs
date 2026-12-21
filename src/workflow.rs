@@ -1,4 +1,4 @@
-//! Same Git and Cargo assertions for the worker, native FUSE protocol and kernel mount.
+//! Shared Git and Cargo assertions for the worker and mounted filesystem.
 use std::{
     fs, io,
     path::{Path, PathBuf},

@@ -30,13 +30,10 @@
         <h1>GitFS</h1>
         <a href="{{ site.Params.repo }}/releases/tag/{{ $version }}">{{ $version }}</a>
       </div>
-      <p class="tagline">You <em>save<svg viewBox="0 0 46 8" preserveAspectRatio="none" aria-hidden="true">
-        <path pathLength="1" d="M1 6Q23 1 45 3"/>
-      </svg></em>. <span>GitFS <em>commits<svg viewBox="0 0 80 8" preserveAspectRatio="none" aria-hidden="true">
-        <path pathLength="1" d="M1 5Q19 2 38 3T79 2"/>
-      </svg></em> and <em>pushes<svg viewBox="0 0 70 8" preserveAspectRatio="none" aria-hidden="true">
-        <path pathLength="1" d="M1 5Q34 1 68 3Q53 4 35 7"/>
-      </svg></em>.</span></p>
+      <h2 class="tagline">Git-backed <em>memory<svg viewBox="0 0 80 8" preserveAspectRatio="none" aria-hidden="true">
+        <path pathLength="1" d="M1 5Q38 1 79 3Q60 4 40 7"/>
+      </svg></em> <span>for AI agents.</span></h2>
+      <p>Your agent writes to <code>memory.md</code>.<br>GitFS commits and pushes to GitHub.</p>
       {{ partial "trail.html" . }}
       <nav class="actions">
         <a href="/docs/usage/#installation">
@@ -51,40 +48,27 @@
     </div>
     <div class="desktop">
       {{ partial "contours.html" . }}
-      {{ $mount := "sudo mount -t fuse.gitfs" }}
-      {{ $source := "/srv/hike.git" }}
-      <pre class="example"><code>$ mkdir trail
-$ {{ $mount }} {{ $source }} trail
-$ ls trail/
+      {{ $mount := "mount -t fuse.gitfs" }}
+      {{ $source := "git@github.com:OWNER/agent.git" }}
+      <pre class="example"><code># mkdir memory
+# {{ $mount }} {{ $source }} memory
+# ls memory/
 <b>current/</b>  <b>history/</b>
-$ vim trail/current/notes.md
-$ tree -F -L 4 trail
-trail
+# vim memory/current/memory.md
+# tree -F -L 4 memory
+memory
 ├── <b>current/</b>
-│   ├── notes.md
-│   ├── gear.md
-│   └── routes/
-│       └── ridge.md
+│   └── memory.md
 └── <b>history/</b>
     └── 2026-06-14/
         ├── 08-15-00-b6758e0c38/
-        └── 09-26-00-9c2f78b731/</code></pre>
-      <section id="mount" class="countdown" aria-label="Mount a demo repository" hidden>
+        ├── 09-26-00-a6e2fc7db1/
+        └── 09-56-00-9c2f78b731/</code></pre>
+      <section id="mount" class="countdown" aria-label="Mount a GitHub repository in a simulated Linux root shell" hidden>
         <div class="mount-icons" aria-hidden="true">
           <div id="repo" draggable="true">
-            <svg viewBox="0 0 80 80">
-              <defs>
-                <linearGradient id="orange" x2="0" y2="1">
-                  <stop stop-color="#ff9954"/><stop offset="1" stop-color="#e44727"/>
-                </linearGradient>
-              </defs>
-              <rect x="12" y="12" width="56" height="56" rx="8" transform="rotate(45 40 40)" fill="url(#orange)" stroke="#ffb67e"/>
-              <g stroke="white" stroke-width="4">
-                <path d="M25 15 54 44M40 30v24"/>
-                <g fill="#fff"><circle cx="40" cy="30" r="3.5"/><circle cx="40" cy="54" r="3.5"/><circle cx="54" cy="44" r="3.5"/></g>
-              </g>
-            </svg>
-            <span>hike.git</span>
+            <img src="/github-mark.svg" width="80" height="80" alt="" draggable="false">
+            <span>agent.git</span>
           </div>
           <svg class="route" viewBox="0 0 128 40">
             <path d="M4 29Q64 -12 122 29" stroke-dasharray="2 7"/><path d="m119 18 4 12-13 1"/>
@@ -100,7 +84,7 @@ trail
               <rect x="8" y="24" width="64" height="30" rx="4" fill="#edfff0" stroke="none"/>
               <path class="cover" d="M2 34q0-6 6-6h64q6 0 6 6l-3 28q0 6-6 6H11q-6 0-6-6Z" fill="url(#mint)" stroke="#c1f7c5"/>
             </svg>
-            <span>trail/</span>
+            <span>memory/</span>
           </div>
         </div>
         <div class="window terminal">
@@ -109,27 +93,27 @@ trail
             <span>Interactive demo</span>
           </div>
           <div class="commands" id="mount-commands">
-            <code><span>mkdir <b>trail</b></span></code>
-            <code><span>{{ $mount }}</span> <span><em>{{ $source }}</em> <b>trail</b></span></code>
+            <code><span>mkdir <b>memory</b></span></code>
+            <code><span>{{ $mount }}</span> <span><em>{{ $source }}</em></span> <span><b>memory</b></span></code>
           </div>
           <div class="run">
             <button id="run" aria-controls="demo" aria-describedby="mount-commands">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4q0-2 2-1l13 8q2 1 0 2L8 21q-2 1-2-1Z" fill="currentColor" stroke="none"/></svg>
               <span>Mount &amp; edit</span>
             </button>
-            <span>or drag hike.git onto trail/</span>
+            <span>or drag agent.git onto memory/</span>
           </div>
           <div class="commands" id="mount-listing">
-            <code><span>ls <b>trail/</b></span></code>
+            <code><span>ls <b>memory/</b></span></code>
             <div id="mount-output" role="status" hidden><b>current/</b>  history/</div>
-            <code id="mount-vim"><span>vim <b>trail/current/</b>notes.md</span></code>
+            <code id="mount-vim"><span>vim <b>memory/current/</b>memory.md</span></code>
           </div>
         </div>
       </section>
       <section id="demo" class="window" aria-label="Interactive GitFS demo" hidden>
         <div class="titlebar">
           <span class="lights" aria-hidden="true"></span>
-          <span id="caption">trail/<span> · Interactive demo</span></span>
+          <span id="caption">memory/<span> · Interactive demo</span></span>
           <div id="timeline" role="group" aria-label="Browse versions" hidden>
             <button id="older" title="Older version" aria-label="Older version">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
@@ -244,20 +228,20 @@ trail
     </div>
   </div>
   <nav class="guides" aria-label="Guides">
-    <a href="/docs/usage/#local-example">
+    <a href="/docs/agent-memory/">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 8v8m12-8c0 6-12 2-12 8"/></svg>
+      <b>Set up agent memory</b>
+      Keep project notes across sessions.
+    </a>
+    <a href="/guides/mount-git-repository/">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6m9 0h7"/></svg>
-      <b>Try a local mount</b>
-      Write a file and see the resulting Git commit.
+      <b>Mount a GitHub repository</b>
+      Browse a public repository on Linux.
     </a>
     <a href="/docs/#browse-snapshots">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v5h5m-5 0a9 9 0 1 1 .6 7M12 7v5l3 2"/></svg>
       <b>Browse snapshots</b>
-      Open any commit as a read-only folder.
-    </a>
-    <a href="/docs/usage/#replay-the-linux-kernel-demo">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 8v8m12-8c0 6-12 2-12 8"/></svg>
-      <b>Share notes between agents</b>
-      See two sessions pick up the same task.
+      Read older notes in <code>history/</code>.
     </a>
   </nav>
   {{ with site.GetPage "/docs/benchmarks" }}

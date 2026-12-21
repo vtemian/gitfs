@@ -1,40 +1,67 @@
 ---
-title: GitFS manual
-description: Mount a Git branch, save files and recover older versions from the same directory.
+title: What is GitFS?
+linktitle: Overview
+description: Edit a Git branch through a folder. GitFS commits and pushes your changes and lets you browse every commit as a read-only directory.
 ---
 
-GitFS is a FUSE filesystem for Git repositories. It lets you work on a branch with a file manager, an editor or a shell.
+GitFS mounts a Git branch as a folder. Save a file in `current/` and GitFS commits and pushes the change. Open `history/` to read an earlier version.
+
+For example, an AI agent can keep project notes in one file, `memory.md`. After two commits, the folder looks like this.
+
+```
+memory/
+├── current/
+│   └── memory.md
+└── history/
+    └── 2026-01-15/
+        ├── 12-33-26-b6758e0c38/
+        │   └── memory.md
+        └── 13-26-10-a6e2fc7db1/
+            └── memory.md
+```
 
 ## Mount
 
-Choose a repository, an existing branch and an empty directory. GitFS mounts `main` by default. Edit files in `current/` and GitFS groups your changes into commits and pushes them to the remote.
+[Install GitFS](usage.md#installation) and choose an empty directory for the mount. The repository can be a local path, an SSH address or an HTTPS URL.
 
-[Install GitFS and make your first commit](usage.md#installation)
+```sh
+gitfs REPOSITORY DIRECTORY
+```
+
+Try it with [your own GitHub repository](agent-memory.md), a [read-only public repository](mounts.md#linux-mount) or a [local test repository](mounts.md#local-example).
+
+## Save changes to Git
+
+Suppose you switch from npm to pnpm. Open `memory/current/memory.md` in your editor and update the project notes.
+
+```diff
+- Use npm for this repo
++ Use pnpm for this repo
+```
+
+By default GitFS groups nearby edits into one commit. Once all writers have closed and five seconds have passed since the last change, GitFS commits and pushes. Run [`gitfs sync --wait memory`](mounts.md#checking-and-requesting-sync) to confirm the push immediately.
 
 ## Browse snapshots
 
-Here is the mount after saving one file in the [local example](usage.md#local-example). The first commit was empty. The next one added `plan.txt`.
+Each commit has a read-only folder named after its local time and the first ten characters of its Git ID.
 
-```text
-notes
-├── current
-│   └── plan.txt
-└── history
-    └── 2026-12-19
-        ├── 19-15-27-9a40048197
-        └── 19-15-28-8f3ba3dc00
-            └── plan.txt
+```sh
+cd memory
+ls history/
+ls history/2026-01-15/
 ```
 
-Open the copy under `history/` to read it as it was at that commit. You can compare the two files or copy the old one back without switching branches.
+Compare an old note with the one your agent reads today. Substitute a date and commit from your mount.
 
-[Compare two versions and restore a deleted file](filesystem.md#restore-a-deleted-file)
+```sh
+old=history/2026-01-15/12-33-26-b6758e0c38
+diff -u "$old/memory.md" current/memory.md
+```
+
+To bring back an old note, copy it into `current/`. GitFS records the change as a new commit. The earlier versions stay in `history/`.
 
 ## Chapters
 
-- [Getting started](usage.md) — install GitFS, mount a branch and check the remote.
-- [Filesystem](filesystem.md) — read snapshots, restore files and understand permissions.
-- [Synchronization](synchronization.md) — check a push, handle conflicts and recover after an outage.
-- [Mount options](arguments.md) — look up an option and its default.
-- [How it works](how-it-works.md) — follow a write from FUSE to Git.
-- [Examples](examples.md) — compare WordPress templates, trace Linux drivers, store binary files and search notes.
+- [Restore a deleted file](filesystem.md#restore-a-deleted-file) using a commit ID.
+- [Check a push](synchronization.md#check-a-push) and try two conflicting edits.
+- [Run an example](examples.md) with WordPress, Linux, Git LFS or a notebook.

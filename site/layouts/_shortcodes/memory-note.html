@@ -1,0 +1,14 @@
+<div class="note">
+  <div class="note-bar">
+    <label for="note-text"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h9l5 5v15H5zM14 2v6h5M9 13h6m-6 4h4"/></svg>memory.md</label>
+    <button type="button" id="note-copy" hidden>Copy</button>
+    <a id="note-save" download="memory.md" href="/templates/memory-md/memory.md">Download <span aria-hidden="true">↓</span></a>
+  </div>
+  <textarea id="note-text" spellcheck="false" rows="9" readonly>{{ readFile "static/templates/memory-md/memory.md" }}</textarea>
+  <div class="note-bar" hidden>
+    <span role="status" id="note-status"></span>
+    <button type="button" id="note-reset" disabled>Reset example</button>
+  </div>
+</div>
+<noscript>Download the example and edit it in your text editor.</noscript>
+<script type="module" src="/note.mjs?v={{ readFile "static/note.mjs" | crypto.SHA256 }}"></script>

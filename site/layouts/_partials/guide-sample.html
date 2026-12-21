@@ -1,0 +1,44 @@
+<div class="snippet">
+  {{ if eq . "agent-memory" }}
+    <div class="snippet-bar">
+      <img src="/github-mark.svg" width="32" height="32" alt="GitHub">
+      agent / memory.md
+      <span><svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8m12-8c0 6-12 2-12 8"/></svg>main</span>
+    </div>
+    <div class="snippet-body">
+      <strong>## Next check</strong>
+      <del>− Retry the checkout.</del>
+      <ins>+ Reproduce the timeout with a gift card before changing retries.</ins>
+    </div>
+    <div class="snippet-status"><i></i> synchronized</div>
+  {{ else if eq . "memory-md" }}
+    <div class="snippet-bar">memory.md <span>Markdown</span></div>
+    <div class="snippet-body">
+      {{ range split (strings.TrimSpace (readFile "static/templates/memory-md/memory.md")) "\n" }}
+        {{ if hasPrefix . "#" }}<strong>{{ . }}</strong>{{ else if . }}{{ . }}{{ end }}
+      {{ end }}
+    </div>
+  {{ else if eq . "codex-memory" }}
+    <div class="snippet-bar">AGENTS.md</div>
+    <div class="snippet-body">
+      <strong>## Project memory</strong>
+      Read <code>memory/current/memory.md</code> before starting work.
+    </div>
+    <div class="snippet-status">❯ What should I test next?</div>
+  {{ else if eq . "claude-code-memory" }}
+    <div class="snippet-bar">CLAUDE.md</div>
+    <div class="snippet-body">
+      <code>@memory/current/memory.md</code>
+      <div class="imported"><strong>## Decision</strong>Use pnpm for this repo.</div>
+    </div>
+  {{ else if eq . "mount-git-repository" }}
+    <div class="snippet-bar">~ / terminal <span>read-only</span></div>
+    <div class="snippet-body">
+      <code>$</code> ls source/
+      <div class="tree-line"><svg viewBox="0 0 24 24"><path d="M2 5h8l2 3h10v12H2Z"/></svg>current/</div>
+      <div class="tree-line"><svg viewBox="0 0 24 24"><path d="M2 5h8l2 3h10v12H2Z"/></svg>history/</div>
+    </div>
+  {{ else }}
+    {{ errorf "Missing guide preview for %q" . }}
+  {{ end }}
+</div>

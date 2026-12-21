@@ -1,25 +1,31 @@
-//! One bounded, in-memory index per opted-in read-only Linux mount.
-//! Querying a directory xattr works through a bind mount, with no socket,
-//! generated files in the tree or query-dependent page cache entries.
+//! One bounded, in-memory index per opted-in mount.
+//! Only the query transport depends on the platform.
 use crate::{fs::errno, lfs::Pointer};
 use anyhow::{Context, Result, ensure};
 use std::{
-    collections::{BTreeSet, HashSet, VecDeque},
-    ffi::CString,
-    fs::OpenOptions,
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
+    ffi::{OsStr, OsString},
     io::{self, BufRead, Read, Write},
-    os::unix::fs::OpenOptionsExt,
-    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+    os::unix::fs::{DirEntryExt, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
-use libc::{ERANGE, fgetxattr};
-#[path = "search/reader.rs"]
-mod reader;
-use reader::Reader;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::PREFIX;
+#[cfg(target_os = "linux")]
+use linux::Reader;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::ioctl;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos::Reader;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::respond;
 
-pub const PREFIX: &str = "user.gitfs.search.";
-const MAX_QUERY: usize = 255 - PREFIX.len();
+const MAX_QUERY: usize = 237;
 const MAX_RESULT: usize = 65536;
 // At most 256 KiB of answer bytes plus four short query keys per index.
 const MAX_ANSWERS: usize = 4;
@@ -27,18 +33,19 @@ const MAX_ENTRIES: usize = 4096;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const BUCKETS: usize = 4096;
 
-fn attribute(query: &str) -> Result<CString> {
+pub(crate) fn validate_query(query: &str) -> Result<()> {
     ensure!(
         (1..=MAX_QUERY).contains(&query.len()),
         "search requires 1 to {MAX_QUERY} UTF-8 bytes"
     );
-    Ok(CString::new(format!("{PREFIX}{query}"))?)
+    ensure!(!query.contains('\0'), "search query contains NUL");
+    Ok(())
 }
 
 fn failure(dir: &Path, err: io::Error) -> anyhow::Error {
     let hint = match err.raw_os_error() {
-        Some(libc::ENODATA | libc::ENOTSUP) => {
-            "check that search_index names this directory on a read-only GitFS mount"
+        Some(libc::ENODATA | libc::ENOTSUP | libc::ENOSYS | libc::ENOTTY) => {
+            "check that search_index names this directory on a GitFS mount"
         }
         Some(libc::E2BIG) => "too many matches, narrow your search",
         Some(libc::EFBIG) => "directory exceeds the index limits (4096 entries or 8 MiB)",
@@ -49,7 +56,7 @@ fn failure(dir: &Path, err: io::Error) -> anyhow::Error {
 }
 
 fn output(out: &mut impl Write, bytes: &[u8]) -> Result<()> {
-    // Treat other filesystems' xattr contents as untrusted.
+    // Validate responses before forwarding them to the caller.
     // A compact array of unescaped names can be validated by borrowing
     // the strings and then forwarded verbatim. Normalize other responses
     // so even pretty-printed JSON cannot inject extra output lines.
@@ -68,29 +75,16 @@ fn output(out: &mut impl Write, bytes: &[u8]) -> Result<()> {
 
 pub fn client(dir: &Path, query: Option<&str>) -> Result<()> {
     let mut out = io::stdout().lock();
-    if let Some(q) = query {
-        let attr = attribute(q)?;
-        let path = CString::new(dir.as_os_str().as_bytes())?;
-        let mut buf = vec![0u8; MAX_RESULT];
-        let len = unsafe {
-            libc::getxattr(
-                path.as_ptr(),
-                attr.as_ptr(),
-                buf.as_mut_ptr().cast(),
-                buf.len(),
-            )
-        };
-        if len < 0 {
-            return Err(failure(dir, io::Error::last_os_error()));
-        }
-        return output(&mut out, &buf[..len as usize]);
-    }
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY)
-        .open(dir)
+    let mut reader = Reader::new(dir, query.is_none())
         .with_context(|| format!("opening search directory {}", dir.display()))?;
-    let mut reader = Reader::new(file);
+    let mut answer = |q: &str| {
+        validate_query(q)?;
+        let bytes = reader.read(q).map_err(|e| failure(dir, e))?;
+        output(&mut out, bytes)
+    };
+    if let Some(q) = query {
+        return answer(q);
+    }
     let mut input = io::stdin().lock();
     let mut line = String::new();
     loop {
@@ -107,9 +101,7 @@ pub fn client(dir: &Path, query: Option<&str>) -> Result<()> {
         let q = line
             .strip_suffix('\n')
             .map_or(line.as_str(), |q| q.strip_suffix('\r').unwrap_or(q));
-        let attr = attribute(q)?;
-        let bytes = reader.read(&attr).map_err(|e| failure(dir, e))?;
-        output(&mut out, bytes)?;
+        answer(q)?;
     }
     Ok(())
 }
@@ -118,23 +110,37 @@ pub fn client(dir: &Path, query: Option<&str>) -> Result<()> {
 // Hash collisions only add candidates. Always verify the exact substring.
 #[derive(Default)]
 pub struct Index {
-    files: Vec<Document>,
+    directory: (u64, u64),
+    check_names: bool,
+    // Stable slots keep an insertion or deletion from moving other files'
+    // trigram bits. Skipped entries still count towards the directory limit.
+    slots: HashMap<OsString, Slot>,
+    aliases: HashMap<(u64, u64), HashSet<OsString>>,
+    files: Vec<Option<Document>>,
+    free: Vec<usize>,
     masks: Vec<Box<[u64]>>,
-    dirty: BTreeSet<usize>,
+    dirty: BTreeSet<OsString>,
+    overlay: Option<String>,
     remaining: usize,
     answers: VecDeque<(String, Vec<u8>)>,
+}
+
+struct Slot {
+    id: usize,
+    inode: (u64, u64),
 }
 
 struct Document {
     name: String,
     text: String,
-    // Membership changes rebuild the index. Only names requiring JSON
-    // escaping need a separately encoded copy across content refreshes.
+    // Charge binary data and LFS pointers even though they have no hits.
+    bytes: usize,
+    // Escape only names that need it.
     escaped: Option<Box<str>>,
 }
 
 impl Document {
-    fn new(name: String, text: String) -> io::Result<Self> {
+    fn new(name: String, text: String, bytes: usize) -> io::Result<Self> {
         let escaped = if name.bytes().any(|b| matches!(b, 0..=31 | b'"' | b'\\')) {
             Some(serde_json::to_string(&name)?.into_boxed_str())
         } else {
@@ -143,6 +149,7 @@ impl Document {
         Ok(Self {
             name,
             text,
+            bytes,
             escaped,
         })
     }
@@ -165,28 +172,36 @@ fn grams(text: &str) -> impl DoubleEndedIterator<Item = usize> + '_ {
     })
 }
 
-fn read_text(path: &Path, lfs: bool, remaining: &mut usize) -> io::Result<Option<String>> {
+fn read_document(
+    path: &Path,
+    name: &str,
+    lfs: bool,
+    remaining: &mut usize,
+) -> io::Result<Document> {
     let file = crate::lfs::open_regular(path)?;
     let meta = file.metadata()?;
     if meta.permissions().mode() & 0o400 == 0 {
-        return Ok(None);
+        return Err(errno(libc::EACCES));
     }
     if meta.len() > *remaining as u64 {
         return Err(errno(libc::EFBIG));
     }
     let mut data = Vec::with_capacity(meta.len() as usize);
     file.take(*remaining as u64 + 1).read_to_end(&mut data)?;
+    let bytes = data.len();
     *remaining = remaining
-        .checked_sub(data.len())
+        .checked_sub(bytes)
         .ok_or_else(|| errno(libc::EFBIG))?;
-    if data.contains(&0) || (lfs && Pointer::parse(&data).is_some()) {
-        return Ok(None);
-    }
-    Ok(String::from_utf8(data).ok())
+    let text = if data.contains(&0) || (lfs && Pointer::parse(&data).is_some()) {
+        String::new()
+    } else {
+        String::from_utf8(data).unwrap_or_default()
+    };
+    Document::new(name.to_owned(), text, bytes)
 }
 
 impl Index {
-    pub fn build(dir: &Path, lfs: bool, history_overlay: Option<&str>) -> io::Result<Self> {
+    fn directory_id(dir: &Path) -> io::Result<(u64, u64)> {
         let meta = dir.symlink_metadata()?;
         if !meta.is_dir() {
             return Err(errno(libc::ENOTDIR));
@@ -194,100 +209,201 @@ impl Index {
         if meta.permissions().mode() & 0o500 != 0o500 {
             return Err(errno(libc::EACCES));
         }
-        let mut index = Self::default();
-        let mut remaining = MAX_BYTES;
-        for (i, entry) in dir.read_dir()?.enumerate() {
-            if i >= MAX_ENTRIES {
-                return Err(errno(libc::EFBIG));
-            }
-            let entry = entry?;
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            if name.eq_ignore_ascii_case(".git")
-                || name.eq_ignore_ascii_case(".keep")
-                || history_overlay == Some(&name)
-                || !entry.file_type()?.is_file()
-            {
-                continue;
-            }
-            if let Some(text) = read_text(&entry.path(), lfs, &mut remaining)? {
-                index.files.push(Document::new(name, text)?);
-            }
+        Ok((meta.dev(), meta.ino()))
+    }
+
+    pub fn build(dir: &Path, lfs: bool, history_overlay: Option<&str>) -> io::Result<Self> {
+        let mut index = Self {
+            directory: Self::directory_id(dir)?,
+            remaining: MAX_BYTES,
+            overlay: history_overlay.map(str::to_owned),
+            ..Self::default()
+        };
+        // Keep the initial slots in output order for large read-only queries.
+        let mut names = dir
+            .read_dir()?
+            .take(MAX_ENTRIES + 1)
+            .map(|entry| entry.map(|e| e.file_name()))
+            .collect::<io::Result<Vec<_>>>()?;
+        if names.len() > MAX_ENTRIES {
+            return Err(errno(libc::EFBIG));
         }
-        index.remaining = remaining;
-        index.files.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-        for group in index.files.chunks(64) {
-            let mut masks = vec![0; BUCKETS];
-            for (id, doc) in group.iter().enumerate() {
-                for gram in grams(&doc.text) {
-                    masks[gram] |= 1 << id;
-                }
-            }
-            index.masks.push(masks.into_boxed_slice());
+        names.sort_unstable();
+        for name in names {
+            index.insert(dir, name, lfs)?;
         }
         Ok(index)
     }
 
-    // Git's diff includes both sides of renames and all ancestors. An
-    // unknown direct child could change membership, so rebuild in that case.
-    // Repeated checkouts can accumulate pending edits before the next query.
+    fn insert(&mut self, dir: &Path, name: OsString, lfs: bool) -> io::Result<()> {
+        let path = dir.join(&name);
+        let meta = match path.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        if self.slots.len() >= MAX_ENTRIES {
+            return Err(errno(libc::EFBIG));
+        }
+        let id = self.free.pop().unwrap_or_else(|| {
+            let id = self.files.len();
+            self.files.push(None);
+            if id.is_multiple_of(64) {
+                self.masks.push(vec![0; BUCKETS].into_boxed_slice());
+            }
+            id
+        });
+        if let Some(label) = name.to_str()
+            && !label.eq_ignore_ascii_case(".git")
+            && !label.eq_ignore_ascii_case(".keep")
+            && self.overlay.as_deref() != Some(label)
+            && meta.is_file()
+            && meta.permissions().mode() & 0o400 != 0
+        {
+            let doc = read_document(&path, label, lfs, &mut self.remaining)?;
+            let masks = &mut self.masks[id / 64];
+            for gram in grams(&doc.text) {
+                masks[gram] |= 1 << (id % 64);
+            }
+            self.files[id] = Some(doc);
+        }
+        let inode = (meta.dev(), meta.ino());
+        self.aliases.entry(inode).or_default().insert(name.clone());
+        self.slots.insert(name, Slot { id, inode });
+        Ok(())
+    }
+
+    fn remove(&mut self, name: &OsStr) {
+        let Some(Slot { id, inode }) = self.slots.remove(name) else {
+            return;
+        };
+        if let Some(names) = self.aliases.get_mut(&inode) {
+            names.remove(name);
+            if names.is_empty() {
+                self.aliases.remove(&inode);
+            }
+        }
+        self.free.push(id);
+        if let Some(doc) = self.files[id].take() {
+            self.remaining += doc.bytes;
+            let masks = &mut self.masks[id / 64];
+            for gram in grams(&doc.text) {
+                masks[gram] &= !(1 << (id % 64));
+            }
+        }
+    }
+
+    // Git's diff includes both sides of renames and all ancestors.
     pub fn invalidate(&mut self, dir: &Path, changes: &HashSet<PathBuf>) -> bool {
+        if !changes.is_empty() {
+            self.namespace_changed();
+        }
         if !changes.contains(dir) {
             return true;
         }
-        // Invalidate both hits and misses before refreshing any file. The
-        // caller drops the whole index for membership changes or failures.
-        self.answers.clear();
         let mut found = false;
         for path in changes.iter().filter(|p| p.parent() == Some(dir)) {
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                return false;
-            };
-            let Ok(id) = self
-                .files
-                .binary_search_by(|doc| doc.name.as_str().cmp(name))
-            else {
-                return false;
-            };
-            self.dirty.insert(id);
-            found = true;
+            if let Some(name) = path.file_name() {
+                self.mark(name);
+                found = true;
+            }
         }
         found
     }
 
-    pub fn pending(&self) -> bool {
-        !self.dirty.is_empty()
+    // The writer may be open under another name, outside the indexed
+    // directory, or even unlinked. Match the actual file descriptor.
+    pub fn modified(&mut self, meta: &std::fs::Metadata) {
+        if meta.is_dir() {
+            // A chmod or chown may revoke access to the indexed directory
+            // or an ancestor. Recheck it before serving even cached results.
+            self.check_names = true;
+            return;
+        }
+        if let Some(names) = self.aliases.get(&(meta.dev(), meta.ino())) {
+            self.answers.clear();
+            for name in names {
+                Self::queue(&mut self.dirty, name);
+            }
+        }
     }
 
-    // The caller discards the whole index on any failure, including when a
-    // former text file disappears or turns into a link, binary or pointer.
-    pub fn refresh(&mut self, dir: &Path, lfs: bool) -> bool {
-        if !dir
-            .symlink_metadata()
-            .is_ok_and(|m| m.is_dir() && m.permissions().mode() & 0o500 == 0o500)
-        {
-            return false;
+    pub fn mark(&mut self, name: &OsStr) {
+        self.answers.clear();
+        Self::queue(&mut self.dirty, name);
+    }
+
+    fn queue(dirty: &mut BTreeSet<OsString>, name: &OsStr) {
+        // One extra name signals a rebuild after excessive churn.
+        if dirty.len() <= MAX_ENTRIES && !dirty.contains(name) {
+            dirty.insert(name.to_owned());
         }
-        for id in std::mem::take(&mut self.dirty) {
-            let Document {
-                name, text: old, ..
-            } = &mut self.files[id];
-            self.remaining += old.len();
-            let Ok(Some(new)) = read_text(&dir.join(name), lfs, &mut self.remaining) else {
-                return false;
-            };
-            let masks = &mut self.masks[id / 64];
-            let bit = 1u64 << (id % 64);
-            for gram in grams(old) {
-                masks[gram] &= !bit;
+    }
+
+    pub fn pending(&self) -> bool {
+        self.check_names || !self.dirty.is_empty()
+    }
+
+    // APFS accepts paths differing in case or Unicode normalization. A
+    // successful lookup of the old spelling doesn't mean it still exists.
+    // Coalesce namespace edits and compare names and inode numbers only.
+    pub fn namespace_changed(&mut self) {
+        self.check_names |= cfg!(target_os = "macos");
+    }
+
+    fn reconcile_names(&mut self, dir: &Path) -> io::Result<()> {
+        let mut present = HashMap::new();
+        for entry in dir.read_dir()? {
+            if present.len() == MAX_ENTRIES {
+                return Err(errno(libc::EFBIG));
             }
-            for gram in grams(&new) {
-                masks[gram] |= bit;
-            }
-            *old = new;
+            let entry = entry?;
+            present.insert(entry.file_name(), entry.ino());
         }
-        true
+        // Free obsolete spellings before queuing new names so that a full
+        // queue cannot suppress a newly discovered file.
+        self.dirty.retain(|name| present.contains_key(name));
+        let removed: Vec<_> = self
+            .slots
+            .keys()
+            .filter(|name| !present.contains_key(*name))
+            .cloned()
+            .collect();
+        for name in removed {
+            self.answers.clear();
+            self.remove(&name);
+        }
+        for (name, inode) in present {
+            if self
+                .slots
+                .get(&name)
+                .is_none_or(|slot| slot.inode.1 != inode)
+            {
+                self.mark(&name);
+            }
+        }
+        self.check_names = false;
+        Ok(())
+    }
+
+    // Only a replaced directory or an incomplete change set warrants a
+    // rebuild. Propagate access, I/O and size errors without a second scan.
+    pub fn refresh(&mut self, dir: &Path, lfs: bool) -> io::Result<bool> {
+        if Self::directory_id(dir)? != self.directory || self.dirty.len() > MAX_ENTRIES {
+            return Ok(false);
+        }
+        if self.check_names {
+            self.reconcile_names(dir)?;
+        }
+        // Reclaim every changed slot first so a rename never counts twice.
+        let dirty = std::mem::take(&mut self.dirty);
+        for name in &dirty {
+            self.remove(name);
+        }
+        for name in dirty {
+            self.insert(dir, name, lfs)?;
+        }
+        Ok(true)
     }
 
     pub fn query(&mut self, query: &str) -> io::Result<&[u8]> {
@@ -307,7 +423,7 @@ impl Index {
         key.clear();
         key.push_str(query);
         json.clear();
-        json.push(b'[');
+        let mut hits = Vec::new();
         for (group, masks) in self.files.chunks(64).zip(&self.masks) {
             // Short queries have no trigrams, so check every file.
             let mut candidates = u64::MAX >> (64 - group.len());
@@ -322,16 +438,22 @@ impl Index {
             while candidates != 0 {
                 let doc = &group[candidates.trailing_zeros() as usize];
                 candidates &= candidates - 1;
-                if doc.text.contains(query) {
-                    if json.len() > 1 {
-                        json.push(b',');
-                    }
-                    doc.append(&mut json);
-                    // Reserve one byte for the closing bracket.
-                    if json.len() >= MAX_RESULT {
-                        return Err(errno(libc::E2BIG));
-                    }
+                if let Some(doc) = doc
+                    && doc.text.contains(query)
+                {
+                    hits.push(doc);
                 }
+            }
+        }
+        hits.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        json.push(b'[');
+        for doc in hits {
+            if json.len() > 1 {
+                json.push(b',');
+            }
+            doc.append(&mut json);
+            if json.len() >= MAX_RESULT {
+                return Err(errno(libc::E2BIG));
             }
         }
         json.push(b']');
@@ -347,6 +469,14 @@ impl Index {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn query_limit_counts_utf8_bytes_and_rejects_nul() {
+        assert!(validate_query("").is_err());
+        assert!(validate_query("a\0b").is_err());
+        assert!(validate_query(&"a".repeat(237)).is_ok());
+        assert!(validate_query(&"é".repeat(119)).is_err());
+    }
 
     #[test]
     fn client_validates_before_forwarding_a_single_line() {
@@ -388,7 +518,7 @@ mod tests {
             index.query("red").unwrap_err().raw_os_error(),
             Some(libc::EAGAIN)
         );
-        assert!(index.refresh(tmp.path(), false));
+        assert!(index.refresh(tmp.path(), false).unwrap());
         assert_eq!(index.query("red").unwrap(), b"[]");
         assert_eq!(index.query("blue").unwrap(), br#"["note"]"#);
     }
@@ -404,7 +534,7 @@ mod tests {
             "\"first",
             "A",
             "\\",
-            "a",
+            "b",
             "Ω",
             "🙂",
         ];
@@ -421,7 +551,7 @@ mod tests {
             let paths = HashSet::from([PathBuf::new(), PathBuf::from(name)]);
             assert!(index.invalidate(Path::new(""), &paths));
         }
-        assert!(index.refresh(dir, false));
+        assert!(index.refresh(dir, false).unwrap());
         assert_eq!(index.query("shared").unwrap(), b"[]");
         assert_eq!(
             index.query("edited").unwrap(),
@@ -497,7 +627,7 @@ mod tests {
             assert!(index.invalidate(Path::new(""), &changed(name)));
         }
         assert!(index.pending());
-        assert!(index.refresh(dir, true));
+        assert!(index.refresh(dir, true).unwrap());
         assert!(!index.pending());
         for q in ["same", "different", "text", "missing"] {
             assert_eq!(
@@ -505,11 +635,65 @@ mod tests {
                 Index::build(dir, true, None).unwrap().query(q).unwrap()
             );
         }
-        assert!(!index.invalidate(Path::new(""), &changed("new")));
+        let untouched = index.files[index.slots[OsStr::new("002")].id]
+            .as_ref()
+            .unwrap()
+            .text
+            .as_ptr();
+        fs::write(dir.join("new"), "different text").unwrap();
+        assert!(index.invalidate(Path::new(""), &changed("new")));
         fs::remove_file(dir.join("064")).unwrap();
         symlink("001", dir.join("064")).unwrap();
         assert!(index.invalidate(Path::new(""), &changed("064")));
-        assert!(!index.refresh(dir, true));
+        assert!(index.refresh(dir, true).unwrap());
+        assert_eq!(index.query("different").unwrap(), br#"["001","129","new"]"#);
+        assert_eq!(
+            index.files[index.slots[OsStr::new("002")].id]
+                .as_ref()
+                .unwrap()
+                .text
+                .as_ptr(),
+            untouched
+        );
+    }
+
+    #[test]
+    fn directory_aliases_do_not_crowd_out_new_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut index = Index::build(dir, false, None).unwrap();
+        for n in 0..MAX_ENTRIES {
+            index.mark(format!("old-{n}").as_ref());
+        }
+        fs::write(dir.join("a"), "new").unwrap();
+        fs::write(dir.join("b"), "new").unwrap();
+        index.check_names = true;
+        assert!(index.refresh(dir, false).unwrap());
+        assert_eq!(index.query("new").unwrap(), br#"["a","b"]"#);
+    }
+
+    #[test]
+    fn updates_reuse_slots_and_account_for_excluded_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::write(dir.join("z"), b"abc\0").unwrap();
+        let mut index = Index::build(dir, true, None).unwrap();
+        assert_eq!(index.remaining, MAX_BYTES - 4);
+        for i in 0..140 {
+            let old = if i % 2 == 0 { "z" } else { "a" };
+            let new = if i % 2 == 0 { "a" } else { "z" };
+            fs::rename(dir.join(old), dir.join(new)).unwrap();
+            fs::write(dir.join(new), "abc").unwrap();
+            index.mark(old.as_ref());
+            index.mark(new.as_ref());
+            assert!(index.refresh(dir, true).unwrap());
+            assert_eq!(
+                index.query("abc").unwrap(),
+                serde_json::to_vec(&[new]).unwrap()
+            );
+            assert_eq!(index.files.len(), 1);
+            assert_eq!(index.remaining, MAX_BYTES - 3);
+        }
     }
 
     #[test]

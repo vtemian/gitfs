@@ -3,6 +3,7 @@
 use super::*;
 
 mod paired;
+pub(super) mod writable;
 pub(super) use paired::{profile, run as paired};
 
 const QUERY: &str = "escalate to payments";

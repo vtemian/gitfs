@@ -33,7 +33,7 @@ Separate [FUSE debug and strace counts](results/reads/trace.csv) include a prefe
 | Backing openat | 6,044 | 4,002 | Ordinary read handles use descriptor metadata where the kernel supplies a handle. |
 | Backing pread64 | 7,001 | 5,001 | Each 1 KiB note is a possible LFS pointer. Repeated handle checks previously reopened and reread it. |
 
-Linux now retains the directory listing for pagination on the open directory handle. This can use more memory for large open directories. macFUSE 2.9 keeps explicit offsets because its zero-offset mode split an entry in the small-buffer protocol test. LFS objects and historical snapshots keep their virtual attributes. No file content cache was added.
+Linux now retains the directory listing for pagination on the open directory handle. This can use more memory for large open directories. The macOS build tested here used explicit offsets because zero-offset mode split an entry in the small-buffer protocol test. LFS objects and historical snapshots keep their virtual attributes. No file content cache was added.
 
 The largest remaining cost is the number of kernel round trips. The 10 ms cache reduced the patched trace to 1,029 LOOKUP + GETATTR requests. Even then every file still required OPEN, READ and RELEASE.
 

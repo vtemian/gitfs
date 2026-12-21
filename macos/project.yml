@@ -1,0 +1,49 @@
+name: GitFS
+options:
+  deploymentTarget:
+    macOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    GENERATE_INFOPLIST_FILE: YES
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_HARDENED_RUNTIME: YES
+    CODE_SIGN_STYLE: Automatic
+targets:
+  GitFS:
+    type: application
+    platform: macOS
+    sources: [App]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: md.gitfs.app
+      ENABLE_APP_SANDBOX: YES
+      INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+    dependencies:
+      - target: GitFSModule
+        embed: true
+    postBuildScripts:
+      - name: Embed GitFS CLI
+        inputFiles:
+          - "$(GITFS_CLI)"
+        outputFiles:
+          - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/gitfs"
+        script: |
+          set -eu
+          helper="$SCRIPT_OUTPUT_FILE_0"
+          mkdir -p "$(dirname "$helper")"
+          install -m 755 "$SCRIPT_INPUT_FILE_0" "$helper"
+          if [ "$CODE_SIGNING_ALLOWED" = YES ]; then
+              codesign --force --options runtime --sign "$EXPANDED_CODE_SIGN_IDENTITY" "$helper"
+          fi
+    scheme: {}
+  GitFSModule:
+    type: extensionkit-extension
+    platform: macOS
+    sources: [Extension]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: md.gitfs.app.filesystem
+      INFOPLIST_KEY_CFBundleDisplayName: GitFS
+      INFOPLIST_FILE: Extension/Info.plist
+      CODE_SIGN_ENTITLEMENTS: Extension/GitFS.entitlements
+      APPLICATION_EXTENSION_API_ONLY: YES
+      SKIP_INSTALL: YES
