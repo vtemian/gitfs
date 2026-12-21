@@ -57,7 +57,6 @@ jobs:
       - name: Build the Pages site
         run: hugo -s site --panicOnWarning
       - name: Wait for the release downloads linked from the site
-        if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
