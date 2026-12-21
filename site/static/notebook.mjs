@@ -50,19 +50,15 @@ export function readPath(tree, path) {
 }
 
 export function notebook() {
-  const first = {
-    'notes.md': '# Sunrise hike\n\nMeet at **6:00 AM** by the lake.',
-    'gear.md': '# Packing list\n\n- Headlamp\n- Rain jacket',
-    'routes': null,
-    'routes/ridge.md': '# Ridge trail\n\n- Start at the lake\n- Follow the blue markers',
-  };
-  const second = { ...first, 'gear.md': first['gear.md'] + '\n- Water bottle' };
-  const latest = { ...second, 'notes.md': `# Sunrise hike
+  const first = { 'memory.md': '# Project memory\n\n- Use npm for this repo' };
+  const second = { 'memory.md': first['memory.md'] + '\n- Keep replies short\n\n## Last session\nFound a checkout timeout.' };
+  const latest = { 'memory.md': `# Project memory
 
-Meet at **5:30 AM** by the lake.
+- Use pnpm for this repo
+- Keep replies short
 
-- Bring coffee
-- Take the ridge trail` };
+## Last session
+Fixed the checkout timeout.` };
   const ago = minutes => new Date(Date.now() - minutes * 60000);
   const log = [
     { id: '9c2f78b731', time: ago(12), tree: latest },

@@ -1,0 +1,26 @@
+{{ define "head" }}
+{{ $author := dict "@type" "Organization" "name" "GitFS" "url" site.Home.Permalink }}
+{{ $post := dict "@context" "https://schema.org" "@type" "BlogPosting"
+  "headline" .Title "description" .Description "mainEntityOfPage" .Permalink
+  "author" $author "datePublished" (.Date.Format "2006-01-02T15:04:05Z07:00") }}
+<script type="application/ld+json">{{ $post | jsonify | safeJS }}</script>
+{{ end }}
+
+{{ define "main" }}
+{{ partial "header.html" . }}
+<main class="post">
+  <article>
+    <div class="byline"><a href="/blog/">← GitFS blog</a> <span>/</span> {{ .Params.topic }}</div>
+    <h1>{{ .Title }}</h1>
+    <p class="post-date">GitFS <span>·</span> <time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "2 January 2006" }}</time> <span>·</span> {{ .ReadingTime }} min read</p>
+    {{ .Content }}
+    <nav aria-label="More posts">
+      {{ with .PrevInSection }}<a href="{{ .RelPermalink }}">Read next → {{ .Title }}</a>{{ else }}<a href="/blog/">← All articles</a>{{ end }}
+    </nav>
+  </article>
+  <aside aria-label="On this page">
+    On this page
+    {{ .TableOfContents }}
+  </aside>
+</main>
+{{ end }}

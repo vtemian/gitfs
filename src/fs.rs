@@ -88,7 +88,7 @@ pub struct InvalidationFailure;
 
 impl std::fmt::Display for InvalidationFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("inode invalidation failed, remount the read-only filesystem")
+        f.write_str("inode invalidation failed, remount the filesystem")
     }
 }
 impl std::error::Error for InvalidationFailure {}
@@ -124,9 +124,7 @@ pub struct Filesystem {
     reader: Option<(PathBuf, Handle)>,
     #[cfg(target_os = "linux")]
     probes: Option<Probes>,
-    #[cfg(target_os = "linux")]
     index: Option<crate::search::Index>,
-    #[cfg(target_os = "linux")]
     index_path: Option<PathBuf>,
     #[cfg(target_os = "linux")]
     directories: DirectoryCache,
@@ -157,8 +155,7 @@ impl Filesystem {
             root,
             repo,
             // Config validates each component and excludes the history
-            // overlay. FUSE supplies normalized absolute callback paths.
-            #[cfg(target_os = "linux")]
+            // overlay. Both transports use absolute paths within the mount.
             index_path: config.search_index.as_ref().map(|dir| {
                 let mut path = Path::new("/").join(&config.current);
                 if !dir.as_os_str().is_empty() {
@@ -178,7 +175,6 @@ impl Filesystem {
             reader: None,
             #[cfg(target_os = "linux")]
             probes: None,
-            #[cfg(target_os = "linux")]
             index: None,
             #[cfg(target_os = "linux")]
             directories: Default::default(),
@@ -235,7 +231,10 @@ impl Filesystem {
     }
 
     pub fn commit(&mut self) -> anyhow::Result<CheckoutChanges> {
-        self.batch.commit(&self.repo, &self.config)?;
+        let index = &mut self.index;
+        self.batch.commit(&self.repo, &self.config, |path| {
+            Self::index_change(index, &self.config, path);
+        })?;
         let mut paths = CheckoutChanges::default();
         self.history.refresh(&self.repo, Some(&mut paths.days))?;
         Ok(paths)
@@ -258,20 +257,17 @@ impl Filesystem {
                 probes.clear();
             }
         }
-        let result = repository::integrate(
-            &self.repo,
-            &self.config,
-            upstream,
-            changed.as_deref_mut().map(|paths| &mut paths.current),
-        );
-        // Queries run under this same lock. Discard the index on a failed
-        // checkout or when we have no reliable list of affected paths.
-        #[cfg(target_os = "linux")]
+        // A warm search index needs the checkout diff even when the OS has
+        // no kernel cache notifier. Share the path set when both need it.
+        let mut local = std::collections::HashSet::new();
+        let mut paths = changed
+            .as_deref_mut()
+            .map(|changes| &mut changes.current)
+            .or(self.index.as_ref().map(|_| &mut local));
+        let result =
+            repository::integrate(&self.repo, &self.config, upstream, paths.as_deref_mut());
         if let (Some(index), Some(dir)) = (&mut self.index, &self.config.search_index)
-            && (result.is_err()
-                || changed
-                    .as_deref()
-                    .is_none_or(|paths| !index.invalidate(dir, &paths.current)))
+            && (result.is_err() || paths.is_none_or(|paths| !index.invalidate(dir, paths)))
         {
             self.index = None;
         }
@@ -312,7 +308,7 @@ impl Filesystem {
             .map_err(|_| errno(libc::ENOENT))
     }
 
-    // FUSE supplies normalized paths. Check every parent again because a remote
+    // Both adapters supply normalized paths. Recheck every parent because a remote
     // checkout can replace a directory by a symlink between two kernel requests.
     fn local(&self, relative: &Path) -> io::Result<PathBuf> {
         let mut full = self.root.clone();
@@ -395,12 +391,12 @@ impl Filesystem {
     // A read handle for an ordinary working file already passed the LFS
     // pointer check in open(). Stat that descriptor, even after a rename.
     // Snapshots and LFS payloads still need their virtual path attributes.
-    #[cfg(target_os = "linux")]
     pub fn open_file_stat(&self, id: u64) -> io::Result<Option<libc::stat>> {
         let file = match self.handles.get(&id) {
             Some(Handle::Working {
                 file,
-                writable: false,
+                #[cfg(target_os = "linux")]
+                    writable: false,
                 ..
             }) => file,
             Some(Handle::Stale) => return Err(errno(libc::ESTALE)),
@@ -431,7 +427,31 @@ impl Filesystem {
         Pointer::from_regular(full, size)
     }
 
-    #[cfg(target_os = "linux")]
+    fn track_change(&mut self, metadata: &fs::Metadata) {
+        self.batch.track_links(metadata);
+        if let Some(index) = &mut self.index {
+            index.modified(metadata);
+        }
+    }
+
+    fn index_change(index: &mut Option<crate::search::Index>, config: &Config, path: &Path) {
+        if let (Some(warm), Some(dir)) = (index.as_mut(), &config.search_index) {
+            if dir.starts_with(path) {
+                // A directory or an ancestor was removed or replaced.
+                *index = None;
+                return;
+            }
+            if path.components().count() <= dir.components().count() + 1 {
+                warm.namespace_changed();
+            }
+            if path.parent() == Some(dir.as_path())
+                && let Some(name) = path.file_name()
+            {
+                warm.mark(name);
+            }
+        }
+    }
+
     pub fn search(&mut self, path: &Path, uid: u32, query: &str) -> io::Result<&[u8]> {
         let Some(dir) = &self.config.search_index else {
             return Err(errno(libc::ENOSYS));
@@ -444,20 +464,14 @@ impl Filesystem {
         if uid != self.config.uid && uid != 0 {
             return Err(errno(libc::EACCES));
         }
-        if query.is_empty() {
+        if crate::search::validate_query(query).is_err() {
             return Err(errno(libc::EINVAL));
         }
-        if self
-            .index
-            .as_ref()
-            .is_some_and(crate::search::Index::pending)
+        // Never expose a partially refreshed index after an error.
+        if let Some(mut index) = self.index.take_if(|index| index.pending())
+            && index.refresh(&self.local(dir)?, self.config.lfs.enabled)?
         {
-            let full = self.local(dir)?;
-            if let Some(index) = &mut self.index
-                && !index.refresh(&full, self.config.lfs.enabled)
-            {
-                self.index = None;
-            }
+            self.index = Some(index);
         }
         if self.index.is_none() {
             let overlay = (self.config.current == "/" && dir.as_os_str().is_empty())
@@ -497,6 +511,7 @@ impl Filesystem {
         Ok(s)
     }
 
+    #[cfg(any(test, target_os = "linux"))]
     pub fn access(&mut self, path: &Path, mode: i32) -> io::Result<()> {
         self.stat(path)?;
         if mode & libc::W_OK != 0 {
@@ -656,6 +671,7 @@ impl Filesystem {
             {
                 self.lfs
                     .expand(&ptr, &self.repo, &full, self.config.lfs.auto_fetch)?;
+                Self::index_change(&mut self.index, &self.config, relative);
                 expanded = true;
             }
             let mut opts = OpenOptions::new();
@@ -669,6 +685,9 @@ impl Filesystem {
                 opts.create_new(true).mode(mode & 0o777);
             }
             let file = opts.open(&full)?;
+            if create.is_some() {
+                Self::index_change(&mut self.index, &self.config, relative);
+            }
             let metadata = file.metadata()?;
             if !metadata.is_file() {
                 return Err(errno(libc::EISDIR));
@@ -676,7 +695,7 @@ impl Filesystem {
             let dirty = if create.is_some() {
                 Some(format!("Created /{}", relative.display()))
             } else if flags & libc::O_TRUNC != 0 || expanded {
-                self.batch.track_links(&metadata);
+                self.track_change(&metadata);
                 Some(format!("Update /{}", relative.display()))
             } else {
                 None
@@ -791,8 +810,8 @@ impl Filesystem {
                 } else {
                     file.write_at(data, offset)?
                 };
-                self.batch.track_links(&metadata);
                 *dirty = Some(format!("Update /{}", path.display()));
+                self.track_change(&metadata);
                 Ok(n)
             }
             Handle::Working { .. } => Err(errno(libc::EBADF)),
@@ -856,8 +875,8 @@ impl Filesystem {
                 }) => {
                     let metadata = file.metadata()?;
                     file.set_len(size)?;
-                    self.batch.track_links(&metadata);
                     *dirty = Some(format!("Update /{}", p.display()));
+                    self.track_change(&metadata);
                 }
                 _ => return Err(errno(libc::EBADF)),
             }
@@ -868,6 +887,7 @@ impl Filesystem {
             {
                 self.lfs
                     .expand(&ptr, &self.repo, &full, self.config.lfs.auto_fetch)?;
+                Self::index_change(&mut self.index, &self.config, p);
             }
             let file = OpenOptions::new()
                 .write(true)
@@ -875,7 +895,7 @@ impl Filesystem {
                 .open(full)?;
             let metadata = file.metadata()?;
             file.set_len(size)?;
-            self.batch.track_links(&metadata);
+            self.track_change(&metadata);
             self.record(Some(p), None, format!("Update /{}", p.display()));
         }
         Ok(())
@@ -884,6 +904,7 @@ impl Filesystem {
     pub fn mkdir(&mut self, path: &Path, mode: u32) -> io::Result<()> {
         let (p, full) = self.writable(path)?;
         fs::DirBuilder::new().mode(mode & 0o777).create(&full)?;
+        Self::index_change(&mut self.index, &self.config, p);
         // Directory-only ignore rules can first match once the directory exists.
         if let Err(e) = self.writable(path) {
             let _ = fs::remove_dir(&full);
@@ -926,6 +947,7 @@ impl Filesystem {
             }
             return Err(e);
         }
+        Self::index_change(&mut self.index, &self.config, p);
         self.record(
             None,
             Some(p),
@@ -937,6 +959,7 @@ impl Filesystem {
     pub fn unlink(&mut self, path: &Path) -> io::Result<()> {
         let (p, full) = self.writable(path)?;
         fs::remove_file(full)?;
+        Self::index_change(&mut self.index, &self.config, p);
         self.record(None, Some(p), format!("Deleted /{}", p.display()));
         Ok(())
     }
@@ -954,6 +977,8 @@ impl Filesystem {
             return Err(errno(libc::EACCES));
         }
         fs::rename(src, dst)?;
+        Self::index_change(&mut self.index, &self.config, q);
+        Self::index_change(&mut self.index, &self.config, p);
         for handle in self.handles.values_mut() {
             if let Handle::Working { path, .. } = handle
                 && let Ok(rest) = path.strip_prefix(p)
@@ -976,6 +1001,7 @@ impl Filesystem {
     pub fn symlink(&mut self, target: &Path, path: &Path) -> io::Result<()> {
         let (p, full) = self.writable(path)?;
         std::os::unix::fs::symlink(target, full)?;
+        Self::index_change(&mut self.index, &self.config, p);
         self.record(
             Some(p),
             None,
@@ -992,6 +1018,7 @@ impl Filesystem {
         let (p, src) = self.writable(old)?;
         let (q, dst) = self.writable(new)?;
         fs::hard_link(src, dst)?;
+        Self::index_change(&mut self.index, &self.config, q);
         self.record(
             Some(q),
             None,
@@ -1011,7 +1038,7 @@ impl Filesystem {
             return Err(errno(libc::ELOOP));
         }
         fs::set_permissions(full, fs::Permissions::from_mode(mode))?;
-        self.batch.track_links(&metadata);
+        self.track_change(&metadata);
         self.record(
             Some(p),
             None,
@@ -1020,13 +1047,20 @@ impl Filesystem {
         Ok(())
     }
 
-    pub fn chown(&self, path: &Path, uid: u32, gid: u32) -> io::Result<()> {
+    pub fn chown(&mut self, path: &Path, uid: u32, gid: u32) -> io::Result<()> {
         let (_, full) = self.writable(path)?;
         std::os::unix::fs::lchown(
-            full,
+            &full,
             (uid != u32::MAX).then_some(uid),
             (gid != u32::MAX).then_some(gid),
-        )
+        )?;
+        if let Some(index) = &mut self.index {
+            match full.symlink_metadata() {
+                Ok(metadata) => index.modified(&metadata),
+                Err(_) => self.index = None,
+            }
+        }
+        Ok(())
     }
 
     pub fn utimens(&self, path: &Path, times: [libc::timespec; 2]) -> io::Result<()> {
@@ -1040,4 +1074,21 @@ impl Filesystem {
         )?;
         Ok(())
     }
+}
+
+#[test]
+fn search_keeps_warm_index_across_checkouts_without_a_notifier() {
+    let mut f = crate::tests::fixture("ro,search_index=.");
+    let fs = &mut f.fs;
+    let dir = Path::new("/current");
+    let remote = Repository::open(&fs.config.remote).unwrap();
+    assert_eq!(fs.search(dir, 0, "original").unwrap(), br#"["file"]"#);
+    let tip = repository::fetch(&fs.repo, &fs.config).unwrap();
+    fs.integrate(tip).unwrap();
+    assert!(!fs.index.as_ref().unwrap().pending());
+    crate::tests::upstream(&remote, &[("file", None), ("new", Some(b"original"))]);
+    let tip = repository::fetch(&fs.repo, &fs.config).unwrap();
+    fs.integrate(tip).unwrap();
+    assert!(fs.index.as_ref().unwrap().pending());
+    assert_eq!(fs.search(dir, 0, "original").unwrap(), br#"["new"]"#);
 }

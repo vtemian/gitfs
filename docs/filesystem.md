@@ -1,58 +1,44 @@
 ---
-title: Filesystem
-description: Read a file at a particular commit, compare versions and recover a deleted file.
+title: Browse and restore Git snapshots
+linktitle: Files and snapshots
+description: Find an earlier version of a file by commit ID and restore a deleted file without rewriting Git history.
 ---
 
 ## Working files
 
-`current/` shows the checked-out branch, including edits that GitFS has yet to commit. Save, rename and delete files here. A read-only mount prevents all three operations.
+Edit the checked-out branch under `current/`. A file here may already have changed while the newest snapshot still shows the previous version. Use [sync status](synchronization.md#check-a-push) to check which changes are pending.
 
-GitFS hides `.git/`. It represents an empty directory with a hidden `.keep` file because Git tracks files. GitFS rejects writes to ignored paths and submodules.
+GitFS hides the checkout’s `.git/` directory and the `.keep` files it uses to preserve empty directories. Use `ro` if you only want to read the branch.
 
 ## Snapshots
 
-`history/` holds a read-only tree for each reachable commit in the checkout. The first directory is the date in the mounting machine's time zone. The next is the time and the first ten hexadecimal digits of the commit ID.
+Each reachable commit has a read-only tree under `history/DATE/TIME-ID/`. The clock uses the mounting machine’s time zone. The ID is the first ten characters of the Git commit hash. Use that suffix to find the same snapshot in another time zone, or distinguish two commits made in the same second.
 
-Two commits made in the same second have different IDs. Use the ID to find a particular snapshot, even if you mounted the branch in a different time zone. A [shallow clone](usage.md#shallow-clones-and-persistent-checkouts) only has the history it downloaded.
+A [shallow mount](mounts.md#shallow-clones-and-persistent-checkouts) can only show commits present in its checkout.
 
 ## Restore a deleted file
 
-Finish the [local example](usage.md#local-example) first. In `gitfs-demo/`, mount the notebook again. Record the ID of the commit that added `plan.txt`.
+Run the [local example](mounts.md#local-example) in a fresh temporary directory. Leave the mount running. In the second terminal, save the ID of the commit that added `hello.txt`.
 
 ```sh
-gitfs "$PWD/origin.git" notes -o allow_root=false
-tree notes
-saved=$(git -C origin.git rev-parse main | cut -c1-10)
+saved=$(git -C "$work/remote.git" rev-parse main | cut -c1-10)
+cd "$work/mount"
+cat history/*/*-"$saved"/hello.txt
 ```
 
-Change the meeting place and compare the file with its earlier version. The two wildcards match the date and time. `diff` exits with status 1 when the files differ.
+You should see `hello`. Delete the example file from the working tree, sync the deletion, then restore the file from that snapshot.
 
 ```sh
-printf 'Meet at the lake\n' > notes/current/plan.txt
-gitfs sync --wait notes
-diff -u notes/history/*/*-"$saved"/plan.txt notes/current/plan.txt
+rm current/hello.txt
+gitfs sync --wait .
+cp history/*/*-"$saved"/hello.txt current/
+gitfs sync --wait .
+git -C "$work/remote.git" log -3 --oneline -- hello.txt
+cd "$work"
 ```
 
-```diff
--Meet at the bridge
-+Meet at the lake
-```
-
-Delete the file and let GitFS push the deletion. Then copy the original version back.
-
-```sh
-rm notes/current/plan.txt
-gitfs sync --wait notes
-cp notes/history/*/*-"$saved"/plan.txt notes/current/
-gitfs sync --wait notes
-git -C origin.git show main:plan.txt
-fusermount3 -u notes
-```
-
-The remote contains `Meet at the bridge` again. Restoring the file creates a new commit. The change of location and the deletion both remain in the history.
+The log shows the original addition, the deletion and the restoration, newest first. Other files stay at their current versions.
 
 ## Permissions and limits
 
-Git records file contents, executable bits and symbolic link targets. It does not preserve ownership, timestamps, hard-link relationships or extended attributes. GitFS accepts file modes `0644` and `0755`. Special device nodes are unsupported.
-
-An absolute symbolic link can lead outside the mount, even in a snapshot. Only mount repositories you trust. To share files with other users on the same machine, review [FUSE permissions](arguments.md#fuse-and-logging) first.
+Git stores contents, executable bits and symlink targets. Ownership, timestamps and hard-link relationships can change across checkouts. Absolute symlinks can lead outside the mount. Review [mount permissions](mounts.md#permissions-and-limits) before sharing a folder.

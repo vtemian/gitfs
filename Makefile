@@ -6,6 +6,13 @@ CARGO_TARGET_DIR ?= target
 all:
 	$(CARGO) build --release --locked
 
+.PHONY: macos-app macos-app-unsigned
+macos-app:
+	CARGO="$(CARGO)" CARGO_TARGET_DIR="$(CARGO_TARGET_DIR)" ./script/build-macos
+
+macos-app-unsigned:
+	CARGO="$(CARGO)" CARGO_TARGET_DIR="$(CARGO_TARGET_DIR)" ./script/build-macos --unsigned
+
 install: all
 	install -d "$(DESTDIR)$(PREFIX)/bin"
 	install -m 0755 "$(CARGO_TARGET_DIR)/release/gitfs" "$(DESTDIR)$(PREFIX)/bin/gitfs"
@@ -28,8 +35,17 @@ test-github-bastion:
 	./script/test-github-bastion
 
 test-protocol:
-	@test "$$(uname -s)" = Darwin || { echo "This test requires macFUSE 2.9 on macOS"; exit 1; }
-	$(CARGO) test --locked --bin gitfs -- --ignored --exact fuse::protocol::native_debug_merge --nocapture
+	@test "$$(uname -s)" = Darwin || { echo "This test requires macOS 26+ and Xcode 26+"; exit 1; }
+	mkdir -p "$(CARGO_TARGET_DIR)"
+	xcrun swiftc -sdk "$$(xcrun --sdk macosx --show-sdk-path)" -target "$$(uname -m)-apple-macos26.0" \
+	    -parse-as-library -application-extension -warnings-as-errors \
+	    $(filter-out macos/Extension/FileSystem.swift,$(wildcard macos/Extension/*.swift)) \
+	    macos/Tests/Client.swift -o "$(CARGO_TARGET_DIR)/test-fskit"
+	$(CARGO) build --locked --bin gitfs
+	GITFS_SWIFT_TEST="$(abspath $(CARGO_TARGET_DIR))/test-fskit" \
+	    GITFS_TEST_CLI="$(abspath $(CARGO_TARGET_DIR))/debug/gitfs" \
+	    $(CARGO) test --locked --bin gitfs -- --ignored --exact --nocapture \
+	    fskit::channel::tests::swift_client search::macos::tests::search_cli
 
 DOCKER_CONTEXT_TAR := target/gitfs-test.tar
 DOCKER_BUILD := docker build -f Dockerfile.test -t gitfs-test -

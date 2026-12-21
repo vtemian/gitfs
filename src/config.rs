@@ -16,7 +16,7 @@ use nix::{
     version,
     disable_version_flag = true,
     about,
-    after_help = "Mounted branches:\n  gitfs status [MOUNT]\n  gitfs sync [--wait] [MOUNT]\n  gitfs search DIRECTORY <QUERY|--stdin> (Linux)\n\nExample: gitfs /srv/data.git /mnt/data -o branch=main,foreground=true\nSee docs/arguments.md for mount options."
+    after_help = "Mounted branches:\n  gitfs status [MOUNT]\n  gitfs sync [--wait] [MOUNT]\n  gitfs search DIRECTORY <QUERY|--stdin>\n\nExample: gitfs /srv/data.git /mnt/data -o branch=main,foreground=true\nSee docs/arguments.md for mount options."
 )]
 pub struct Cli {
     #[arg(short='v', long, action=ArgAction::Version)]
@@ -48,6 +48,7 @@ pub struct Config {
     pub current: String,
     pub singlethread: bool,
     pub search_index: Option<PathBuf>,
+    pub search_ioctl: bool,
     pub history: String,
     pub credentials: Credentials,
     pub uid: u32,
@@ -122,6 +123,7 @@ impl Cli {
             current: "current".into(),
             singlethread: false,
             search_index: None,
+            search_ioctl: false,
             history: "history".into(),
             credentials: Credentials::default(),
             uid: uid.as_raw(),
@@ -149,6 +151,7 @@ impl Cli {
             merge: Duration::from_secs(5),
             min_idle: 10,
         };
+        let mut search_ioctl = None;
         for item in self.options.iter().flat_map(|s| s.split(',')) {
             // mount.fuse supplies rw (or ro) and often appends dev,suid.
             // Keep libfuse's safer nodev,nosuid defaults even for those hints.
@@ -183,8 +186,15 @@ impl Cli {
                     opts.cache_dir = Some(std::path::absolute(value)?);
                 }
                 "repo_path" => opts.repo = Some(std::path::absolute(value)?),
+                "search_transport" => {
+                    ensure!(cfg!(target_os = "linux"), "search_transport requires Linux");
+                    search_ioctl = Some(match value {
+                        "xattr" => false,
+                        "ioctl" => true,
+                        _ => bail!("search_transport must be xattr or ioctl"),
+                    });
+                }
                 "search_index" => {
-                    ensure!(cfg!(target_os = "linux"), "search_index requires Linux");
                     ensure!(
                         value == "." || value.split('/').all(directory_name),
                         "search_index must be a relative directory under current or ."
@@ -262,12 +272,15 @@ impl Cli {
                 _ => bail!("unknown mount option {key}"),
             }
         }
-        // Interpret ro/rw in their final order, independent of option placement.
+        // Resolve the default after the last ro/rw flag, including mount.fuse hints.
+        let writable_index =
+            cfg!(target_os = "linux") && opts.search_index.is_some() && !opts.read_only();
+        opts.search_ioctl = search_ioctl.unwrap_or(writable_index);
+        ensure!(
+            !opts.search_ioctl || writable_index,
+            "search_transport=ioctl requires search_index on a writable Linux mount"
+        );
         if let Some(dir) = &opts.search_index {
-            ensure!(
-                opts.read_only(),
-                "search_index requires a read-only mount (ro)"
-            );
             ensure!(
                 opts.current != "/" || !dir.starts_with(&opts.history),
                 "search_index cannot target history"
@@ -320,6 +333,11 @@ impl Cli {
 }
 
 impl Config {
+    #[cfg(target_os = "linux")]
+    pub fn search_xattrs(&self) -> bool {
+        self.search_index.is_some() && !self.search_ioctl
+    }
+
     pub fn read_only(&self) -> bool {
         self.mount_flags
             .iter()
@@ -338,6 +356,7 @@ impl Config {
     }
 
     // Only raise the one-second ceiling after negotiating checkout invalidation.
+    #[cfg(any(test, target_os = "linux"))]
     pub fn initial_attribute_timeout(&self) -> Duration {
         self.attribute_timeout().min(Duration::from_secs(1))
     }
@@ -409,11 +428,44 @@ mod tests {
     }
 
     #[test]
-    fn search_index_is_explicit_and_scoped_to_the_read_only_tree() {
+    fn search_transport_follows_the_final_mount_mode() {
+        let linux = cfg!(target_os = "linux");
+        assert!(!config("rw").unwrap().search_ioctl);
+        assert_eq!(config("search_index=.").unwrap().search_ioctl, linux);
+        assert_eq!(config("ro,search_index=.,rw").unwrap().search_ioctl, linux);
+        assert!(!config("rw,search_index=.,ro").unwrap().search_ioctl);
+        assert!(config("search_transport=ioctl").is_err());
+        assert!(config("search_index=.,ro,search_transport=ioctl").is_err());
+        assert!(config("search_index=.,search_transport=other").is_err());
+        assert_eq!(
+            config("search_transport=ioctl,search_index=.,rw").is_ok(),
+            linux
+        );
+        assert_eq!(
+            config("search_transport=xattr,search_index=.").is_ok(),
+            linux
+        );
+        #[cfg(target_os = "linux")]
+        {
+            assert!(!config("rw").unwrap().search_xattrs());
+            assert!(!config("search_index=.").unwrap().search_xattrs());
+            assert!(config("search_index=.,ro").unwrap().search_xattrs());
+            assert!(
+                config("search_transport=ioctl,search_index=.,search_transport=xattr")
+                    .unwrap()
+                    .search_xattrs()
+            );
+        }
+    }
+
+    #[test]
+    fn search_index_is_explicit_and_scoped_to_the_current_tree() {
         assert!(config("ro").unwrap().search_index.is_none());
+        assert!(config("rw").unwrap().search_index.is_none());
+        assert!(config("search_index=.").is_ok());
+        assert!(config("ro,search_index=notes,rw").is_ok());
         for opts in [
-            "search_index=.",
-            "ro,search_index=notes,rw",
+            "current_path=/,search_index=history",
             "ro,search_index=../private",
             "ro,search_index=a/.git",
             "ro,search_index=/etc",
@@ -422,10 +474,7 @@ mod tests {
         ] {
             assert!(config(opts).is_err(), "{opts}");
         }
-        assert_eq!(
-            config("rw,search_index=notes/day,ro").is_ok(),
-            cfg!(target_os = "linux")
-        );
+        assert!(config("rw,search_index=notes/day,ro").is_ok());
     }
 
     #[test]

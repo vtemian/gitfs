@@ -1,0 +1,5 @@
+run,mount,transport,write,getxattr,security_capability,search_xattr,search_ioctl,libfuse_security_capability
+xattr,plain,off,2604,1,1,0,0,1
+xattr,indexed,xattr,2604,6218,5187,1031,0,0
+ioctl,plain,off,2604,1,1,0,0,1
+ioctl,indexed,ioctl,2604,1,0,1,1031,0

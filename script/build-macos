@@ -1,0 +1,53 @@
+#!/bin/bash
+# Compile the Rust helper outside the app sandbox, then embed it before
+# Xcode signs the containing application.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+case "${1:-}" in
+    --unsigned) signing=(CODE_SIGNING_ALLOWED=NO) ;;
+    "") signing=("DEVELOPMENT_TEAM=${DEVELOPMENT_TEAM:?Set DEVELOPMENT_TEAM to your Apple Developer team ID}" -allowProvisioningUpdates) ;;
+    *) echo "usage: $0 [--unsigned]" >&2; exit 2 ;;
+esac
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+mkdir -p "$CARGO_TARGET_DIR"
+output=$(cd "$CARGO_TARGET_DIR" && pwd)
+version=$(awk -F '"' '/^version = /{print $2; exit}' Cargo.toml)
+arch=$(uname -m)
+
+export LIBGIT2_NO_PKG_CONFIG=1 OPENSSL_STATIC=1
+export OPENSSL_DIR="${OPENSSL_DIR:-$(brew --prefix openssl@3)}"
+export CARGO_PROFILE_RELEASE_STRIP=none
+"${CARGO:-cargo}" build --release --locked
+cli="$output/release/gitfs"
+
+xcodegen generate --no-env --spec macos/project.yml
+xcodebuild -project macos/GitFS.xcodeproj -scheme GitFS -configuration Release \
+    -destination 'generic/platform=macOS' -derivedDataPath "$output/macos" \
+    "ARCHS=$arch" ONLY_ACTIVE_ARCH=NO "GITFS_CLI=$cli" "MARKETING_VERSION=$version" \
+    "${signing[@]}" build
+
+app="$output/macos/Build/Products/Release/GitFS.app"
+module="$app/Contents/Extensions/GitFSModule.appex/Contents"
+extension="$module/MacOS/GitFSModule"
+for binary in "$app/Contents/Helpers/gitfs" "$app/Contents/MacOS/GitFS" "$extension"; do
+    test -x "$binary"
+    dependencies=$(otool -L "$binary")
+    # The old adapter used dlopen, which leaves no entry in otool -L.
+    if grep -Eq '^[[:space:]]+(/opt/|/usr/local/|.*libfuse)' <<< "$dependencies" ||
+        LC_ALL=C grep -aiEq 'lib(osx)?fuse[0-9.]*\.dylib' "$binary"; then
+        echo "Unexpected external filesystem or package dependency in $binary" >&2
+        exit 1
+    fi
+    if [[ "$binary" = "$extension" ]] && ! grep -Fq '/System/Library/Frameworks/FSKit.framework/' <<< "$dependencies"; then
+        echo "GitFSModule must link to the system FSKit framework" >&2
+        exit 1
+    fi
+done
+test "$(plutil -extract EXAppExtensionAttributes.FSShortName raw "$module/Info.plist")" = gitfs
+test "$("$app/Contents/Helpers/gitfs" --version)" = "gitfs $version"
+if [[ "${1:-}" != --unsigned ]]; then
+    codesign --verify --deep --strict --verbose=2 "$app"
+    test -f "$module/embedded.provisionprofile"
+fi
+echo "$app"

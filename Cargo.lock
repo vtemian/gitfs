@@ -413,6 +413,7 @@ name = "gitfs"
 version = "2.5.0"
 dependencies = [
  "anyhow",
+ "base64",
  "chrono",
  "clap",
  "git2",
@@ -422,6 +423,7 @@ dependencies = [
  "log",
  "nix",
  "reqwest",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",

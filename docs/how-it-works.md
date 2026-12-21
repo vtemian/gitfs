@@ -1,14 +1,15 @@
 ---
 title: How GitFS works
-description: How GitFS serves two views of a branch, collects edits and merges incoming changes.
+description: See when an edit becomes a commit, how remote changes reach the mount and what happens when two edits conflict.
 ---
 
-A mount has one private Git checkout. `current/` reads and writes its working files. `history/` reads Git objects directly, so opening an old file leaves the working tree alone.
+Saving `current/memory.md` changes the file immediately. A commit appears in `history/` once GitFS records the edit locally. The push to GitHub can finish later.
+
+## From save to push
 
 ```text
 Application
-    │
-    └── FUSE mount
+    └── FUSE or FSKit mount
         ├── current/ ─── working tree
         └── history/ ─── commits, trees and blobs
 
@@ -22,34 +23,61 @@ Private checkout                      Remote
         └──────────── origin/main ◄──────┘
 ```
 
-## Request handling
+1. Your editor **writes** to a local checkout through `current/`. When it closes the file, GitFS records which path changed.
+2. GitFS waits until every writer on the mount has closed and five seconds have passed since the last change. It groups those edits into **one commit**. If the file tree is unchanged, it skips the commit.
+3. GitFS checks the remote for new commits, incorporates them and **pushes the result**. If the network is down, local commits stay in the checkout while GitFS retries.
 
-When an editor opens `current/plan.txt`, the kernel sends a request through FUSE. [The FUSE adapter](../src/fuse.rs) passes the path to the [filesystem](../src/fs.rs). GitFS checks the parent directories, permissions and ignore rules before writing. It records the affected paths while the editor works.
-
-A save can involve several writes, a rename and a deletion. GitFS waits until every writable handle is closed and the quiet period has passed. It commits the resulting tree once. If the tree matches the last commit, there is nothing to push.
+To check what reached GitHub, close any files open for writing and run [`gitfs sync --wait memory`](mounts.md#checking-and-requesting-sync). It skips the five-second delay and waits for a fresh sync.
 
 ## Snapshots
 
-[The history walker](../src/history.rs) starts at `HEAD`. It groups reachable commits by local date and names each snapshot with the time and a short commit ID. When the branch advances, GitFS walks the new history without revisiting the previous ancestry.
+`history/` lists the commits reachable from your local branch. Open a snapshot to see the entire tree at that commit, including files you later deleted.
 
-Opening `plan.txt` in a snapshot resolves the path in that commit's tree. GitFS keeps a bounded cache of these lookups. For a Git LFS pointer, it checks the size and SHA-256 of the payload before returning the bytes.
+```
+history/
+└── 2026-01-15/
+    └── 12-33-26-b6758e0c38/
+        └── memory.md
+```
+
+The date and time use the mounting machine’s time zone. In this example the commit ID starts with `b6758e0c38`. Snapshots are read-only. To restore a file, copy it back into `current/`.
 
 ## Synchronization
 
-The [sync worker](../src/worker.rs) schedules a fetch on a separate Git handle. While a fetch is running, editors can write files and GitFS can make local commits. Fetch and push take turns because both update the remote-tracking branch.
+GitFS checks the remote every 30 seconds while the mount is active and every 30 minutes when idle. You can [change these intervals](arguments.md#synchronization-and-identity).
 
-Before changing the working tree, the worker checks again for writers and pending edits. This is why `gitfs status` can report an incoming commit before its files appear.
+GitFS can fetch while your editor has a file open for writing. It waits for all writers to close and pending edits to settle before updating the checkout. That’s why `gitfs status` can show an incoming commit before the files change in `current/`.
 
-- If only the remote advanced, GitFS moves the local branch to that commit.
-- If only the local branch advanced, GitFS pushes it.
-- If both advanced, GitFS [merges the trees](../src/repository.rs) and records both parents. On a conflict, the local version wins. See [two writers](synchronization.md#two-writers).
+If only the remote changed, GitFS advances the local branch to match. If both sides changed, GitFS merges their work. It never force-pushes.
 
-If the remote rejects the push, GitFS fetches again before retrying. On unmount it makes one last attempt. A failed final sync leaves the checkout on disk for [recovery](synchronization.md#after-a-failed-unmount).
+### Conflicting edits
+
+When Git cannot merge two edits to a file, **GitFS keeps the entire local version of that file**. A local deletion wins too. The warning lists both commit IDs. Both parent snapshots stay available in `history/` so you can recover the other version.
+
+### Unmounting
+
+GitFS attempts a final sync on shutdown. If it fails, GitFS retains the checkout and reports its path. [Recover pending changes](mounts.md#shutdown-and-recovery) before mounting it again.
+
+## Request handling
+
+Linux sends requests through [FUSE 3](../src/fuse.rs). On macOS, the CLI invokes `mount -F -t gitfs` with a private session directory. The [FSKit extension](../macos/Extension/FileSystem.swift) reads the one-time connection details and sends file operations to the [Rust process](../src/fskit.rs) over loopback. Git credentials and the checkout stay with the CLI.
+
+On both platforms, the [filesystem](../src/fs.rs) routes paths to the local checkout or the [snapshot reader](../src/history.rs). It hides Git metadata, applies ignore rules and represents each empty directory with a hidden `.keep` file.
+
+The [sync worker](../src/worker.rs) controls commits, checkout and push. A separate worker fetches changes so local commits can continue during a slow download. Fetch and push run one at a time because both update the remote-tracking reference.
+
+The [local control socket](../src/control.rs) lets the mounting user request status or trigger a sync. Reading status uses the last known state and makes no network request.
 
 ## Checkout and cache invalidation
 
-On Linux, GitFS tells the kernel which paths changed during checkout. This includes parent directories, file data and affected history dates. With FUSE entry expiry (protocol 7.38 or newer), the next lookup also rechecks changed names. Negative lookups are never cached.
+On Linux, GitFS tells the kernel which paths changed during checkout, including parent directories and affected history dates. If it cannot expire a name, sync waits out the [metadata timeout](arguments.md#kernel-cache-behavior). A directory scan already in progress keeps its list of names. Start a new scan after sync to see additions and deletions.
 
-An open directory scan keeps its original list of names. Start a new scan to see added or removed files. On supported read-only mounts the kernel can skip repeated open requests, so a missing LFS object may produce an error on the first read.
+## Indexed search
 
-If a name cannot be expired, the worker waits out the metadata timeout before reporting success. If file pages cannot be invalidated, GitFS disables page reuse or stops the mount when the kernel is skipping open requests. See [kernel cache behavior](arguments.md#kernel-cache-behavior) for defaults.
+Both platforms use the same [Rust index](../src/search.rs) for [agent search](arguments.md#agent-search) on writable and read-only mounts. GitFS builds it on the first query and caches up to four answers. Writes, checkout and search share a lock.
+
+GitFS tracks writes by file identity so an edit through a hard link updates every indexed name. It tracks creates, deletes and both sides of a rename by path. Git checkouts supply the changed paths from the tree diff. The next query combines repeated edits and updates the search data for the affected files. On macOS, GitFS also checks directory entries after name changes to resolve differences in case or Unicode spelling.
+
+On Linux, writable mounts use a directory ioctl by default. This lets the kernel stop forwarding repeated `security.capability` requests after the first unsupported attribute read. Read-only mounts and writable mounts with [`search_transport=xattr`](arguments.md#agent-search) serve queries through a directory extended attribute.
+
+macOS uses the private control socket and checks the caller’s user ID. The Swift extension holds no copy of the index.

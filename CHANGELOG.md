@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Enable [indexed search](docs/arguments.md#agent-search) on macOS and on writable Linux mounts. The shared Rust index updates incrementally after local edits and Git checkouts. Both platforms support `gitfs search --stdin`.
+- Use `ioctl` by default for indexed search on writable Linux mounts. Set `search_transport=xattr` for older clients or direct attribute reads. Read-only Linux mounts continue to use `xattr`.
+- **Breaking change on macOS.** Use the [GitFS.app FSKit extension](docs/usage.md#macos) on macOS 26 or later. The standalone Rust executable needs the enabled extension. Remove positive `metadata_timeout` values and `allow_other` from macOS mount options.
+- Fix intermittent Linux shutdown aborts when libfuse cancels a blocked read during unmount.
+
 ## 2.5.0 - 2026-12-18
 
 - Cache file attributes for one second by default on supported writable Linux mounts. Cache existing names when the kernel supports entry expiry. Use `metadata_timeout=0` to opt out. The macOS default stays at zero.
@@ -32,19 +37,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## 2.3.0 - 2026-12-17
 
 - Invalidate Linux kernel caches for changed checkout paths and their parents before sync completes. Cache attributes for one second by default on Linux read-only mounts and revalidate names on every lookup.
-- Support [shallow clones and reusable checkouts](docs/usage.md#shallow-clones-and-persistent-checkouts) with `depth`, `cache` and `cache_dir`. Keep full history and temporary storage by default.
+- Support [shallow clones and reusable checkouts](docs/mounts.md#shallow-clones-and-persistent-checkouts) with `depth`, `cache` and `cache_dir`. Keep full history and temporary storage by default.
 - Display the checkout path, history mode and outstanding sync error in `gitfs status`. Report the failed operation, a safe troubleshooting hint and the retry delay in `gitfs sync --wait`.
 
 ## 2.2.0 - 2026-12-16
 
 - Fetch incoming commits while files are open for writing. The checkout waits for writers to close. Local commits can proceed during a slow fetch.
-- Add [`gitfs status` and `gitfs sync`](docs/usage.md#checking-and-requesting-sync). Inspect pending paths, writers, incoming commits and retries. Use `gitfs sync --wait` to confirm synchronization.
+- Add [`gitfs status` and `gitfs sync`](docs/mounts.md#checking-and-requesting-sync). Inspect pending paths, writers, incoming commits and retries. Use `gitfs sync --wait` to confirm synchronization.
 - Release checkout reservations promptly after a failed clone, even if a child process inherited the directory descriptor.
 - Include a [Linux FUSE benchmark](BENCHMARKS.md#background-fetching-during-writes) that measures detection and checkout visibility separately.
 
 ## 2.1.0 - 2026-12-16
 
-- Add [Git LFS support](docs/usage.md#git-lfs) in `current/` and `history/`. Fetch missing objects on demand and verify their size and SHA-256 before serving them.
+- Add [Git LFS support](docs/mounts.md#git-lfs) in `current/` and `history/`. Fetch missing objects on demand and verify their size and SHA-256 before serving them.
 - Store files tracked by `filter=lfs` as pointers and upload the objects before pushing Git commits. Retry failed transfers.
 - Configure automatic transfers and a size threshold with [mount options](docs/arguments.md#git-lfs). The default 10 MiB write limit still applies. Raise `max_size` to write larger files.
 
@@ -63,7 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## 2.0.0 - 2026-12-15
 
 - **BREAKING** The native Rust executable replaces the Python package. Python imports and virtual environment entry points are no longer available.
-- **BREAKING** Linux release binaries require FUSE 3 and OpenSSL 3. macOS requires macFUSE and the release binaries include OpenSSL.
+- **BREAKING** Linux release binaries require FUSE 3 and OpenSSL 3. The macOS archives for this release bundled OpenSSL and required a separate FUSE runtime.
 - Preserved the gitfs CLI, writable current tree, read-only snapshots and local conflict preference.
 - Explicit checkouts persist and can be reopened after a clean shutdown. Failed final syncs retain local work.
 - Invalid options are rejected. Directory removal requires an empty directory apart from its placeholder.

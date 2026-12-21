@@ -309,7 +309,12 @@ impl Batch {
         msg
     }
 
-    pub fn commit(&mut self, repo: &Repository, cfg: &Config) -> Result<()> {
+    pub fn commit(
+        &mut self,
+        repo: &Repository,
+        cfg: &Config,
+        mut replaced: impl FnMut(&Path),
+    ) -> Result<()> {
         if self.is_empty() {
             return Ok(());
         }
@@ -349,7 +354,9 @@ impl Batch {
                 }),
             )?;
             for path in candidates {
-                crate::lfs::clean(repo, &index, &path, cfg.lfs.threshold)?;
+                if crate::lfs::clean(repo, &index, &path, cfg.lfs.threshold)? {
+                    replaced(&path);
+                }
             }
         }
         // Include tracked aliases of changed inodes, even after an unlink.
@@ -538,7 +545,7 @@ mod tests {
                 let mut batch = Batch::default();
                 std::fs::write(path.join("file"), b"local").unwrap();
                 batch.change(Some(Path::new("file")), None, "local".into());
-                batch.commit(&repo, &cfg).unwrap();
+                batch.commit(&repo, &cfg, |_| {}).unwrap();
             }
             drop(repo);
             assert_eq!(checkout.clean().is_ok(), case == "clean");

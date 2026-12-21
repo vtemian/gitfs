@@ -1,3 +1,7 @@
-# Keep Cloudflare email obfuscation from rewriting SSH URLs in shell examples.
-/docs/usage/
+# Keep Cloudflare email obfuscation from rewriting SSH URLs in examples.
+/
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
+/docs/*
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
+/guides/*
   Cache-Control: public, max-age=0, must-revalidate, no-transform

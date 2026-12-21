@@ -1,0 +1,5 @@
+build,mount,create,open,write,rename,getxattr,capability_libfuse,capability_direct,search
+before,plain,21,2583,2604,21,1,1,0,0
+before,indexed,21,2583,2604,21,6218,5187,0,1031
+after,plain,21,2583,2604,21,1,1,0,0
+after,indexed,21,2583,2604,21,1031,0,5187,1031

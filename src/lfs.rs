@@ -310,7 +310,8 @@ fn replace(tmp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
 
 // Cache bytes durably before substituting the Git pointer. A failed transfer
 // leaves a recoverable local commit and the worker retries before Git push.
-pub fn clean(repo: &Repository, index: &git2::Index, path: &Path, threshold: u64) -> Result<()> {
+// Report the replacement immediately, even if a later commit step fails.
+pub fn clean(repo: &Repository, index: &git2::Index, path: &Path, threshold: u64) -> Result<bool> {
     // Enumeration includes deleted entries. Do not follow a replacement
     // symlink through an ancestor of an old index path.
     let mut full = repo.workdir().context("missing checkout")?.to_owned();
@@ -320,8 +321,8 @@ pub fn clean(repo: &Repository, index: &git2::Index, path: &Path, threshold: u64
         match full.symlink_metadata() {
             Ok(m) if parts.peek().is_none() => break m,
             Ok(m) if m.is_dir() => (),
-            Ok(_) => return Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Ok(_) => return Ok(false),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e.into()),
         }
     };
@@ -332,7 +333,7 @@ pub fn clean(repo: &Repository, index: &git2::Index, path: &Path, threshold: u64
         || path.ends_with(".lfsconfig")
         || path.ends_with(".gitignore")
     {
-        return Ok(());
+        return Ok(false);
     }
     let tracked =
         repo.get_attr_bytes(path, "filter", git2::AttrCheckFlags::FILE_THEN_INDEX)? == Some(b"lfs");
@@ -340,17 +341,17 @@ pub fn clean(repo: &Repository, index: &git2::Index, path: &Path, threshold: u64
         // Preserve threshold-selected LFS files across truncation and
         // read/write opens on a mount using a different threshold.
         let Some(old) = index.get_path(path, 0) else {
-            return Ok(());
+            return Ok(false);
         };
         if !Pointer::candidate(old.file_size.into())
             || Pointer::parse(repo.find_blob(old.id)?.content()).is_none()
         {
-            return Ok(());
+            return Ok(false);
         }
     }
     let file = open_regular(&full)?;
     if Pointer::read(&file, meta.len())?.is_some() {
-        return Ok(());
+        return Ok(false);
     }
     let mut tmp = tempfile::NamedTempFile::new_in(repo.path())?;
     let pointer = digest(&file, &mut tmp)?;
@@ -362,7 +363,7 @@ pub fn clean(repo: &Repository, index: &git2::Index, path: &Path, threshold: u64
     let mut text = tempfile::NamedTempFile::new_in(repo.path())?;
     text.write_all(pointer.encode().as_bytes())?;
     replace(text, &full)?;
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

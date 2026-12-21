@@ -394,6 +394,7 @@ fn main() {
         matches!(
             s.as_str(),
             "index"
+                | "writable-index"
                 | "resident"
                 | "dispatch"
                 | "paired-index"
@@ -729,6 +730,9 @@ fn search(root: &Path, args: &[String]) {
     git(&seed, &["add", "memory/archive", "memory/archive.tsv"]);
     git(&seed, &["commit", "-qm", "Archive 1000 case notes"]);
     let (variants, rounds) = match args {
+        [cmd, binary] if cmd == "writable-index" => {
+            return index::writable::run(root, binary, &expected)
+        }
         [cmd, before, after, helper] if matches!(cmd.as_str(), "resident" | "dispatch") => {
             return index::profile(root, before, after, helper, &expected, cmd == "dispatch")
         }

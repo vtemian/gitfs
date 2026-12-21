@@ -1,0 +1,73 @@
+.journal, .post { width: min(100%, 64rem); margin: clamp(2.5rem, 7vw, 5rem) auto 5rem }
+.journal h1, .story h2, .post h1 {
+  margin: 0; letter-spacing: -.045em; line-height: 1.12; font-weight: 600; text-wrap: balance;
+}
+.journal h1 { font-size: clamp(2.6rem, 6vw, 4.25rem) }
+.journal em { position: relative; font-style: normal }
+.journal em svg { position: absolute; width: 100%; left: 0; bottom: -.06em; stroke: #ff6c60; stroke-width: 2 }
+.journal p { color: #b7bab6; max-width: 37rem; margin: .75rem 0 0; text-wrap: pretty }
+.journal > p { font-size: 1.1rem; margin: 1.25rem 0 2.8rem }
+.journal > p a { color: var(--green); white-space: nowrap }
+.story { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 1rem; border-top: 1px solid var(--line); padding-block: 2rem }
+.story:first-of-type { border: 0; padding-top: 0 }
+.story h2 { margin-top: .6rem; font-size: clamp(1.45rem, 3vw, 1.9rem); letter-spacing: -.03em }
+.story > svg { width: 1.7rem; margin-right: .4rem; color: var(--green) }
+.byline, .post-date { color: var(--muted); font-size: .9rem; display: flex; align-items: center; gap: .6rem }
+.byline { color: var(--green); font: .83rem/1.5 var(--mono) }
+.byline span, .post-date span { color: #7e867f }
+.featured { grid-template-columns: 1fr 46%; gap: 5%; padding-bottom: 3rem }
+.featured h2 { font-size: clamp(1.85rem, 4vw, 2.6rem) }
+.paper { position: relative; isolation: isolate; display: grid; place-items: center; min-height: 17rem; border-radius: 1rem; background: radial-gradient(ellipse at 98% 0, #315c4d, transparent 70%), #152b1d }
+.patch { font: clamp(.78rem, 1.35vw, .96rem)/1.8 var(--mono); background: #141717; padding: 0 0 1.2em; box-shadow: 0 12px 26px #0005; border: 1px solid #fff2; border-radius: .65rem; width: 81% }
+.patch > * { display: block; padding: .12em 1em; text-decoration: none }
+.patch code { display: flex; align-items: center; gap: .45em; color: #dddfdc; padding-block: .85em }
+.patch del { color: #ffb0ac; background: #422829 }
+.patch ins { color: #a4eeb9; background: #1d3828 }
+@media (prefers-reduced-motion: no-preference) {
+  .patch, .story > svg { transition: transform .2s ease-out }
+  .story:hover .patch { transform: translateY(-4px) rotate(-1deg) }
+  .story:hover > svg { transform: translateX(4px) }
+}
+.post { display: grid; grid-template-columns: minmax(0, 44rem) 1fr; gap: 8% }
+.post article { font-size: 1.065rem; line-height: 1.75 }
+.post h1 { font-size: clamp(2.1rem, 5vw, 3.4rem); margin: 1.15rem 0 }
+.post-date { padding-bottom: 1.6rem; margin: 0 0 2rem; border-bottom: 1px solid var(--line) }
+.post article > nav { border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1.5rem }
+.post table { font-size: .93rem; display: table; width: 100%; font-variant-numeric: tabular-nums }
+.post :is(th,td) { min-width: 0; border-width: 0 0 1px; line-height: 1.5; padding: .8rem .5rem; overflow-wrap: normal }
+.post th { color: var(--text) }
+.post tr > :first-child { padding-left: 0 }
+.post tr > :last-child { padding-right: 0; color: var(--green) }
+.lookup { margin: 1.6rem 0; background: #141715; border: 1px solid var(--line); padding: 1.25rem; border-radius: .9rem }
+.lookup label { font-size: .92rem; color: var(--text); font-weight: 550 }
+.lookup input {
+  display: block; width: 100%; background: #0c0d0c; border: 1px solid #444a45;
+  padding: .65rem .8rem; font: 1rem var(--mono); color: var(--text); border-radius: .4rem; margin-block: .4rem .8rem;
+}
+.phrases { display: flex; flex-wrap: wrap; gap: .55rem }
+.phrases button {
+  padding: .45rem .7rem; font: .82rem var(--mono); cursor: pointer; color: inherit;
+  border: 1px solid #39423b; border-radius: 2rem; background: #1b221e;
+}
+.phrases button:hover { border-color: var(--green) }
+.lookup output { display: block; color: var(--green); margin-block: 1rem; font: .9rem/1.5 var(--mono) }
+.lookup dl { margin: 0; font-size: .95rem }
+.lookup dt { font: .82rem var(--mono); color: var(--muted); padding-block: .9rem .3rem; border-top: 1px solid var(--line) }
+.lookup dt.found { color: var(--green) }
+.lookup dd { margin: 0 0 .9rem }
+.lookup dd:last-child { margin: 0 }
+.lookup mark { background: #94df9c; color: #0c0d0c; border-radius: .12em }
+@media (max-width: 62rem) {
+  .post { display: block; max-width: 44rem }
+  .post aside { display: none }
+}
+@media (max-width: 47rem) {
+  .journal { max-width: 36rem }
+  .featured { grid-template-columns: 1fr; gap: 1.5rem; padding-bottom: 2rem }
+  .paper { min-height: 13rem; grid-row: 1 }
+  .patch { width: min(90%, 22rem) }
+  .post article { font-size: 1rem }
+  .post table { font-size: .82rem }
+  .post :is(th,td) { padding: .6rem .3rem; overflow-wrap: anywhere }
+  .post-date { flex-wrap: wrap; font-size: .83rem }
+}

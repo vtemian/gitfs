@@ -2,6 +2,7 @@
 
 import csv
 import json
+import re
 import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
@@ -10,15 +11,21 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree
 
-ORIGIN = "https://gitfs.md"
-
 
 class Page(HTMLParser):
     def __init__(self, path):
         super().__init__()
-        self.canonical = None
         self.ids = set()
         self.links = []
+        self.anchors = []
+        self.canonicals = []
+        self.stylesheets = []
+        self.meta = {}
+        self.title = ""
+        self.in_title = False
+        self.headings = 0
+        self.in_schema = False
+        self.schema = ""
         self.timings = {}
         self.trials = {}
         self.metric = None
@@ -26,8 +33,21 @@ class Page(HTMLParser):
         self.close()
 
     def handle_starttag(self, tag, attrs):
-        if tag == "link" and ("rel", "canonical") in attrs:
-            self.canonical = dict(attrs).get("href")
+        data = dict(attrs)
+        if tag == "script":
+            self.in_schema = data.get("type") == "application/ld+json"
+        if tag == "title":
+            self.in_title = True
+        if tag == "h1":
+            self.headings += 1
+        if tag == "a" and "href" in data:
+            self.anchors.append(data["href"])
+        if tag == "link" and data.get("rel") == "canonical":
+            self.canonicals.append(data["href"])
+        if tag == "link" and data.get("rel") == "stylesheet":
+            self.stylesheets.append(urlsplit(data["href"]).path)
+        if tag == "meta":
+            self.meta[data.get("name") or data.get("property")] = data.get("content")
         for key, value in attrs:
             if key == "id":
                 self.ids.add(value)
@@ -39,12 +59,110 @@ class Page(HTMLParser):
                 self.trials[value] = [json.loads(dict(attrs)[f"data-{name}"]) for name in ("python", "rust")]
 
     def handle_data(self, data):
+        if self.in_schema:
+            self.schema += data
+        if self.in_title:
+            self.title += data
         if self.metric and data.strip():
             self.timings[self.metric].append(data.strip())
 
     def handle_endtag(self, tag):
+        if tag == "script":
+            self.in_schema = False
+        if tag == "title":
+            self.in_title = False
         if tag == "tr":
             self.metric = None
+
+
+def check_search(root, pages):
+    domain = "https://gitfs.md"
+    missing = Page(root / "404.html")
+    if (missing.meta.get("robots") != "noindex" or missing.canonicals
+            or not {"/", "/docs/", "/guides/", "/blog/"}.issubset(missing.anchors)):
+        raise ValueError("Missing or indexable error page")
+    if f"Sitemap: {domain}/sitemap.xml" not in (root / "robots.txt").read_text():
+        raise ValueError("Missing sitemap in robots.txt")
+    locations = [n.text for n in ElementTree.parse(root / "sitemap.xml").findall("{*}url/{*}loc")]
+    if sorted(locations) != sorted(domain + path for path in pages):
+        raise ValueError(f"Sitemap mismatch: {locations}")
+    feed = ElementTree.parse(root / "blog/index.xml")
+    articles = [domain + p for p in pages if p.startswith("/blog/") and p != "/blog/"]
+    if not articles or sorted(articles) != sorted(item.text for item in feed.findall("channel/item/link")):
+        raise ValueError("Blog feed must include every article once")
+    if "/blog/index.xml" not in pages["/blog/"].anchors:
+        raise ValueError("Missing RSS link in blog")
+    titles = set()
+    descriptions = set()
+    for path, page in pages.items():
+        if (page.meta.get("color-scheme") != "dark" or "/site.css" not in page.stylesheets
+                or page.meta.get("theme-color") != pages["/"].meta["theme-color"]):
+            raise ValueError(f"Missing shared dark theme on {path}")
+        if page.canonicals != [domain + path] or page.meta.get("og:url") != domain + path:
+            raise ValueError(f"Incorrect canonical URL on {path}")
+        if not page.title or page.title in titles or page.headings != 1:
+            raise ValueError(f"Check title and H1 on {path}")
+        titles.add(page.title)
+        description = page.meta.get("description")
+        if (not description or description in descriptions or page.meta.get("og:description") != description
+                or page.meta.get("og:title") != page.title):
+            raise ValueError(f"Check metadata on {path}")
+        descriptions.add(description)
+        if path.startswith("/blog/") and path != "/blog/":
+            post = json.loads(page.schema)
+            if (post["@type"] != "BlogPosting" or post["mainEntityOfPage"] != domain + path
+                    or post["headline"] + " · GitFS" != page.title
+                    or path not in pages["/blog/"].anchors or page.meta.get("og:type") != "article"):
+                raise ValueError(f"Missing blog entry or incorrect structured data on {path}")
+
+    # A sitemap entry is no substitute for an ordinary link from the site.
+    reached = {"/"}
+    pending = ["/"]
+    while pending:
+        path = pending.pop()
+        for href in pages[path].anchors:
+            target = urlsplit(urljoin(domain + path, href))
+            if target.hostname == "gitfs.md" and target.path in pages and target.path not in reached:
+                pending.append(target.path)
+                reached.add(target.path)
+    if missing := pages.keys() - reached:
+        raise ValueError(f"No link path from the homepage to {missing}")
+
+
+def check_memory_results(root, source):
+    data = root / "data/writable-ioctl"
+    search = (root / "blog/search-agent-memory-after-a-write/index.html").read_text()
+    fuse = (root / "blog/fuse-security-capability/index.html").read_text()
+
+    def rows(name):
+        path = data / f"{name}.csv"
+        if path.read_bytes() != (source / path.name).read_bytes():
+            raise ValueError(f"Stale blog download {path.name}")
+        with path.open() as stream:
+            return list(csv.DictReader(stream))
+
+    def require(article, value):
+        if value not in article:
+            raise ValueError(f"Missing measured result in blog: {value}")
+
+    ext4 = rows("ioctl-ext4")
+    for case in ("rewrite", "stdin", "single", "same10", "rename", "batch10", "batch100"):
+        first = [int(r["first_ns"]) for r in ext4 if r["case"] == case and int(r["round"])]
+        if len(first) != 80:
+            raise ValueError(f"Incomplete search results for {case}")
+        ns = median(first)
+        require(search, f"{ns / 1000:.2f} µs" if ns < 1e6 else f"{ns / 1e6:.2f} ms")
+
+    for name in ("ioctl-ext4", "pair-ext4", "pair-pin", "pair-tmpfs"):
+        samples = [int(r["on_ns"]) - int(r["off_ns"]) for r in rows(name)
+                   if int(r["round"]) and r["case"] in ("rewrite", "single", "stdin")]
+        delta = f"{median(samples) / 1000:.2f} µs".replace("-", "−")
+        require(search if name == "ioctl-ext4" else fuse, delta)
+
+    for row in rows("requests"):
+        if row["mount"] == "indexed":
+            for key in ("write", "security_capability", "search_xattr", "search_ioctl"):
+                require(fuse, f">{int(row[key]):,}</td>")
 
 
 def check_timings(home, source):
@@ -76,6 +194,44 @@ with TemporaryDirectory() as output:
     }
     if "/" not in pages or "/docs/" not in pages:
         raise ValueError("Missing home page or documentation")
+    check_search(root, pages)
+    template = "/templates/memory-md/"
+    for path in (template, "/guides/codex-memory/", "/guides/claude-code-memory/"):
+        if path not in pages["/guides/"].anchors or path not in pages["/docs/agent-memory/"].anchors:
+            raise ValueError(f"Missing guide link to {path}")
+    note = template + "memory.md"
+    if note not in pages[template].anchors:
+        raise ValueError("Missing memory.md template or download")
+    example = (root / note[1:]).read_text()
+    if example != (site / "static" / note[1:]).read_text() or example not in (site.parent / "docs/agent-memory.md").read_text():
+        raise ValueError("Download and walkthrough must use the same note")
+    mount_guide = "/guides/mount-git-repository/"
+    if mount_guide not in pages["/"].anchors or mount_guide not in pages["/guides/"].anchors:
+        raise ValueError("Missing mount guide in homepage or guide directory")
+    # Keep inbound links from the original manual, including bookmarks.
+    for chapter, fragments in {
+        "": "chapters",
+        "usage/": "sharing-notes",
+        "arguments/": "fuse-and-logging",
+        "how-it-works/": "checkout-and-cache-invalidation",
+        "examples/": "wordpress linux-kernel git-lfs search-a-shared-notebook",
+        "filesystem/": "working-files snapshots restore-a-deleted-file permissions-and-limits",
+        "synchronization/": "when-does-gitfs-push check-a-push two-writers when-the-remote-is-unavailable after-a-failed-unmount",
+    }.items():
+        path = "/docs/" + chapter
+        if missing := set(fragments.split()) - pages[path].ids:
+            raise ValueError(f"Missing legacy sections on {path}: {missing}")
+    guide = pages["/docs/usage/"]
+    for path in ("/", "/docs/", "/docs/usage/"):
+        if "/docs/agent-memory/" not in pages[path].anchors:
+            raise ValueError(f"Missing agent memory guide link on {path}")
+    for section in ("installation", "ubuntu", "linux", "macos", "build-from-source", "agent-memory"):
+        if section not in guide.ids:
+            raise ValueError(f"Missing installation guide section {section}")
+    readme = (site.parent / "README.md").read_text()
+    archives = re.findall(r"\((https://github.com/vtemian/gitfs/releases/download/[^)]+\.tar\.gz)\)", readme)
+    if not archives or not set(archives).issubset(guide.links):
+        raise ValueError("Installation guide is missing release downloads from the README")
     results = "/docs/benchmarks/"
     if results not in pages or results not in pages["/"].links:
         raise ValueError("Missing benchmark report or home page link")
@@ -83,16 +239,12 @@ with TemporaryDirectory() as output:
         source = site.parent / "benchmarks" / "writable" / data
         if data not in pages[results].links or (root / results[1:] / data).read_bytes() != source.read_bytes():
             raise ValueError(f"Missing or outdated benchmark download {data}")
-    sitemap = ElementTree.parse(root / "sitemap.xml")
-    if {loc.text for loc in sitemap.findall(".//{*}loc")} != {ORIGIN + path for path in pages}:
-        raise ValueError("Sitemap does not match the Pages site")
     check_timings(pages["/"], root / results[1:] / "python.csv")
+    check_memory_results(root, site.parent / "benchmarks/memory/results/writable-ioctl")
     for path, page in pages.items():
-        if page.canonical != ORIGIN + path:
-            raise ValueError(f"{path} has unexpected canonical URL {page.canonical}")
         for link in page.links:
-            target = urlsplit(urljoin(ORIGIN + path, link))
-            if target.hostname != urlsplit(ORIGIN).hostname:
+            target = urlsplit(urljoin("https://gitfs.md" + path, link))
+            if target.hostname != "gitfs.md":
                 continue
             if target.path in pages:
                 if target.fragment and target.fragment not in pages[target.path].ids:

@@ -1,6 +1,6 @@
 .trail {
   --row: 3.25rem;
-  display: grid; grid-template-columns: 3.5rem minmax(2rem, 1fr) minmax(0, 12.5rem);
+  display: grid; grid-template-columns: 4.25rem minmax(2rem, 1fr) minmax(0, 12.5rem);
   grid-template-rows: var(--row) auto var(--row); align-items: center; max-width: 20rem;
 }
 .trail .volume { grid-area: 1 / 1 / 4; display: grid; justify-items: center; gap: .22rem }
@@ -76,7 +76,7 @@
   justify-items: center; align-items: center; user-select: none;
 }
 .mount-icons > div { display: grid; justify-items: center; gap: .3rem; font: 500 .9rem/1.5 var(--mono) }
-.mount-icons svg { width: clamp(3.75rem, 15cqi, 5rem); filter: drop-shadow(0 3px 4px #07170980); pointer-events: none }
+.mount-icons :is(svg, img) { width: clamp(3.75rem, 15cqi, 5rem); height: auto; filter: drop-shadow(0 3px 4px #07170980); pointer-events: none }
 .mount-icons span { padding: .08rem .5rem; border-radius: .35rem; pointer-events: none }
 .mount-icons .route { width: 85%; margin-bottom: 1.8rem; stroke: #9fbfae; stroke-width: 2.5; filter: none }
 #mount:has(#repo:hover, .drop-target, #run:is(:hover, :focus-visible)) .route { stroke: var(--green) }
@@ -86,14 +86,14 @@
 #mount-folder.drop-target .cover, .mounting .cover { transform: scaleY(.78) scaleX(1.05) }
 #mount-folder.drop-target span { background: #245738 }
 .terminal {
-  --surface: #141618; position: relative; width: min(100%, 32rem); background: var(--surface); overflow: hidden;
+  --surface: #141618; position: relative; width: min(100%, 34rem); background: var(--surface); overflow: hidden;
   display: grid; grid-template-columns: minmax(0, 1fr);
 }
 .terminal .titlebar { background: #212325 }
 .terminal .titlebar::after { content: ''; width: 1.98rem }
 .commands { padding: 1.4rem 1.6rem 0; font-size: 1rem; line-height: 2 }
 .commands code { display: block; color: var(--text); padding-left: 2ch; text-indent: -2ch }
-.commands code::before { content: '$ '; color: #a4aaa9 }
+.commands code::before { content: '# '; color: #a4aaa9 }
 .commands b { color: var(--green); font-weight: inherit }
 .commands em { color: #ffa47a; font-style: normal }
 .commands span { position: relative; display: inline-block; white-space: nowrap; text-indent: 0 }
@@ -126,9 +126,10 @@
   @keyframes countdown { from { transform: scaleX(0) } }
   /* Keep the complete commands selectable and reserve their wrapped height. */
   .countdown .commands code:first-child span { --start: 0s; --type: .56s; --cursor: .8s }
-  .countdown .commands code + code { --start: .8s; --type: .98s; --cursor: 1.06s }
+  .countdown .commands code + code { --start: .8s; --type: .7s; --cursor: .8s }
   .countdown .commands code + code::before { animation: prompt var(--start) step-end }
-  .countdown .commands span + span { --start: 1.86s; --type: .78s; --cursor: 1.14s }
+  .countdown .commands span + span { --start: 1.6s; --type: .93s; --cursor: 1s }
+  .countdown .commands span + span + span { --start: 2.6s; --type: .22s; --cursor: .4s }
   .listing #mount-folder { transition: translate .3s ease-out }
   .listing #mount-listing { --start: 0s; --type: .44s; --cursor: .55s }
   #mount-vim { --type: 1.07s; --cursor: 1.45s }
@@ -165,8 +166,8 @@
   #run { width: 100% }
   .run > span { display: none }
 }
-@container (max-width: 20rem) {
-  .commands { padding-inline: .6rem; font-size: min(.875rem, 5cqi) }
+@container (max-width: 23rem) {
+  .commands { padding-inline: .6rem; font-size: clamp(.78rem, 3.88cqi, .875rem) }
 }
 @media (hover: none) { .run > span { display: none } }
 @media (max-width: 42rem) { #mount:not([hidden]) { min-height: 23rem; gap: 1.4rem } }
@@ -248,7 +249,7 @@
     0%, 30% { background: #94df9c4a; color: white }
   }
 }
-.note { display: flex; flex-direction: column; min-height: 0; background: #111315 }
+.demo-note { display: flex; flex-direction: column; min-height: 0; background: #111315 }
 .toolbar { padding: .55rem .8rem .55rem 1.3rem; border-bottom: var(--edge); display: flex; align-items: center; justify-content: space-between }
 #path, #history-path { color: #a4aaa9; font-size: .85rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 #history-path { display: flex; align-items: center; margin-right: .4rem }

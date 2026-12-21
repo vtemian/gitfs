@@ -4,14 +4,22 @@ baseURL = "https://gitfs.md/"
 title = "GitFS"
 publishDir = "../build/site"
 noBuildLock = true
-disableKinds = ["taxonomy", "term", "rss"]
+disableKinds = ["taxonomy", "term"]
 enableRobotsTXT = true
+
+[outputs]
+home = ["html"]
+section = ["html"]
 
 [params]
 repo = "https://github.com/vtemian/gitfs"
 
 [markup.highlight]
-style = "github"
+style = "github-dark"
+
+[[module.mounts]]
+source = "content"
+target = "content"
 
 [[module.mounts]]
 source = "../docs"
@@ -21,6 +29,11 @@ files = ["*.md"]
 [[module.mounts]]
 source = "../benchmarks/writable"
 target = "content/docs/benchmarks"
+
+[[module.mounts]]
+source = "../benchmarks/memory/results/writable-ioctl"
+target = "static/data/writable-ioctl"
+files = ["ioctl-ext4.csv", "requests.csv", "pair-ext4.csv", "pair-tmpfs.csv", "pair-pin.csv"]
 
 [[module.mounts]]
 source = "../docs/assets"
