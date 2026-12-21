@@ -47,4 +47,4 @@ On tmpfs, all twelve mount pairs were faster under each scheduling policy. On ex
 
 ## Which setting should I use?
 
-In the GitFS development build, writable Linux mounts with `search_index` use ioctl by default. The current CLI detects the transport. If a Python program reads the search attribute with `os.getxattr`, or the sandbox blocks directory ioctls, set [`search_transport=xattr`](/docs/arguments/#agent-search). Read-only Linux mounts still use extended attributes.
+In GitFS 3.0.0, writable Linux mounts with `search_index` use ioctl by default. The current CLI detects the transport. If a Python program reads the search attribute with `os.getxattr`, or the sandbox blocks directory ioctls, set [`search_transport=xattr`](/docs/arguments/#agent-search). Read-only Linux mounts still use extended attributes.

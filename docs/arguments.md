@@ -122,7 +122,7 @@ umount notes
 
 `grep` reads the files directly. The optional GitFS index serves applications that use a separate query interface. There is no POSIX file operation for querying it.
 
-In [GitFS 2.5.0](https://github.com/vtemian/gitfs/blob/v2.5.0/docs/arguments.md#agent-search) the index requires a read-only Linux mount. The development build also supports writable mounts and macOS. Set `search_index=memory/archive` at mount time to index files directly in that directory. The path is relative to `current/`. Use `.` for the working tree root.
+In [GitFS 2.5.0](https://github.com/vtemian/gitfs/blob/v2.5.0/docs/arguments.md#agent-search) the index requires a read-only Linux mount. GitFS 3.0.0 also supports writable mounts and macOS. Set `search_index=memory/archive` at mount time to index files directly in that directory. The path is relative to `current/`. Use `.` for the working tree root.
 
 An indexed query returns a sorted JSON array of matching filenames, or `[]`. Matches are literal and case-sensitive. A write or checkout can change a file between search and read. The next query sees writes that have reached GitFS, even while the file is open and before GitFS commits or pushes. To publish a complete note locally, write a temporary file outside the indexed directory on the same mount and rename it into place. See [what happens to a search after a write](https://gitfs.md/blog/search-agent-memory-after-a-write/).
 

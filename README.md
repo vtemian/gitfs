@@ -29,7 +29,7 @@ sudo apt-get update
 sudo apt-get install gitfs
 ```
 
-GitFS 2.5.0 for Linux is also available for [x86-64](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-x86_64-unknown-linux-gnu.tar.gz) and [ARM64](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-aarch64-unknown-linux-gnu.tar.gz). See the [installation guide](https://gitfs.md/docs/usage/#installation) for packages and source builds.
+GitFS 3.0.0 for Linux is also available for [x86-64](https://github.com/vtemian/gitfs/releases/download/v3.0.0/gitfs-3.0.0-x86_64-unknown-linux-gnu.tar.gz) and [ARM64](https://github.com/vtemian/gitfs/releases/download/v3.0.0/gitfs-3.0.0-aarch64-unknown-linux-gnu.tar.gz). See the [installation guide](https://gitfs.md/docs/usage/#installation) for packages and source builds.
 
 On macOS 26 or later, [build GitFS.app from the main branch](https://gitfs.md/docs/usage/#macos). Mounting requires a signed FSKit extension.
 

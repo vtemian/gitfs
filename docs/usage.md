@@ -15,7 +15,7 @@ sudo apt-get update
 sudo apt-get install gitfs
 ```
 
-If `add-apt-repository` is missing, install `software-properties-common` first. For ARM64, download the [Ubuntu packages](https://github.com/vtemian/gitfs-builder/releases/tag/v2.5.0-ppa84).
+If `add-apt-repository` is missing, install `software-properties-common` first. For ARM64, download the [Ubuntu packages](https://github.com/vtemian/gitfs-builder/releases/latest).
 
 ### macOS
 
@@ -47,9 +47,9 @@ On macOS 27.0.1 with `current_path=/`, looking up a missing top-level name can k
 
 ### Linux
 
-Install FUSE 3 and OpenSSL 3. Download GitFS 2.5.0 for [x86-64](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-x86_64-unknown-linux-gnu.tar.gz) or [ARM64](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-aarch64-unknown-linux-gnu.tar.gz).
+Install FUSE 3 and OpenSSL 3. Download GitFS 3.0.0 for [x86-64](https://github.com/vtemian/gitfs/releases/download/v3.0.0/gitfs-3.0.0-x86_64-unknown-linux-gnu.tar.gz) or [ARM64](https://github.com/vtemian/gitfs/releases/download/v3.0.0/gitfs-3.0.0-aarch64-unknown-linux-gnu.tar.gz).
 
-Verify the archive against [SHA256SUMS](https://github.com/vtemian/gitfs/releases/download/v2.5.0/SHA256SUMS), extract it and install the executable from the extracted folder.
+Verify the archive against [SHA256SUMS](https://github.com/vtemian/gitfs/releases/download/v3.0.0/SHA256SUMS), extract it and install the executable from the extracted folder.
 
 ```sh
 sudo install -m 755 gitfs /usr/local/bin/
@@ -62,7 +62,7 @@ For the FSKit build, follow the [macOS instructions](#macos). On Linux, use Rust
 - **Ubuntu or Debian** — `sudo apt-get install build-essential pkg-config libssl-dev fuse3 git`
 
 ```sh
-git clone --branch v2.5.0 https://github.com/vtemian/gitfs.git
+git clone --branch v3.0.0 https://github.com/vtemian/gitfs.git
 cd gitfs
 cargo install --locked --path .
 ```
