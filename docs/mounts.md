@@ -1,6 +1,6 @@
 ---
 title: Working with mounts
-description: Mount a public branch or a local Git repository, check for pending changes and recover an interrupted push.
+description: Mount a public branch or a local Git repository, verify a push and recover unpublished changes.
 ---
 
 ## Linux mount
@@ -23,11 +23,13 @@ grep '^version =' demo/history/*/*-ec55f4e2e5/Cargo.toml
 sudo umount demo
 ```
 
-`allow_other` lets other local users read the files. `sudo` uses root’s credentials. For a private repository, [mount as your own user](agent-memory.md#mount-a-private-repository).
+`allow_other` lets other local users read the files. `sudo` uses root’s credentials. For a [private repository](agent-memory.md#mount-a-private-repository), run `mount` as your own user with `allow_root=false`.
+
+The user mounts below assume [util-linux 2.35 or later](https://man7.org/linux/man-pages/man8/mount.8.html), unprivileged FUSE access and an empty directory you own.
 
 ## Local example
 
-Try a writable mount without a GitHub account. Git needs a committer name and email. In one terminal, create a temporary repository with a `main` branch.
+Try a writable mount without a GitHub account. Create a temporary repository with a `main` branch and a second copy called `peer` for testing changes from another writer.
 
 ```sh
 work=$(mktemp -d)
@@ -38,37 +40,30 @@ git -C "$work/peer" config user.email sam@example.org
 git -C "$work/peer" commit --allow-empty -m "Initial commit"
 git -C "$work/peer" push origin HEAD:main
 mkdir "$work/mount"
-echo "$work"
-gitfs "$work/remote.git" "$work/mount" \
-  -o "repo_path=$work/checkout,foreground=true,allow_root=false"
+mount -t fuse.gitfs -o "allow_root=false,repo_path=$work/checkout" \
+  "$work/remote.git" "$work/mount"
 ```
 
-In a second terminal, replace `/path/from/echo` with the directory printed above. Write a file and check that it reached the remote.
+Write a file and read it back through the mount.
 
 ```sh
-work=/path/from/echo
 printf 'hello\n' > "$work/mount/current/hello.txt"
-gitfs sync --wait "$work/mount"
-git -C "$work/remote.git" log -1 --stat
-ls "$work/mount/history"
+cat "$work/mount/current/hello.txt"
 ```
 
-The latest commit should include `hello.txt`. Press Ctrl-C in the first terminal to unmount.
+Now check the branch in the bare repository. If the file is missing, let GitFS finish the batch and repeat this check.
+
+```sh
+git -C "$work/remote.git" show main:hello.txt
+```
+
+Once the remote prints `hello`, try [restoring the file](filesystem.md#restore-a-deleted-file) or [editing it from two places](synchronization.md#two-writers) in the same shell. When done, run `umount "$work/mount"`.
 
 ## Checking and requesting sync
 
-Run these commands as the user who mounted the repository. Replace `memory` with your mount point or omit it inside the mount.
+Close all files open for writing. GitFS batches nearby edits, commits locally and tries to push. A new snapshot in `history/` shows that a commit exists locally. [Check the remote branch](synchronization.md#check-a-push) to confirm delivery.
 
-```sh
-gitfs status memory
-gitfs sync --wait memory
-```
-
-- **`status`** shows open writers, pending paths, the checkout location, local and last fetched commits, and any failed operation or scheduled retry. It reads local state.
-- **`sync`** queues a fresh fetch, merge and push. Close all writers first to skip the five-second wait.
-- **`sync --wait`** waits for the result. A failure or a 120-second timeout returns an error. The background worker continues after a timeout and retries network failures. [Manual LFS uploads](#git-lfs) remain manual.
-
-To mount a local repository named `sync` or `status`, give its path as `./sync` or `./status`.
+Ordinary file operations cannot request an immediate push or wait for one to succeed. The worker retries network failures while the mount stays open. If a change stalls, check the [log](arguments.md#fuse-and-logging) for errors. [Manual LFS uploads](#git-lfs) still require a separate transfer.
 
 ## Shallow clones and persistent checkouts
 
@@ -76,9 +71,10 @@ For a large repository, start with the latest commit and reuse the checkout on t
 
 ```sh
 mkdir -p wp
-gitfs https://github.com/vtemian/WordPress.git wp \
-  -o ro,branch=gitfs-demo-search,depth=1,cache=true \
-  -o foreground=true,allow_root=false
+mount -t fuse.gitfs -o ro,allow_root=false,branch=gitfs-demo-search,depth=1,cache=true \
+  https://github.com/vtemian/WordPress.git wp
+ls wp/current
+umount wp
 ```
 
 - `depth=1` includes every file at the tip. Use `depth=50` for recent history or omit it for all available commits. Merges can bring in multiple commits at one depth. Later commits extend the history from the original boundary.
@@ -90,7 +86,7 @@ gitfs https://github.com/vtemian/WordPress.git wp \
 
 Check `git lfs version` as the mounting user. Ubuntu packages include Git and Git LFS. Configure your SSH agent, `ssh_key` or a Git credential helper. The LFS client cannot use GitFS’s `password` option.
 
-After the [local example](#local-example), unmount and run the following in the second terminal. Pull the commit that added `hello.txt` before pushing a tracking rule.
+After the [local example](#local-example), unmount and use the same shell to pull the commit that added `hello.txt` before pushing a tracking rule.
 
 ```sh
 cd "$work/peer"
@@ -105,21 +101,20 @@ git push origin main
 Use a fresh checkout. Raise the default 10 MiB write limit to 512 MiB and select files using only `.gitattributes`.
 
 ```sh
-gitfs "$work/remote.git" "$work/mount" \
-  -o "repo_path=$work/lfs-checkout,max_size=512,lfs_size_threshold=0" \
-  -o foreground=true,allow_root=false
-```
-
-In the first terminal, write a few bytes and compare what Git stores with what the mount returns.
-
-```sh
+mount -t fuse.gitfs -o "allow_root=false,repo_path=$work/lfs-checkout" \
+  -o max_size=512,lfs_size_threshold=0 \
+  "$work/remote.git" "$work/mount"
 printf 'example\n' > "$work/mount/current/asset.bin"
-gitfs sync --wait "$work/mount"
-git -C "$work/remote.git" show main:asset.bin
 cat "$work/mount/current/asset.bin"
 ```
 
-Git shows an LFS pointer. The mount prints `example`. Empty files stay in ordinary Git. A size threshold alone does not add tracking rules for other Git clients.
+The mount prints `example`. Check the remote branch again until you see an LFS pointer for the new file.
+
+```sh
+git -C "$work/remote.git" show main:asset.bin
+```
+
+Run `umount "$work/mount"` when finished. Empty files stay in ordinary Git. A size threshold alone does not add tracking rules for other Git clients.
 
 GitFS checks the payload size and SHA-256 before serving it. Missing objects download on open or on first read with [zero-message opens](arguments.md#kernel-cache-behavior). Use `lfs_auto_fetch=false` for cached objects only or `lfs_enabled=false` to see raw Git blobs.
 
@@ -135,7 +130,9 @@ GitFS hides `.git` and empty-directory placeholders. It rejects writes to ignore
 
 ## Shutdown and recovery
 
-Close open files and leave the mount directory. Press Ctrl-C in the foreground, run `fusermount3 -u MOUNT` on Linux or `umount MOUNT` on macOS. GitFS attempts one last sync. A successful file close or `fsync` alone cannot confirm a push.
+Close open files and leave the mount directory. Run `umount MOUNT` as the mounting user or `sudo umount MOUNT` for a system mount. On Linux, [unprivileged unmounts](https://man7.org/linux/man-pages/man8/umount.8.html) work when the kernel mount table records your user ID. Use the mount point as the argument.
+
+GitFS attempts one last sync. A successful close, `fsync` or unmount alone cannot confirm a push.
 
 If the final commit or push fails, **copy the retained checkout** from the path in the error or log. The OS may clean up temporary directories. Inspect pending files and unpublished commits before attempting recovery.
 
