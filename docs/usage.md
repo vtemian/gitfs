@@ -20,7 +20,33 @@ If `add-apt-repository` is missing, install `software-properties-common` first. 
 
 ### macOS
 
-On macOS 26 or later, GitFS mounts repositories through [Apple FSKit](https://developer.apple.com/documentation/fskit). GitFS.app contains the file system extension and the command-line tool. Both run in user space.
+On Apple silicon with macOS 26 or later, install GitFS.app and the `gitfs` command with Homebrew. GitFS uses [Apple FSKit](https://developer.apple.com/documentation/fskit) and runs in user space.
+
+```sh
+brew install --cask vtemian/tap/gitfs
+open -a GitFS
+gitfs --version
+```
+
+Enable **GitFS** in **System Settings → General → Login Items & Extensions → File System Extensions**. Try the [local example](mounts.md#local-example) or [mount your GitHub repository](#agent-memory). To unmount, close open files and run `umount` with your mount point. Use `umount "$work/mount"` for the local example or `umount memory` for the GitHub guide.
+
+**Receiving changes from another clone.** Keep the default `current/` layout. GitFS uses FSKit cache notifications on macOS 27 or later when built with Swift 6.4 or later. If an app still shows an old version after `gitfs sync --wait memory`, close and reopen the affected file or directory.
+
+On macOS 27.0.1 with `current_path=/`, looking up a missing top-level name can keep it inaccessible after a peer adds it. Remount to clear that lookup. GitFS also blocks creation of the volume’s `.fseventsd` directory and its `fseventsd-uuid` file to keep the system event log out of Git.
+
+#### Install from the ZIP
+
+Download the [signed and notarized ZIP](https://github.com/vtemian/gitfs/releases/download/macos-v2.5.0/GitFS-2.5.0-macos-arm64.zip) and its [SHA-256 checksum](https://github.com/vtemian/gitfs/releases/download/macos-v2.5.0/GitFS-2.5.0-macos-arm64.zip.sha256). In the download directory, run `shasum -a 256 -c GitFS-2.5.0-macos-arm64.zip.sha256`. After the check passes, unzip the archive and move GitFS.app to Applications.
+
+```sh
+open /Applications/GitFS.app
+export PATH="/Applications/GitFS.app/Contents/Helpers:$PATH"
+gitfs --version
+```
+
+Enable the extension as described above. To use `gitfs` in new terminals, add the `export` line to your shell profile.
+
+#### Build the macOS app from source
 
 **Build from a checkout containing `script/build-macos`.** Use Xcode 26 or later, Rust 1.91 or later and an Apple Developer team that supports the [FSKit Module capability](https://developer.apple.com/help/account/reference/supported-capabilities-macos). A free Personal Team cannot sign the extension. Replace `YOUR_TEAM_ID` with your team ID. Xcode can register the app and extension identifiers and create the development profile.
 
@@ -37,12 +63,6 @@ In **System Settings → General → Login Items & Extensions → File System Ex
 export PATH="$app/Contents/Helpers:$PATH"
 gitfs --version
 ```
-
-Try the [local example](mounts.md#local-example) or [mount your GitHub repository](#agent-memory). To unmount, close open files and run `umount memory`.
-
-**Receiving changes from another clone.** Keep the default `current/` layout. GitFS uses FSKit cache notifications on macOS 27 or later when built with Swift 6.4 or later. If an app still shows an old version after `gitfs sync --wait memory`, close and reopen the affected file or directory.
-
-On macOS 27.0.1 with `current_path=/`, looking up a missing top-level name can keep it inaccessible after a peer adds it. Remount to clear that lookup. GitFS also blocks creation of the volume’s `.fseventsd` directory and its `fseventsd-uuid` file to keep the system event log out of Git.
 
 **Testing without a signing team.** Run `make test-protocol` from the checkout. It exercises the Swift volume and Rust sync engine against a local Git repository without mounting a directory in macOS.
 
