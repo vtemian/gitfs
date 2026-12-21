@@ -31,7 +31,14 @@ sudo apt-get install gitfs
 
 GitFS 2.5.0 for Linux is also available for [x86-64](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-x86_64-unknown-linux-gnu.tar.gz) and [ARM64](https://github.com/vtemian/gitfs/releases/download/v2.5.0/gitfs-2.5.0-aarch64-unknown-linux-gnu.tar.gz). See the [installation guide](https://gitfs.md/docs/usage/#installation) for packages and source builds.
 
-On macOS 26 or later, [build GitFS.app from the main branch](https://gitfs.md/docs/usage/#macos). Mounting requires a signed FSKit extension.
+On Apple silicon with macOS 26 or later, install GitFS.app and the `gitfs` command with Homebrew.
+
+```sh
+brew install --cask vtemian/tap/gitfs
+open -a GitFS
+```
+
+Enable **GitFS** in **System Settings → General → Login Items & Extensions → File System Extensions**. The [macOS guide](https://gitfs.md/docs/usage/#macos) also covers the [notarized ZIP](https://github.com/vtemian/gitfs/releases/tag/macos-v2.5.0) and building from source.
 
 ## Try it on the Linux kernel
 
