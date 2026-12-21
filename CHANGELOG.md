@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 3.0.0 - 2026-12-21
+
+- **Breaking change on macOS.** GitFS now uses the [GitFS.app FSKit extension](docs/usage.md#macos) on macOS 26 or later. It no longer uses macFUSE. Enable the extension before mounting and remove positive `metadata_timeout` values and `allow_other` from macOS mount options.
 - Enable [indexed search](docs/arguments.md#agent-search) on macOS and on writable Linux mounts. The shared Rust index updates incrementally after local edits and Git checkouts. Both platforms support `gitfs search --stdin`.
 - Use `ioctl` by default for indexed search on writable Linux mounts. Set `search_transport=xattr` for older clients or direct attribute reads. Read-only Linux mounts continue to use `xattr`.
-- **Breaking change on macOS.** Use the [GitFS.app FSKit extension](docs/usage.md#macos) on macOS 26 or later. The standalone Rust executable needs the enabled extension. Remove positive `metadata_timeout` values and `allow_other` from macOS mount options.
 - Fix intermittent Linux shutdown aborts when libfuse cancels a blocked read during unmount.
 
 ## 2.5.0 - 2026-12-18
