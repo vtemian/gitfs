@@ -127,7 +127,7 @@ printf '%s\n' 'escalate to payments' 'close after retry' |
   gitfs search --stdin notes/current/memory/archive
 ```
 
-On macOS, run `gitfs search` as the user who mounted the repository. The CLI uses the same private socket as `gitfs status` and `gitfs sync`. The user must also own the mounted files unless running as root.
+On macOS, run `gitfs search` as the user who mounted the repository. The CLI uses that user's private socket, just like `gitfs status` and `gitfs sync`. The mounting user must also own the mounted files. Only a mount started by root is exempt from this ownership check.
 
 On Linux, `gitfs search` and `gitfs search --stdin` detect the transport automatically. Writable mounts with `search_index` default to `ioctl` to [avoid repeated kernel requests on writes](https://gitfs.md/blog/fuse-security-capability/). If a large answer changes between pages, retry the query. Read-only mounts use `xattr`.
 

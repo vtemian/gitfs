@@ -39,11 +39,11 @@ Suppose you switch from npm to pnpm. Open `memory/current/memory.md` in your edi
 + Use pnpm for this repo
 ```
 
-By default GitFS groups nearby edits into one commit. Once all writers have closed and five seconds have passed since the last change, GitFS commits and pushes. Run [`gitfs sync --wait memory`](mounts.md#checking-and-requesting-sync) to confirm the push immediately.
+By default GitFS groups nearby edits into one commit. Once all writers have closed and five seconds have passed since the last change, GitFS commits locally and tries to push. If the remote is offline, GitFS retries while the mount stays open. Run [`gitfs sync --wait memory`](mounts.md#checking-and-requesting-sync) to request a sync and check whether it succeeded.
 
 ## Browse snapshots
 
-Each commit has a read-only folder named after its local time and the first ten characters of its Git ID.
+Each reachable commit in the local checkout has a read-only folder named after its local time and the first ten characters of its Git ID.
 
 ```sh
 cd memory

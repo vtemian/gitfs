@@ -1,7 +1,7 @@
 ---
 title: Browse and restore Git snapshots
 linktitle: Files and snapshots
-description: Find an earlier version of a file by commit ID, compare it with your working copy and restore a deleted file without rewriting Git history.
+description: Find an earlier version of a file by commit ID and restore a deleted file without rewriting Git history.
 ---
 
 ## Working files
