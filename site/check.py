@@ -83,10 +83,11 @@ class Page(HTMLParser):
 
 def check_examples(pages):
     # Join syntax highlighting spans before checking commands and inline prose.
-    # Allow fuse.gitfs, package names and paths to the installed executable.
+    # Look for commands at shell boundaries, including inside inline code.
+    # In prose, match subcommands, flags or a repository and mount point.
     command = re.compile(
-        r"^[ \t]*(?:\$ )?(?:sudo )?(?:\S*/)?gitfs[ \t]+\S+"
-        r"|(?<![\w.])gitfs[ \t]+(?:status\b|sync\b|search\b|-\S+|https?://|ssh://|git@)",
+        r"(?:^|[;&|(])[ \t]*(?:\$ )?(?:sudo )?(?:\S*/)?gitfs[ \t]+\S+"
+        r"|(?<![\w./])gitfs[ \t]+(?:status\b|sync\b|search\b|-\S+|\S+[ \t]+\S+)",
         re.MULTILINE,
     )
     for path, page in pages.items():
