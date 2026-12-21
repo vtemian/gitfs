@@ -203,20 +203,29 @@ mod tests {
     use crate::tests::fixture;
     use std::sync::Mutex;
 
+    fn connect(endpoint: &Endpoint, proof: &[u8]) -> TcpStream {
+        // Unlike the mount supervisor, these tests call accept exactly once
+        // per client. On macOS connect can return before accept is ready.
+        endpoint.listener.set_nonblocking(false).unwrap();
+        let mut client = TcpStream::connect(endpoint.listener.local_addr().unwrap()).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        client.write_all(proof).unwrap();
+        client
+    }
+
     #[test]
     fn checkout_notifications_need_their_own_handshake_and_acknowledgement() {
         let mut endpoint = Endpoint::bind().unwrap();
-        let addr = endpoint.listener.local_addr().unwrap();
-        let mut client = TcpStream::connect(addr).unwrap();
-        client.write_all(&endpoint.notification_key[..32]).unwrap();
+        let mut client = connect(&endpoint, &endpoint.notification_key[..32]);
         assert!(endpoint.accept().unwrap().is_none());
         let mut proof = [0; 32];
         client.read_exact(&mut proof).unwrap();
         assert_eq!(proof, endpoint.notification_key[32..]);
         assert!(endpoint.directory.path().join("session").exists());
         let mut f = fixture("current_path=/,history_path=versions");
-        let mut operations = TcpStream::connect(addr).unwrap();
-        operations.write_all(&endpoint.key[..32]).unwrap();
+        let mut operations = connect(&endpoint, &endpoint.key[..32]);
         let connection = Arc::new(endpoint.accept().unwrap().unwrap());
         operations.read_exact(&mut proof).unwrap();
         endpoint.install_notifications(&mut f.fs, &connection);
@@ -248,14 +257,10 @@ mod tests {
         let mut endpoint = Endpoint::bind().unwrap();
         let dir = endpoint.directory.path().to_owned();
         assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o077, 0);
-        let addr = endpoint.listener.local_addr().unwrap();
-        TcpStream::connect(addr)
-            .unwrap()
-            .write_all(&[0; 32])
-            .unwrap();
+        let stranger = connect(&endpoint, &[0; 32]);
         assert!(endpoint.accept().unwrap().is_none());
-        let mut client = TcpStream::connect(addr).unwrap();
-        client.write_all(&endpoint.key[..32]).unwrap();
+        drop(stranger);
+        let mut client = connect(&endpoint, &endpoint.key[..32]);
         let connection = endpoint.accept().unwrap().unwrap();
         assert!(!dir.join("session").exists());
         let mut proof = [0; 32];
