@@ -249,7 +249,7 @@
     0%, 30% { background: #94df9c4a; color: white }
   }
 }
-.note { display: flex; flex-direction: column; min-height: 0; background: #111315 }
+.demo-note { display: flex; flex-direction: column; min-height: 0; background: #111315 }
 .toolbar { padding: .55rem .8rem .55rem 1.3rem; border-bottom: var(--edge); display: flex; align-items: center; justify-content: space-between }
 #path, #history-path { color: #a4aaa9; font-size: .85rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 #history-path { display: flex; align-items: center; margin-right: .4rem }
