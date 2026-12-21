@@ -28,7 +28,7 @@ open -a GitFS
 gitfs --version
 ```
 
-Enable **GitFS** in **System Settings → General → Login Items & Extensions → File System Extensions**. Try the [local example](mounts.md#local-example) or [mount your GitHub repository](#agent-memory). To unmount, close open files and run `umount memory`.
+Enable **GitFS** in **System Settings → General → Login Items & Extensions → File System Extensions**. Try the [local example](mounts.md#local-example) or [mount your GitHub repository](#agent-memory). To unmount, close open files and run `umount` with your mount point. Use `umount "$work/mount"` for the local example or `umount memory` for the GitHub guide.
 
 **Receiving changes from another clone.** Keep the default `current/` layout. GitFS uses FSKit cache notifications on macOS 27 or later when built with Swift 6.4 or later. If an app still shows an old version after `gitfs sync --wait memory`, close and reopen the affected file or directory.
 
