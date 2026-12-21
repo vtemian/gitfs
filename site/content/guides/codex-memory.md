@@ -18,15 +18,15 @@ printf '\n/memory/\n' >> "$(git rev-parse --git-path info/exclude)"
 git check-ignore -v memory/current/memory.md
 ```
 
-Replace `OWNER/agent` with the notes repository and leave this terminal running.
+Replace `OWNER/agent` with the notes repository. [Mount as your own user](/docs/agent-memory/#mount-a-private-repository) so GitFS can use your SSH credentials and only your account can access the mount.
 
 ```sh
 mkdir memory
-gitfs git@github.com:OWNER/agent.git memory \
-  -o foreground=true,allow_root=false
+mount -t fuse.gitfs -o allow_root=false git@github.com:OWNER/agent.git memory
+ls memory/
 ```
 
-From another terminal at the project root, save the [starter file](/templates/memory-md/) as `memory/current/memory.md`. Change the next check to include a detail found nowhere else in the project.
+Once you see `current/` and `history/`, save the [starter file](/templates/memory-md/) as `memory/current/memory.md`. Change the next check to include a detail found nowhere else in the project.
 
 ## Set a read rule in AGENTS.md
 
@@ -55,11 +55,13 @@ If Codex misses the file, check whether `AGENTS.override.md` takes precedence in
 
 ## Record a new decision
 
-Ask Codex to replace the next check with an agreed follow-up. Review the edit. After the writer closes the file, confirm the push to the notes repository and inspect the source checkout separately.
+Ask Codex to replace the next check with an agreed follow-up. Review the edit and close the file. Check the note locally and inspect the source checkout.
 
 ```sh
-gitfs sync --wait memory
+cat memory/current/memory.md
 git status --short
 ```
 
-The note should appear on the notes branch as `memory.md`. The code repository can show the change to `AGENTS.md` while ignoring the mount. You can [compare earlier decisions](/docs/agent-memory/#recover-a-decision-you-want-back) or repeat the test in a new session. Exit Codex and close the files before stopping the foreground mount with Ctrl-C.
+The code repository can show the change to `AGENTS.md` while ignoring the mount. To [confirm the push](/docs/synchronization/#check-a-push), open the notes repository on GitHub and check `memory.md` on `main` for the new text.
+
+You can [compare earlier decisions](/docs/agent-memory/#recover-a-decision-you-want-back) or repeat the test in a new session. Exit Codex, close the files and run `umount memory` from the project root.

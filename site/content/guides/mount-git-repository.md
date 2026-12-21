@@ -9,17 +9,17 @@ Suppose you want to check the version in an old `Cargo.toml` while keeping the l
 
 ## Mount a public GitHub repository
 
-[Install GitFS and FUSE 3](/docs/usage/#installation). In a fresh directory, mount the GitFS source tree as your normal user. This public repository needs no GitHub credentials.
+[Install GitFS and FUSE 3](/docs/usage/#installation). In a fresh directory, mount the GitFS source tree read-only. This public repository needs no GitHub credentials. The `allow_other` option lets other local users read the files too.
 
 ```sh
 mkdir source
-gitfs https://github.com/vtemian/gitfs.git source \
-  -o ro,branch=main,allow_root=false
+sudo mount -t fuse.gitfs -o ro,allow_other,branch=main \
+  https://github.com/vtemian/gitfs.git source
 ls source/
 head source/current/Cargo.toml
 ```
 
-Look for `current/` and `history/`. A read-only mount prevents edits even if you open a file in a writable editor. For a system mount using `mount -t fuse.gitfs`, see [Linux mount options](/docs/mounts/#linux-mount).
+Look for `current/` and `history/`. A read-only mount prevents edits even if you open a file in a writable editor. See [Linux mount options](/docs/mounts/#linux-mount) for more about permissions.
 
 ## Open an older version
 
@@ -35,23 +35,25 @@ The first command should print `version = "2.0.0"`. The second shows the version
 Close the editor and leave the mounted directory before unmounting.
 
 ```sh
-fusermount3 -u source
+sudo umount source
 ```
 
 ## Make a private branch writable
 
-Choose a repository you can push to over SSH. Replace `OWNER/REPO` and `notes` with your repository and an existing branch. Omitting `ro` enables writes. The empty `source` directory from the previous step can be reused.
+Choose a trusted repository you can push to over SSH. Replace `OWNER/REPO` and `notes` with your repository and an existing branch. Reuse the empty `source` directory. This time run `mount` as your own user to use your SSH credentials. Omitting `ro` enables writes and `allow_root=false` restricts the mount to your account.
 
 ```sh
-gitfs git@github.com:OWNER/REPO.git source \
-  -o branch=notes,allow_root=false
+mount -t fuse.gitfs -o branch=notes,allow_root=false \
+  git@github.com:OWNER/REPO.git source
+ls source/current/
 ```
 
-Edit a file under `source/current/` and close it. The next command asks GitFS to fetch, integrate and push pending edits immediately.
+Edit a file under `source/current/` and close it. GitFS groups nearby edits, commits them and tries to push. Check the file on the selected branch on GitHub for your change. If a push fails, [check for unpublished work](/docs/synchronization/#when-the-remote-is-unavailable).
+
+Once you’ve confirmed the change, close open files and unmount from the parent directory.
 
 ```sh
-gitfs sync --wait source
-gitfs status source
+umount source
 ```
 
-Check the branch on GitHub before unmounting with `fusermount3 -u source`. If a push fails, [check for unpublished work](/docs/synchronization/#when-the-remote-is-unavailable). For a working example with a single Markdown file, [set up agent memory](/docs/agent-memory/).
+For a working example with a single Markdown file, [set up agent memory](/docs/agent-memory/).

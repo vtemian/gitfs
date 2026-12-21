@@ -45,11 +45,10 @@ The import supplies context at load time. If you edit the note during a session,
 
 ## Save a decision on purpose
 
-An import reads a file. To keep the next decision, ask Claude to edit `memory/current/memory.md` and show the change. Keep normal edit approvals enabled. Review the file, then run these commands from the project root.
+An import reads a file. To keep the next decision, ask Claude to edit `memory/current/memory.md` and show the change. Keep normal edit approvals enabled. Close the file and review the local copy from the project root.
 
 ```sh
 cat memory/current/memory.md
-gitfs sync --wait memory
 ```
 
-Find the commit on the notes repository’s `main` branch. If you need the earlier wording, [compare snapshots and restore the note](/docs/agent-memory/#recover-a-decision-you-want-back). Close the session and leave the mounted folder before pressing Ctrl-C in the terminal running GitFS.
+To [confirm the push](/docs/synchronization/#check-a-push), open the notes repository on GitHub and look for the new decision in `memory.md` on `main`. If you need the earlier wording, [compare snapshots and restore the note](/docs/agent-memory/#recover-a-decision-you-want-back). Close the session, leave the mounted folder and run `umount memory` from the project root.
