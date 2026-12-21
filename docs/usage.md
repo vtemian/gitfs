@@ -36,7 +36,7 @@ On macOS 27.0.1 with `current_path=/`, looking up a missing top-level name can k
 
 #### Install from the ZIP
 
-Download the [signed and notarized ZIP](https://github.com/vtemian/gitfs/releases/download/macos-v2.5.0/GitFS-2.5.0-macos-arm64.zip) and its [SHA-256 checksum](https://github.com/vtemian/gitfs/releases/download/macos-v2.5.0/GitFS-2.5.0-macos-arm64.zip.sha256). In the download directory, run `shasum -a 256 -c GitFS-2.5.0-macos-arm64.zip.sha256`. After the check passes, unzip the archive and move GitFS.app to Applications.
+Download the [signed and notarized ZIP](https://github.com/vtemian/gitfs/releases/download/macos-v3.0.0/GitFS-3.0.0-macos-arm64.zip) and its [SHA-256 checksum](https://github.com/vtemian/gitfs/releases/download/macos-v3.0.0/GitFS-3.0.0-macos-arm64.zip.sha256). In the download directory, run `shasum -a 256 -c GitFS-3.0.0-macos-arm64.zip.sha256`. After the check passes, unzip the archive and move GitFS.app to Applications.
 
 ```sh
 open /Applications/GitFS.app

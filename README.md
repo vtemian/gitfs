@@ -38,7 +38,7 @@ brew install --cask vtemian/tap/gitfs
 open -a GitFS
 ```
 
-Enable **GitFS** in **System Settings → General → Login Items & Extensions → File System Extensions**. The [macOS guide](https://gitfs.md/docs/usage/#macos) also covers the [notarized ZIP](https://github.com/vtemian/gitfs/releases/tag/macos-v2.5.0) and building from source.
+Enable **GitFS** in **System Settings → General → Login Items & Extensions → File System Extensions**. The [macOS guide](https://gitfs.md/docs/usage/#macos) also covers the [notarized ZIP](https://github.com/vtemian/gitfs/releases/tag/macos-v3.0.0) and building from source.
 
 ## Try it on the Linux kernel
 
