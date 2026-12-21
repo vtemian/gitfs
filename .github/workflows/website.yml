@@ -23,7 +23,7 @@ jobs:
   deploy:
     if: github.repository == 'vtemian/gitfs' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 45
     environment:
       name: gitfs-pages
       url: https://gitfs.md/
@@ -56,6 +56,26 @@ jobs:
           python3 site/check.py
       - name: Build the Pages site
         run: hugo -s site --panicOnWarning
+      - name: Wait for the release downloads linked from the site
+        if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(awk -F '"' '/^version = /{print $2; exit}' Cargo.toml)
+          for attempt in {1..70}; do
+            if gh release view "v$version" --repo "$GITHUB_REPOSITORY" --json isDraft,assets |
+              jq -e --arg v "$version" '
+                .isDraft == false and
+                (["SHA256SUMS", "gitfs-\($v)-x86_64-unknown-linux-gnu.tar.gz",
+                  "gitfs-\($v)-aarch64-unknown-linux-gnu.tar.gz"]
+                 - [.assets[] | select(.state == "uploaded") | .name] == [])' >/dev/null; then
+              exit 0
+            fi
+            echo "Waiting for v$version downloads ($attempt/70)"
+            sleep 30
+          done
+          echo "::error::Release v$version is missing Linux downloads"
+          exit 1
       - name: Publish to Cloudflare Pages
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
