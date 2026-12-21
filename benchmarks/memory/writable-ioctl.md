@@ -81,6 +81,12 @@ sudo env WRITABLE_PAIRS=4 WRITABLE_CONTROL="$before" WRITABLE_TRANSPORT=ioctl \
 sudo env WRITABLE_PAIRS=4 WRITABLE_TRANSPORT=ioctl \
   "$lab/run" writable-index "$after" > ioctl-ext4.csv
 
+python3 "$lab/index/writable.py" --pairs 4 base-ext4.csv pair-ext4.csv ioctl-ext4.csv
+```
+
+To compare with the archived Bastion runs, summarize the checked-in files separately.
+
+```bash
 data="$lab/results/writable-ioctl"
 python3 "$lab/index/writable.py" --pairs 4 "$data"/*-ext4.csv
 python3 "$lab/index/writable.py" "$data"/*-{tmpfs,pin}.csv

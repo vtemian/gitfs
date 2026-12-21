@@ -57,6 +57,12 @@ Build both revisions with `cargo build --release --locked` in separate checkouts
 lab=benchmarks/memory
 sudo env WRITABLE_PAIRS=4 WRITABLE_CONTROL="$before" "$lab/run" writable-index "$after" > pair-ext4.csv
 sudo env WRITABLE_PAIRS=4 WRITABLE_CONTROL="$after" "$lab/run" writable-index "$before" > reverse-ext4.csv
+python3 "$lab/index/writable.py" --pairs 4 pair-ext4.csv reverse-ext4.csv
+```
+
+To compare with the archived Bastion runs, summarize the checked-in files separately.
+
+```bash
 data="$lab/results/writable-capability"
 python3 "$lab/index/writable.py" --pairs 4 "$data"/{pair-ext4,reverse-ext4,ext4-before,ext4-after}.csv
 python3 "$lab/index/writable.py" "$data"/{pair-tmpfs,pair-pin,tmpfs-before,tmpfs-after,pin-before,pin-after}.csv
