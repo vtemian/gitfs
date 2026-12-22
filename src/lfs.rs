@@ -155,10 +155,10 @@ fn transfer(cmd: &mut Command, input: Option<&str>) -> Result<()> {
     } else {
         "Git LFS upload"
     };
-    let mut child = cmd
-        .stderr(Stdio::piped())
-        .spawn()
-        .context(Issue(action, "check that git and git-lfs are installed"))?;
+    let mut child = cmd.stderr(Stdio::piped()).spawn().context(Issue::Failure(
+        action,
+        "check that git and git-lfs are installed",
+    ))?;
     let wrote = if let Some(data) = input {
         child.stdin.take().unwrap().write_all(data.as_bytes())
     } else {

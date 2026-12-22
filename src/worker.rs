@@ -228,7 +228,7 @@ fn schedule(
                     Err(err) => {
                         commit_backoff.failed(
                             err,
-                            Issue(
+                            Issue::Failure(
                                 "local commit",
                                 "check disk space, permissions and unrelated staged changes",
                             ),
@@ -288,7 +288,7 @@ fn schedule(
                     Err(err) => {
                         backoff.failed(
                             err,
-                            Issue(
+                            Issue::Failure(
                                 "integration",
                                 "check the checkout for conflicts or unrelated local edits",
                             ),
@@ -324,7 +324,7 @@ fn schedule(
                     Err(err) => {
                         backoff.failed(
                             err,
-                            Issue("fetch", "check the remote, branch and network access"),
+                            Issue::Failure("fetch", "check the remote, branch and network access"),
                             &mut lock(state)?.progress,
                             &mut waiting,
                         );
@@ -377,7 +377,7 @@ fn apply(state: &Shared, network: &Repository, upstream: Oid) -> Result<bool> {
         result.map_err(|err| {
             Issue::sync(
                 &err,
-                Issue("push", "check write access and branch protection"),
+                Issue::Failure("push", "check write access and branch protection"),
             )
         })?;
         fs.progress.last_push = Some(head);

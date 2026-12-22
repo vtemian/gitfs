@@ -463,10 +463,11 @@ pub fn integrate(
     let target = if ahead == 0 {
         upstream
     } else {
-        repo.merge_base(local.id(), upstream).context(Issue(
-            "integration",
-            "no common ancestor, check for rewritten history or use a deeper clone",
-        ))?;
+        repo.merge_base(local.id(), upstream)
+            .context(Issue::Failure(
+                "integration",
+                "no common ancestor, check for rewritten history or use a deeper clone",
+            ))?;
         let tree = repo.find_tree(merge_tree(repo, &local, &remote)?)?;
         let sig = Signature::now(&cfg.name, &cfg.email)?;
         let msg = format!("Merge origin/{} into {}", cfg.branch, cfg.branch);
