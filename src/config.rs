@@ -190,7 +190,10 @@ impl Cli {
                 "fallback_url" => {
                     let url = url::Url::parse(value).context("invalid fallback_url")?;
                     ensure!(
-                        (value.starts_with("https://") || value.starts_with("ssh://"))
+                        matches!(url.scheme(), "https" | "ssh")
+                            && value
+                                .split_once(':')
+                                .is_some_and(|(_, rest)| rest.starts_with("//"))
                             && url.host().is_some()
                             && url.path().len() > 1
                             && url.password().is_none()
@@ -441,13 +444,16 @@ mod tests {
         for url in [
             "https://example.test/a.git",
             "ssh://git@example.test:22/a.git",
+            "HTTPS://example.test/a.git",
+            "Ssh://git@example.test:22/a.git",
         ] {
             let cfg = config(&format!("fallback_url={url}")).unwrap();
-            assert_eq!(cfg.fallback_url.unwrap().as_str(), url);
+            assert_eq!(cfg.fallback_url.unwrap().as_str(), url.to_ascii_lowercase());
         }
         for invalid in [
             "",
             "http://example.test/a",
+            "https:example.test/a",
             "file:///tmp/a",
             "https://token@example.test/a",
             "ssh://git:token@example.test/a",
