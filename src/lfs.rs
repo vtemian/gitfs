@@ -10,7 +10,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use crate::{config::Config, diagnostic::Issue};
+use crate::{config::Config, diagnostic::Issue, repository::Endpoint};
 
 #[derive(Clone)]
 pub struct Options {
@@ -119,7 +119,7 @@ fn digest(mut input: &File, mut output: impl Write) -> io::Result<Pointer> {
     Ok(Pointer { oid, size })
 }
 
-fn client(root: &Path, cfg: &Config) -> Command {
+fn client(root: &Path, endpoint: &Endpoint) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(root)
         .env_remove("GIT_DIR")
@@ -132,12 +132,16 @@ fn client(root: &Path, cfg: &Config) -> Command {
             "lfs.storage=lfs",
             "-c",
             "lfs.allowincompletepush=false",
-            "lfs",
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if let Some(key) = &cfg.credentials.ssh_key {
+    if let Some(url) = endpoint.alternate {
+        cmd.arg("-c")
+            .arg(format!("remote.gitfs-fallback.url={url}"));
+    }
+    cmd.arg("lfs");
+    if let Some(key) = &endpoint.credentials.ssh_key {
         cmd.env("GITFS_LFS_KEY", key).env(
             "GIT_SSH_COMMAND",
             r#"ssh -o BatchMode=yes -o IdentitiesOnly=yes -i "$GITFS_LFS_KEY""#,
@@ -172,10 +176,15 @@ fn transfer(cmd: &mut Command, input: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-pub fn push(repo: &Repository, cfg: &Config) -> Result<()> {
+pub fn push(repo: &Repository, cfg: &Config, endpoint: &Endpoint) -> Result<()> {
     if cfg.lfs.enabled && cfg.lfs.auto_push && repo.path().join("lfs/objects").is_dir() {
-        let mut cmd = client(repo.workdir().context("missing checkout")?, cfg);
-        transfer(cmd.args(["push", "origin", "HEAD"]), None)?;
+        let mut cmd = client(repo.workdir().context("missing checkout")?, endpoint);
+        let remote = if endpoint.alternate.is_some() {
+            "gitfs-fallback"
+        } else {
+            "origin"
+        };
+        transfer(cmd.args(["push", remote, "HEAD"]), None)?;
     }
     Ok(())
 }
@@ -192,7 +201,7 @@ impl std::error::Error for Missing {}
 
 impl Missing {
     pub fn fetch(&self, root: &Path, cfg: &Config) -> Result<()> {
-        let mut cmd = client(root, cfg);
+        let mut cmd = client(root, &Endpoint::new(cfg, None));
         transfer(cmd.arg("smudge"), Some(&self.0.encode()))?;
         ensure!(
             self.0.path(&root.join(".git")).is_file(),

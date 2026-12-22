@@ -228,35 +228,71 @@ fn clone_branch(cfg: &Config, path: &Path) -> Result<Repository> {
         .with_context(|| format!("could not clone branch {}", cfg.branch))
 }
 
-pub fn fetch(repo: &Repository, cfg: &Config) -> Result<Oid> {
-    let mut opts = FetchOptions::new();
-    opts.remote_callbacks(cfg.credentials.callbacks());
-    let reference = format!("refs/remotes/origin/{}", cfg.branch);
-    let spec = format!("+refs/heads/{}:{reference}", cfg.branch);
-    if crate::shallow::fetch(repo, cfg, &spec)? {
-        return Ok(repo.refname_to_id(&reference)?);
+// Keep the URL and credential selection together across libgit2, Git and LFS.
+// An alternate endpoint is scoped to one transfer and never edits origin.
+pub struct Endpoint<'a> {
+    pub alternate: Option<&'a str>,
+    pub credentials: std::borrow::Cow<'a, Credentials>,
+}
+
+impl<'a> Endpoint<'a> {
+    pub fn new(cfg: &'a Config, alternate: Option<&'a str>) -> Self {
+        let credentials = match alternate {
+            Some(_) => std::borrow::Cow::Owned(Credentials::default()),
+            None => std::borrow::Cow::Borrowed(&cfg.credentials),
+        };
+        Self {
+            alternate,
+            credentials,
+        }
     }
-    repo.find_remote("origin")?
-        .fetch(&[&spec], Some(&mut opts), None)
-        .map_err(|e| Issue::git("fetch", &e))?;
-    Ok(repo.refname_to_id(&reference)?)
+
+    fn remote<'r>(&self, repo: &'r Repository) -> Result<git2::Remote<'r>> {
+        match self.alternate {
+            Some(url) => repo
+                .remote_anonymous(url)
+                .context(Issue::Failure("remote", "invalid fallback URL")),
+            None => Ok(repo.find_remote("origin")?),
+        }
+    }
+
+    pub fn fetch(&self, repo: &Repository, cfg: &Config, reference: &str) -> Result<Oid> {
+        let spec = format!("+refs/heads/{}:{reference}", cfg.branch);
+        if !crate::shallow::fetch(repo, cfg, self, &spec)? {
+            let mut opts = FetchOptions::new();
+            opts.remote_callbacks(self.credentials.callbacks());
+            self.remote(repo)?
+                .fetch(&[&spec], Some(&mut opts), None)
+                .map_err(|e| Issue::git("fetch", &e))?;
+        }
+        Ok(repo.refname_to_id(reference)?)
+    }
+
+    pub fn push(&self, repo: &Repository, cfg: &Config) -> Result<()> {
+        crate::lfs::push(repo, cfg, self)?;
+        let mut cb = self.credentials.callbacks();
+        cb.push_update_reference(|_, reason| match reason {
+            Some(_) => Err(Error::from_str("remote rejected update")),
+            None => Ok(()),
+        });
+        let mut opts = PushOptions::new();
+        opts.remote_callbacks(cb);
+        let name = format!("refs/heads/{}", cfg.branch);
+        self.remote(repo)?
+            .push(&[&format!("{name}:{name}")], Some(&mut opts))
+            .map_err(|e| Issue::git("push", &e))?;
+        log::info!("Pushed {}", cfg.branch);
+        Ok(())
+    }
+}
+
+pub fn fetch(repo: &Repository, cfg: &Config) -> Result<Oid> {
+    let reference = format!("refs/remotes/origin/{}", cfg.branch);
+    Endpoint::new(cfg, None).fetch(repo, cfg, &reference)
 }
 
 pub fn push(repo: &Repository, cfg: &Config) -> Result<()> {
-    crate::lfs::push(repo, cfg)?;
-    let mut cb = cfg.credentials.callbacks();
-    cb.push_update_reference(|_, reason| match reason {
-        Some(_) => Err(Error::from_str("remote rejected update")),
-        None => Ok(()),
-    });
-    let mut opts = PushOptions::new();
-    opts.remote_callbacks(cb);
-    let name = format!("refs/heads/{}", cfg.branch);
-    repo.find_remote("origin")?
-        .push(&[&format!("{name}:{name}")], Some(&mut opts))
-        .map_err(|e| Issue::git("push", &e))?;
-    log::info!("Pushed {}", cfg.branch);
-    Ok(())
+    Endpoint::new(cfg, None).push(repo, cfg)
 }
 
 #[derive(Default)]

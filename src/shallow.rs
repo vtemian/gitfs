@@ -1,7 +1,11 @@
 //! Use Git for shallow transfers. libgit2 1.7 can drop .git/shallow on
 //! an incremental fetch, leaving missing parents on the next mount.
 //! libgit2 still populates the working tree, keeping LFS pointers intact.
-use crate::{config::Config, diagnostic::Issue};
+use crate::{
+    config::{Config, Credentials},
+    diagnostic::Issue,
+    repository::Endpoint,
+};
 use anyhow::{Context, Result, ensure};
 use git2::{Repository, build::CheckoutBuilder};
 use std::{
@@ -23,7 +27,7 @@ pub fn needs_git(cfg: &Config) -> bool {
     path.join("shallow").is_file() || path.join(".git/shallow").is_file()
 }
 
-fn git(cfg: &Config) -> Result<Command> {
+fn git(url: &str, cred: &Credentials) -> Result<Command> {
     let mut cmd = Command::new("git");
     cmd.env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
@@ -34,24 +38,21 @@ fn git(cfg: &Config) -> Result<Command> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    if !cfg.credentials.ssh_user.is_empty() || cfg.credentials.ssh_key.is_some() {
+    if !cred.ssh_user.is_empty() || cred.ssh_key.is_some() {
         let mut ssh = String::from("ssh -o BatchMode=yes");
-        if !cfg.credentials.ssh_user.is_empty() {
-            cmd.env("GITFS_SSH_USER", &cfg.credentials.ssh_user);
+        if !cred.ssh_user.is_empty() {
+            cmd.env("GITFS_SSH_USER", &cred.ssh_user);
             ssh.push_str(r#" -l "$GITFS_SSH_USER""#);
         }
-        if let Some(key) = &cfg.credentials.ssh_key {
+        if let Some(key) = &cred.ssh_key {
             cmd.env("GITFS_SSH_KEY", key);
             ssh.push_str(r#" -o IdentitiesOnly=yes -i "$GITFS_SSH_KEY""#);
         }
         cmd.env("GIT_SSH_COMMAND", ssh);
     }
-    if !cfg.credentials.password.is_empty()
-        && (cfg.remote.starts_with("https://") || cfg.remote.starts_with("http://"))
-    {
+    if !cred.password.is_empty() && (url.starts_with("https://") || url.starts_with("http://")) {
         // Git's helper protocol is line based. Never interpolate secrets into
         // shell source, a URL, a command argument or the checkout's config.
-        let cred = &cfg.credentials;
         ensure!(
             !cred.username.contains(['\n', '\r']) && !cred.password.contains(['\n', '\r']),
             "invalid HTTP credentials"
@@ -69,7 +70,7 @@ fn git(cfg: &Config) -> Result<Command> {
 }
 
 pub fn clone(cfg: &Config, path: &Path) -> Result<Repository> {
-    let mut cmd = git(cfg)?;
+    let mut cmd = git(&cfg.remote, &cfg.credentials)?;
     cmd.args([
         "clone",
         "--no-local",
@@ -97,23 +98,26 @@ pub fn clone(cfg: &Config, path: &Path) -> Result<Repository> {
     Ok(repo)
 }
 
-pub fn fetch(repo: &Repository, cfg: &Config, spec: &str) -> Result<bool> {
+pub fn fetch(repo: &Repository, cfg: &Config, endpoint: &Endpoint, spec: &str) -> Result<bool> {
     if !repo.is_shallow() {
         return Ok(false);
     }
     // Keep the original shallow boundary. Reapplying --depth here would
     // disconnect local work from new upstream commits.
-    let output = git(cfg)?
-        .current_dir(repo.workdir().context("missing checkout")?)
-        .args([
-            "fetch",
-            "--no-tags",
-            "--no-recurse-submodules",
-            "origin",
-            spec,
-        ])
-        .output()
-        .context("starting git fetch for shallow checkout")?;
+    let output = git(
+        endpoint.alternate.unwrap_or(&cfg.remote),
+        &endpoint.credentials,
+    )?
+    .current_dir(repo.workdir().context("missing checkout")?)
+    .args([
+        "fetch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        endpoint.alternate.unwrap_or("origin"),
+        spec,
+    ])
+    .output()
+    .context("starting git fetch for shallow checkout")?;
     if !output.status.success() {
         return Err(Issue::output("fetch", &output.stderr).into());
     }

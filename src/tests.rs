@@ -1602,3 +1602,36 @@ fn writable_search_rechecks_directory_access_and_recovers_after_overflow() {
     fs.truncate(&note, 5, None).unwrap();
     assert_eq!(fs.search(dir, 0, "match").unwrap(), br#"["note"]"#);
 }
+
+#[test]
+fn alternate_transfers_leave_origin_and_its_credentials_alone() {
+    for options in ["", "depth=1"] {
+        let mut f = fixture(options);
+        let fs = &mut f.fs;
+        let mut cfg = (*fs.config).clone();
+        cfg.credentials.username = "primary".into();
+        cfg.credentials.password = "private".into();
+        cfg.credentials.ssh_key = Some("/primary/key".into());
+        cfg.credentials.ssh_user = "primary-user".into();
+        let other = url::Url::from_file_path(f.remote.path()).unwrap();
+        let endpoint = repository::Endpoint::new(&cfg, Some(other.as_str()));
+        assert!(endpoint.credentials.username.is_empty());
+        assert!(endpoint.credentials.password.is_empty());
+        assert!(endpoint.credentials.ssh_key.is_none());
+        assert!(endpoint.credentials.ssh_user.is_empty());
+        let offline = "ssh://git@127.0.0.1:1/unreachable";
+        fs.repo.remote_set_url("origin", offline).unwrap();
+        let tip = upstream(&f.remote, &[("peer", Some(b"remote"))]);
+        let id = endpoint
+            .fetch(&fs.repo, &cfg, "refs/gitfs/fallback")
+            .unwrap();
+        assert_eq!(id, tip);
+        fs.integrate(id).unwrap();
+        write(fs, "/current/local", b"saved");
+        fs.commit().unwrap();
+        endpoint.push(&fs.repo, &cfg).unwrap();
+        assert_eq!(content(&f.remote, "local"), b"saved");
+        assert_eq!(fs.repo.find_remote("origin").unwrap().url(), Some(offline));
+        assert_eq!(fs.repo.remotes().unwrap().len(), 1);
+    }
+}
