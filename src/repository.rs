@@ -251,7 +251,7 @@ impl<'a> Endpoint<'a> {
         match self.alternate {
             Some(url) => repo
                 .remote_anonymous(url)
-                .context(Issue::Failure("remote", "invalid fallback URL")),
+                .map_err(|_| Issue::Failure("remote", "invalid fallback URL").into()),
             None => Ok(repo.find_remote("origin")?),
         }
     }

@@ -1437,3 +1437,65 @@ fn concurrent_searches_see_complete_checkouts() {
     });
     m.finish();
 }
+
+#[test]
+#[ignore = "requires permission to mount GitFS"]
+fn mounted_fallback_reports_delivery_and_returns_to_origin() {
+    let project = seeded_project();
+    let mut m = Mounted::start_with_options(
+        &project,
+        &[
+            "-o",
+            "fallback_url=https://backup.invalid/project.git,merge_timeout=60,fetch_timeout=60,idle_fetch_timeout=60",
+        ],
+    );
+    let current = m.mount.join("current");
+    m.until(|| current.join("seed").is_file());
+    let checkout = &project.checkout;
+    let local = url::Url::from_file_path(&project.remote).unwrap();
+    git(
+        checkout,
+        &[
+            "config",
+            &format!("url.{local}.insteadOf"),
+            "https://backup.invalid/project.git",
+        ],
+    );
+    git(
+        checkout,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "ssh://git@127.0.0.1:1/unreachable",
+        ],
+    );
+    for (file, via) in [("first", "fallback HTTPS"), ("second", "origin")] {
+        fs::write(current.join(file), file).unwrap();
+        m.until(|| control(&project, &["status"], true).contains("Open writers: 0"));
+        control(&project, &["sync", "--wait"], true);
+        let status = control(&project, &["status"], true);
+        let head = git(&project.remote, &["rev-parse", "main"]);
+        assert!(
+            status.contains(&format!("Last push: {head} (confirmed via {via})")),
+            "{status}"
+        );
+        assert!(!status.contains("backup.invalid") && !status.contains("unreachable"));
+        assert_eq!(
+            git(&project.remote, &["show", &format!("main:{file}")]),
+            file
+        );
+        if file == "first" {
+            git(
+                checkout,
+                &[
+                    "remote",
+                    "set-url",
+                    "origin",
+                    project.remote.to_str().unwrap(),
+                ],
+            );
+        }
+    }
+    m.finish();
+}

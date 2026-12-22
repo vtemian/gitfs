@@ -1745,3 +1745,20 @@ fn fallback_never_bypasses_a_rejection_or_overwrites_a_competing_push() {
         );
     }
 }
+
+#[test]
+fn fallback_cannot_rewind_the_tracking_branch() {
+    let f = fallback_fixture("merge_timeout=60");
+    let fs = &f.fs;
+    let old = fs.repo.refname_to_id(TRACKING).unwrap();
+    let newer = upstream(&f.remote, &[("peer", Some(b"new"))]);
+    assert_eq!(fetch(&fs.repo, &fs.config).unwrap(), newer);
+    f.remote
+        .reference("refs/heads/main", old, true, "stale mirror")
+        .unwrap();
+    fs.repo.remote_set_url("origin", OFFLINE_SSH).unwrap();
+    let err = failover::fetch(&fs.repo, &fs.config).unwrap_err();
+    assert!(err.to_string().contains("last known origin tip"));
+    assert_eq!(fs.repo.refname_to_id(TRACKING).unwrap(), newer);
+    assert!(fs.repo.find_reference("refs/gitfs/fallback").is_err());
+}

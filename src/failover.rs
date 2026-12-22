@@ -82,10 +82,39 @@ fn fallback_name(cfg: &Config) -> &'static str {
     }
 }
 
+fn origin_name(repo: &Repository) -> &'static str {
+    let Ok(remote) = repo.find_remote("origin") else {
+        return "origin";
+    };
+    let url = remote
+        .pushurl()
+        .or_else(|| remote.url())
+        .unwrap_or_default();
+    match url.split_once("://") {
+        Some(("https", _)) => "origin HTTPS",
+        Some(("http", _)) => "origin HTTP",
+        Some(("ssh", _)) => "origin SSH",
+        None if url
+            .split_once(':')
+            .is_some_and(|(host, _)| !host.contains('/')) =>
+        {
+            "origin SSH"
+        }
+        _ => "origin",
+    }
+}
+
 pub fn push(repo: &Repository, cfg: &Config, fetched: Fetched, head: Oid) -> Result<&'static str> {
     if let Fetched::Origin(base) = fetched {
         match repository::push(repo, cfg) {
-            Ok(()) => return Ok("origin"),
+            Ok(()) => {
+                if cfg.fallback_url.is_none() {
+                    return Ok("origin");
+                }
+                let via = origin_name(repo);
+                log::info!("Pushed via {via}");
+                return Ok(via);
+            }
             Err(err) if unavailable(cfg, &err) => (),
             Err(err) => return Err(err),
         }
