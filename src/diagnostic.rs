@@ -26,6 +26,13 @@ const MISSING: &str = "check that the remote repository and branch exist and are
 const REJECTED: &str = "remote rejected the update, check push permissions and branch protection";
 
 impl Issue {
+    pub fn push_result(result: Result<(), Error>, rejected: bool) -> Result<(), Self> {
+        if rejected {
+            return Err(Self::Failure("push", REJECTED));
+        }
+        result.map_err(|error| Self::git("push", &error))
+    }
+
     pub fn git(action: &'static str, error: &Error) -> Self {
         let hint = match error.code() {
             ErrorCode::Auth => AUTH,
@@ -124,6 +131,26 @@ fn command_connection_failure(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rejected_ref_takes_precedence_over_the_transfer_result() {
+        let disconnect = || Error::new(ErrorCode::Eof, ErrorClass::Net, "early EOF");
+        for result in [
+            Ok(()),
+            Err(Error::from_str("callback failed")),
+            Err(disconnect()),
+        ] {
+            assert!(matches!(
+                Issue::push_result(result, true),
+                Err(Issue::Failure("push", REJECTED))
+            ));
+        }
+        assert!(matches!(
+            Issue::push_result(Err(disconnect()), false),
+            Err(Issue::Connection("push"))
+        ));
+    }
+
     #[test]
     fn only_transport_failures_are_eligible_for_failover() {
         use ErrorClass::*;

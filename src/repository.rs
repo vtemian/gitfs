@@ -270,17 +270,25 @@ impl<'a> Endpoint<'a> {
 
     pub fn push(&self, repo: &Repository, cfg: &Config) -> Result<()> {
         crate::lfs::push(repo, cfg, self)?;
+        // git2 passes only the callback's numeric error code back to libgit2.
+        // Keep a rejection separate from any later error on the connection.
+        let mut rejected = false;
         let mut cb = self.credentials.callbacks();
-        cb.push_update_reference(|_, reason| match reason {
-            Some(_) => Err(Error::from_str("remote rejected update")),
-            None => Ok(()),
+        cb.push_update_reference(|_, reason| {
+            if reason.is_some() {
+                rejected = true;
+                return Err(Error::from_str("remote rejected update"));
+            }
+            Ok(())
         });
         let mut opts = PushOptions::new();
         opts.remote_callbacks(cb);
         let name = format!("refs/heads/{}", cfg.branch);
-        self.remote(repo)?
-            .push(&[&format!("{name}:{name}")], Some(&mut opts))
-            .map_err(|e| Issue::git("push", &e))?;
+        let result = self
+            .remote(repo)?
+            .push(&[&format!("{name}:{name}")], Some(&mut opts));
+        drop(opts);
+        Issue::push_result(result, rejected)?;
         log::info!("Pushed {}", cfg.branch);
         Ok(())
     }
