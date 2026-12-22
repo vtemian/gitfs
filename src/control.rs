@@ -248,7 +248,13 @@ fn status(state: &Shared) -> Result<String> {
         .unwrap_or_else(|| "none".into());
     let last_push = progress
         .last_push
-        .map(|id| id.to_string())
+        .map(|(id, via)| {
+            if fs.config.fallback_url.is_some() {
+                format!("{id} (confirmed via {via})")
+            } else {
+                id.to_string()
+            }
+        })
         .unwrap_or_else(|| "none this session".into());
     let storage = if fs.config.repo.is_some() {
         "persistent"

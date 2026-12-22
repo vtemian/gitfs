@@ -1,8 +1,8 @@
 use crate::{
     control::{Reply, Server},
     diagnostic::Issue,
+    failover::{self, Fetched},
     fs::{Filesystem, errno},
-    repository,
 };
 use anyhow::{Context, Result, anyhow};
 use git2::{Oid, Repository};
@@ -56,7 +56,7 @@ pub fn request<T>(
 pub struct Progress {
     pub network: &'static str,
     pub retry: Option<Instant>,
-    pub last_push: Option<Oid>,
+    pub last_push: Option<(Oid, &'static str)>,
     pub error: Option<Issue>,
 }
 
@@ -73,7 +73,7 @@ impl Default for Progress {
 
 pub(super) enum Event {
     Sync(Option<Reply>),
-    Fetched(Result<Oid>),
+    Fetched(Result<Fetched>),
     Stop,
 }
 
@@ -124,7 +124,7 @@ fn run(state: Shared, events: Sender<Event>, rx: Receiver<Event>) -> Result<()> 
             .name("gitfs-fetch".into())
             .spawn_scoped(scope, move || {
                 while requests.recv().is_ok() {
-                    let result = repository::fetch(&downloader, &cfg);
+                    let result = failover::fetch(&downloader, &cfg);
                     if events.send(Event::Fetched(result)).is_err() {
                         break;
                     }
@@ -144,7 +144,7 @@ fn run(state: Shared, events: Sender<Event>, rx: Receiver<Event>) -> Result<()> 
         .refname_to_id(&format!("refs/remotes/origin/{}", cfg.branch))?;
     drop(fs);
     if local != remote {
-        let tip = repository::fetch(&network, &cfg).context("final fetch")?;
+        let tip = failover::fetch(&network, &cfg).context("final fetch")?;
         apply(&state, &network, tip).context("final sync")?;
     }
     Ok(())
@@ -342,14 +342,14 @@ fn respond(waiting: &mut Vec<Reply>, message: &str) {
     }
 }
 
-fn apply(state: &Shared, network: &Repository, upstream: Oid) -> Result<bool> {
+fn apply(state: &Shared, network: &Repository, upstream: Fetched) -> Result<bool> {
     let mut fs = lock(state)?;
     if fs.busy() || !fs.batch.is_empty() {
         return Ok(false);
     }
     let invalidate = fs.invalidate.clone();
     let mut paths = crate::fs::CheckoutChanges::default();
-    let result = fs.checkout(upstream, invalidate.as_ref().map(|_| &mut paths));
+    let result = fs.checkout(upstream.tip(), invalidate.as_ref().map(|_| &mut paths));
     if let Some(notify) = invalidate
         && !paths.is_empty()
     {
@@ -371,16 +371,16 @@ fn apply(state: &Shared, network: &Repository, upstream: Oid) -> Result<bool> {
         let head = fs.repo.head()?.peel_to_commit()?.id();
         fs.progress.network = "pushing";
         drop(fs);
-        let result = repository::push(network, &cfg);
+        let result = failover::push(network, &cfg, upstream, head);
         let mut fs = lock(state)?;
         fs.progress.network = "idle";
-        result.map_err(|err| {
+        let via = result.map_err(|err| {
             Issue::sync(
                 &err,
                 Issue::Failure("push", "check write access and branch protection"),
             )
         })?;
-        fs.progress.last_push = Some(head);
+        fs.progress.last_push = Some((head, via));
     }
     Ok(true)
 }
@@ -424,7 +424,9 @@ mod tests {
             }
             // Complete the pre-commit fetch. A push using this stale result
             // would advance origin/main before the next request.
-            events.send(Event::Fetched(Ok(base))).unwrap();
+            events
+                .send(Event::Fetched(Ok(Fetched::Origin(base))))
+                .unwrap();
             requests.recv_timeout(timeout).unwrap();
             assert_eq!(
                 lock(&state)

@@ -39,6 +39,7 @@ pub struct Credentials {
 #[derive(Clone)]
 pub struct Config {
     pub remote: String,
+    pub fallback_url: Option<url::Url>,
     pub mount: PathBuf,
     pub repo: Option<PathBuf>,
     pub depth: i32,
@@ -114,6 +115,7 @@ impl Cli {
         let mut owner = user.name;
         let mut opts = Config {
             remote: self.remote_url,
+            fallback_url: None,
             mount: self.mount_point,
             repo: None,
             depth: 0,
@@ -184,6 +186,21 @@ impl Cli {
                 "cache_dir" => {
                     ensure!(!value.is_empty(), "cache_dir requires a private directory");
                     opts.cache_dir = Some(std::path::absolute(value)?);
+                }
+                "fallback_url" => {
+                    let url = url::Url::parse(value).context("invalid fallback_url")?;
+                    ensure!(
+                        (value.starts_with("https://") || value.starts_with("ssh://"))
+                            && url.host().is_some()
+                            && url.path().len() > 1
+                            && url.password().is_none()
+                            && (url.scheme() == "ssh" || url.username().is_empty())
+                            && url.query().is_none()
+                            && url.fragment().is_none()
+                            && !value.chars().any(|c| c.is_control() || c.is_whitespace()),
+                        "fallback_url requires an HTTPS or SSH repository URL without secrets"
+                    );
+                    opts.fallback_url = Some(url);
                 }
                 "repo_path" => opts.repo = Some(std::path::absolute(value)?),
                 "search_transport" => {
@@ -416,6 +433,32 @@ mod tests {
     use super::*;
     fn config(options: &str) -> Result<Config> {
         Cli::try_parse_from(["gitfs", "-o", options, "git@example.test:org/repo", "/mnt"])?.config()
+    }
+
+    #[test]
+    fn fallback_url_is_optional_and_does_not_accept_inline_secrets() {
+        assert!(config("ro").unwrap().fallback_url.is_none());
+        for url in [
+            "https://example.test/a.git",
+            "ssh://git@example.test:22/a.git",
+        ] {
+            let cfg = config(&format!("fallback_url={url}")).unwrap();
+            assert_eq!(cfg.fallback_url.unwrap().as_str(), url);
+        }
+        for invalid in [
+            "",
+            "http://example.test/a",
+            "file:///tmp/a",
+            "https://token@example.test/a",
+            "ssh://git:token@example.test/a",
+            "https://example.test/a?token=secret",
+            "https://example.test/a#secret",
+            "ssh://host",
+            "ssh://host/a\n",
+        ] {
+            let err = config(&format!("fallback_url={invalid}")).err().unwrap();
+            assert!(!format!("{err:#}").contains("token"));
+        }
     }
 
     #[test]

@@ -115,7 +115,7 @@ impl Checkout {
             "repo_path contains unsynchronized work, recover it before remounting"
         );
         let tracking = repo.refname_to_id(&format!("refs/remotes/origin/{}", cfg.branch))?;
-        let upstream = fetch(&repo, cfg)?;
+        let upstream = crate::failover::fetch(&repo, cfg)?.tip();
         ensure!(
             upstream == tracking || repo.graph_descendant_of(upstream, tracking)?,
             "upstream history was rewritten, use a fresh checkout"

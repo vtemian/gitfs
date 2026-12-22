@@ -1635,3 +1635,113 @@ fn alternate_transfers_leave_origin_and_its_credentials_alone() {
         assert_eq!(fs.repo.remotes().unwrap().len(), 1);
     }
 }
+
+// Exercise both Git implementations without a network service or credentials.
+// Only this disposable checkout rewrites the HTTPS URL to the local bare repo.
+fn fallback_fixture(options: &str) -> Fixture {
+    let f = fixture(&format!(
+        "fallback_url=https://backup.invalid/project.git,{options}"
+    ));
+    let local = url::Url::from_file_path(f.remote.path()).unwrap();
+    f.fs.repo
+        .config()
+        .unwrap()
+        .set_str(
+            &format!("url.{local}.insteadOf"),
+            "https://backup.invalid/project.git",
+        )
+        .unwrap();
+    f
+}
+
+const OFFLINE_SSH: &str = "ssh://git@127.0.0.1:1/unreachable";
+const TRACKING: &str = "refs/remotes/origin/main";
+
+#[test]
+fn fallback_handles_a_fetch_outage_and_final_push() {
+    for options in ["merge_timeout=60", "depth=1,merge_timeout=60"] {
+        let f = fallback_fixture(options);
+        f.fs.repo.remote_set_url("origin", OFFLINE_SSH).unwrap();
+        upstream(&f.remote, &[("peer", Some(b"remote"))]);
+        let state = Arc::new(Mutex::new(f.fs));
+        let worker = Worker::start(state.clone()).unwrap();
+        write(&mut state.lock().unwrap(), "/current/local", b"saved");
+        worker.finish().unwrap();
+        let fs = state.lock().unwrap();
+        let head = f.remote.head().unwrap().target().unwrap();
+        assert_eq!(fs.progress.last_push, Some((head, "fallback HTTPS")));
+        assert_eq!(fs.repo.refname_to_id(TRACKING).unwrap(), head);
+        assert_eq!(content(&f.remote, "local"), b"saved");
+        assert_eq!(content(&f.remote, "peer"), b"remote");
+        fs.repo
+            .remote_set_url("origin", f.remote.path().to_str().unwrap())
+            .unwrap();
+        assert_eq!(
+            failover::fetch(&fs.repo, &fs.config).unwrap(),
+            failover::Fetched::Origin(head)
+        );
+    }
+}
+
+#[test]
+fn fallback_rechecks_the_tip_after_an_interrupted_push() {
+    for already_accepted in [false, true] {
+        let mut f = fallback_fixture("merge_timeout=60");
+        let fs = &mut f.fs;
+        let base = failover::fetch(&fs.repo, &fs.config).unwrap();
+        write(fs, "/current/local", b"saved");
+        fs.commit().unwrap();
+        let head = fs.repo.head().unwrap().target().unwrap();
+        if already_accepted {
+            // Publish without updating origin/main, as if the acknowledgement was lost.
+            let url = f.remote.path().to_str().unwrap();
+            repository::Endpoint::new(&fs.config, Some(url))
+                .push(&fs.repo, &fs.config)
+                .unwrap();
+            assert_eq!(fs.repo.refname_to_id(TRACKING).unwrap(), base.tip());
+            // A second push would fail, but fetching the accepted tip still works.
+            fs.repo
+                .config()
+                .unwrap()
+                .set_str(
+                    &format!("url.{OFFLINE_SSH}.pushInsteadOf"),
+                    "https://backup.invalid/project.git",
+                )
+                .unwrap();
+        }
+        fs.repo
+            .remote_set_pushurl("origin", Some(OFFLINE_SSH))
+            .unwrap();
+        assert_eq!(
+            failover::push(&fs.repo, &fs.config, base, head).unwrap(),
+            "fallback HTTPS"
+        );
+        assert_eq!(f.remote.head().unwrap().target().unwrap(), head);
+        assert_eq!(fs.repo.refname_to_id(TRACKING).unwrap(), head);
+    }
+}
+
+#[test]
+fn fallback_never_bypasses_a_rejection_or_overwrites_a_competing_push() {
+    for offline in [false, true] {
+        let mut f = fallback_fixture("merge_timeout=60");
+        let fs = &mut f.fs;
+        let base = failover::fetch(&fs.repo, &fs.config).unwrap();
+        write(fs, "/current/local", b"saved");
+        fs.commit().unwrap();
+        let head = fs.repo.head().unwrap().target().unwrap();
+        let peer = upstream(&f.remote, &[("peer", Some(b"change"))]);
+        if offline {
+            fs.repo
+                .remote_set_pushurl("origin", Some(OFFLINE_SSH))
+                .unwrap();
+        }
+        assert!(failover::push(&fs.repo, &fs.config, base, head).is_err());
+        assert_eq!(f.remote.head().unwrap().target().unwrap(), peer);
+        // Only a connection failure warrants a new fetch.
+        assert_eq!(
+            fs.repo.refname_to_id(TRACKING).unwrap(),
+            if offline { peer } else { base.tip() }
+        );
+    }
+}

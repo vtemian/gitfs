@@ -2,6 +2,7 @@ mod cache;
 mod config;
 mod control;
 mod diagnostic;
+mod failover;
 mod fs;
 #[cfg(target_os = "macos")]
 mod fskit;
