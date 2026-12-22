@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Set [`fallback_url`](docs/synchronization.md#use-a-fallback-url) to retry sync over another transport when a connection fails. GitFS checks the remote tip before retrying an interrupted push.
+
 ## 3.0.0 - 2026-12-21
 
 - **Breaking change on macOS.** GitFS now uses the [GitFS.app FSKit extension](docs/usage.md#macos) on macOS 26 or later. It no longer uses macFUSE. Enable the extension before mounting and remove positive `metadata_timeout` values and `allow_other` from macOS mount options.

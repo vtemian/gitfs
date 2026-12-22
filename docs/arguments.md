@@ -59,6 +59,7 @@ See [Git LFS setup and recovery](mounts.md#git-lfs). Install the Git LFS client 
 | `fetch_timeout` | 30 | Active polling interval in seconds, including while a writer is open |
 | `min_idle_times` | 10 | Number of quiet periods without filesystem requests or open writers before idle polling |
 | `idle_fetch_timeout` | 1800 | Idle polling interval in seconds |
+| `fallback_url` | Unset | [Alternate HTTPS or SSH URL](synchronization.md#use-a-fallback-url) for the same repository when a sync connection fails. Requires a build newer than 3.0.0 |
 | `username` | URL user | Username for HTTP authentication with a password |
 | `password` | Empty | HTTP password or token. Prefer a Git credential helper to keep secrets out of process arguments |
 | `ssh_user` | URL user or git | SSH login |

@@ -20,6 +20,23 @@ git -C "$work/remote.git" show main:hello.txt
 
 If you see the old text or a missing file, check again after GitFS has had a chance to push. Neither a snapshot in `history/` nor the end of the quiet period confirms delivery. Another mount still needs to fetch and apply the change before its readers see it.
 
+## Use a fallback URL
+
+If SSH becomes unavailable after you mount a repository, GitFS can retry over HTTPS. This option is available in source builds after 3.0.0. Use two trusted URLs for the **same writable repository**. A separate mirror can share history and still send your changes to the wrong place.
+
+For example, on Linux, replace `owner/project` in both URLs and use an empty mount directory.
+
+```sh
+mount -t fuse.gitfs -o allow_root=false,branch=main,fallback_url=https://github.com/owner/project.git \
+  git@github.com:owner/project.git /mnt/project
+```
+
+The initial clone needs the primary URL. Each sync starts there too. If the connection fails during fetch, GitFS fetches through the fallback and uses it for any push in that sync. If the connection drops during a push, GitFS checks the branch tip through the fallback before sending anything again. An accepted commit needs no second push. A competing update needs another sync first.
+
+- Set up a Git credential helper for HTTPS or an SSH agent for an `ssh://git@host/owner/project.git` fallback. GitFS keeps the primary mount credentials separate. Leave passwords, tokens, query strings and fragments out of the URL.
+- Authentication errors, certificate errors and rejected updates do not trigger failover. GitFS also refuses a fallback branch that lacks the last known upstream commit.
+- With `log_level=info`, the log identifies the successful transport. [Check the remote branch](#check-a-push) before discarding a checkout after an outage.
+
 ## Two writers
 
 To reproduce a conflict, finish the [local example](mounts.md#local-example) with the mount still running. Keep a file open for writing on descriptor 3 while the other clone changes the same line.
