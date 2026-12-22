@@ -22,7 +22,7 @@ If you see the old text or a missing file, check again after GitFS has had a cha
 
 ## Use a fallback URL
 
-If SSH becomes unavailable after you mount a repository, GitFS can retry over HTTPS. This option is available in source builds after 3.0.0. Use two trusted URLs for the **same writable repository**. A separate mirror can share history and still send your changes to the wrong place.
+If SSH becomes unavailable after you mount a repository, GitFS can retry over HTTPS. Build from `main` to use this option. The 3.0.0 release binaries lack it. Use two trusted URLs for the **same writable repository**. A separate mirror can share history and still send your changes to the wrong place.
 
 For example, on Linux, replace `owner/project` in both URLs and use an empty mount directory.
 
@@ -35,6 +35,7 @@ The initial clone needs the primary URL. Each sync starts there too. If the conn
 
 - Set up a Git credential helper for HTTPS or an SSH agent for an `ssh://git@host/owner/project.git` fallback. GitFS keeps the primary mount credentials separate. Leave passwords, tokens, query strings and fragments out of the URL.
 - Authentication errors, certificate errors and rejected updates do not trigger failover. GitFS also refuses a fallback branch that lacks the last known upstream commit.
+- Git LFS can retry uploads and on-demand downloads when its batch service is unreachable. GitFS uploads the objects before pushing the branch. An explicit `lfs.url` can direct both transports to the same LFS service.
 - With `log_level=info`, the log identifies the successful transport. [Check the remote branch](#check-a-push) before discarding a checkout after an outage.
 
 ## Two writers
