@@ -861,6 +861,61 @@ fn mounted_lfs_roundtrip() {
 
 #[test]
 #[ignore = "requires permission to mount GitFS and the git-lfs tool"]
+fn mounted_lfs_retries_a_disconnected_batch_endpoint() {
+    let project = Project::empty();
+    let peer = &project.peer;
+    git(peer, &["lfs", "install", "--local"]);
+    fs::write(
+        peer.join(".gitattributes"),
+        "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+    )
+    .unwrap();
+    fs::write(peer.join("asset.bin"), b"from peer").unwrap();
+    project.publish("add LFS asset");
+    let mut m = Mounted::start_with_options(
+        &project,
+        &[
+            "-o",
+            "fallback_url=https://backup.invalid/project.git,merge_timeout=60,fetch_timeout=60,idle_fetch_timeout=60",
+        ],
+    );
+    let path = m.mount.join("current/asset.bin");
+    m.until(|| path.is_file());
+    // Keep origin's Git transport up. Only its LFS batch API is unreachable.
+    let checkout = &project.checkout;
+    let local = url::Url::from_file_path(&project.remote).unwrap();
+    git(
+        checkout,
+        &[
+            "config",
+            &format!("url.{local}.insteadOf"),
+            "https://backup.invalid/project.git",
+        ],
+    );
+    git(
+        checkout,
+        &[
+            "config",
+            "remote.origin.lfsurl",
+            "https://127.0.0.1:1/unreachable",
+        ],
+    );
+    git(checkout, &["config", "lfs.transfer.maxretries", "1"]);
+    assert_eq!(fs::read(&path).unwrap(), b"from peer");
+    fs::write(&path, b"from mount").unwrap();
+    m.until(|| control(&project, &["status"], true).contains("Open writers: 0"));
+    control(&project, &["sync", "--wait"], true);
+    let status = control(&project, &["status"], true);
+    assert!(status.contains("confirmed via fallback HTTPS"), "{status}");
+    assert!(!status.contains("127.0.0.1"));
+    project.pull(peer);
+    assert_eq!(fs::read(peer.join("asset.bin")).unwrap(), b"from mount");
+    assert_eq!(git(checkout, &["remote"]), "origin");
+    m.finish();
+}
+
+#[test]
+#[ignore = "requires permission to mount GitFS and the git-lfs tool"]
 fn mounted_lfs_retries_before_publishing_git_ref() {
     use sha2::{Digest, Sha256};
     let project = seeded_project();

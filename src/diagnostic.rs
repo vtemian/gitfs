@@ -63,7 +63,10 @@ impl Issue {
             AUTH
         } else if text.contains("remote rejected") || text.contains("protected branch") {
             REJECTED
-        } else if command && command_connection_failure(&text) {
+        } else if command
+            && (command_connection_failure(&text)
+                || (action.starts_with("Git LFS ") && text.lines().any(lfs_connection_failure)))
+        {
             return Self::Connection(action);
         } else if text.contains("could not resolve")
             || text.contains("failed to connect")
@@ -126,6 +129,38 @@ fn command_connection_failure(text: &str) -> bool {
                 .iter()
                 .any(|s| line.contains(s)))
     })
+}
+
+// LFS wraps the SSH or Go HTTP client's local diagnostic in a batch error.
+// Smudge also prepends the missing object's description. Don't search an
+// arbitrary server response for words like "timeout" or "dial tcp".
+fn lfs_connection_failure(line: &str) -> bool {
+    let message = if line.starts_with("error downloading object: <unknown file> ") {
+        line.split_once("): batch ").map(|(_, m)| m)
+    } else {
+        line.strip_prefix("batch ")
+    };
+    let Some(message) = message else { return false };
+    if let Some(ssh) = message.strip_prefix("request: ssh: ") {
+        return ssh.starts_with("connect to host ")
+            || ssh.starts_with("could not resolve hostname ");
+    }
+    let Some((_, cause)) = message
+        .strip_prefix("response: post \"")
+        .and_then(|m| m.split_once("\": dial tcp"))
+    else {
+        return false;
+    };
+    if let Some(lookup) = cause.strip_prefix(": lookup ") {
+        return lookup.ends_with(": no such host") || lookup.ends_with(": i/o timeout");
+    }
+    let Some(cause) = cause.strip_prefix(' ') else {
+        return false;
+    };
+    cause.ends_with(": connect: connection refused")
+        || cause.ends_with(": connect: network is unreachable")
+        || cause.ends_with(": connect: connection timed out")
+        || cause.ends_with(": i/o timeout")
 }
 
 #[cfg(test)]
@@ -208,6 +243,41 @@ mod tests {
         ] {
             let issue = Issue::output("fetch", text.as_bytes());
             assert_eq!(matches!(issue, Issue::Connection(_)), expected, "{issue}");
+        }
+    }
+
+    #[test]
+    fn lfs_retries_only_local_batch_connection_failures() {
+        for (text, retry) in [
+            (
+                "batch request: ssh: connect to host host port 22: Connection refused: exit status 255",
+                true,
+            ),
+            (
+                "batch response: Post \"https://host/path\": dial tcp 127.0.0.1:443: connect: connection refused",
+                true,
+            ),
+            (
+                "Error downloading object: <unknown file> (abc): Smudge error: Error downloading <unknown file> (abc123): batch response: Post \"https://host/path\": dial tcp: lookup host: no such host",
+                true,
+            ),
+            (
+                "remote: batch request: ssh: connect to host host port 22: Connection refused",
+                false,
+            ),
+            ("batch request: ssh: Permission denied (publickey)", false),
+            (
+                "batch response: Post \"https://host/path\": tls: failed to verify certificate",
+                false,
+            ),
+            (
+                "batch response: server reported dial tcp 127.0.0.1:443: connect: connection refused",
+                false,
+            ),
+        ] {
+            let issue = Issue::output("Git LFS upload", text.as_bytes());
+            assert_eq!(matches!(issue, Issue::Connection(_)), retry, "{text}");
+            assert!(!issue.to_string().contains("https://"));
         }
     }
 

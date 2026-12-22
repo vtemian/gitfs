@@ -10,7 +10,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use crate::{config::Config, diagnostic::Issue, repository::Endpoint};
+use crate::{config::Config, diagnostic::Issue, failover, repository::Endpoint};
 
 #[derive(Clone)]
 pub struct Options {
@@ -119,7 +119,7 @@ fn digest(mut input: &File, mut output: impl Write) -> io::Result<Pointer> {
     Ok(Pointer { oid, size })
 }
 
-fn client(root: &Path, endpoint: &Endpoint) -> Command {
+fn client(root: &Path, endpoint: &Endpoint, branch: &str) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(root)
         .env_remove("GIT_DIR")
@@ -137,8 +137,14 @@ fn client(root: &Path, endpoint: &Endpoint) -> Command {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     if let Some(url) = endpoint.alternate {
+        // Smudge has no remote argument. Its branch setting takes precedence
+        // over remote.lfsdefault. Scope both to this invocation.
         cmd.arg("-c")
-            .arg(format!("remote.gitfs-fallback.url={url}"));
+            .arg(format!("remote.gitfs-fallback.url={url}"))
+            .args(["-c", "remote.lfsdefault=gitfs-fallback"])
+            .args(["-c", "lfs.remote.autodetect=false"])
+            .arg("-c")
+            .arg(format!("branch.{branch}.remote=gitfs-fallback"));
     }
     cmd.arg("lfs");
     if let Some(key) = &endpoint.credentials.ssh_key {
@@ -178,7 +184,11 @@ fn transfer(cmd: &mut Command, input: Option<&str>) -> Result<()> {
 
 pub fn push(repo: &Repository, cfg: &Config, endpoint: &Endpoint) -> Result<()> {
     if cfg.lfs.enabled && cfg.lfs.auto_push && repo.path().join("lfs/objects").is_dir() {
-        let mut cmd = client(repo.workdir().context("missing checkout")?, endpoint);
+        let mut cmd = client(
+            repo.workdir().context("missing checkout")?,
+            endpoint,
+            &cfg.branch,
+        );
         let remote = if endpoint.alternate.is_some() {
             "gitfs-fallback"
         } else {
@@ -201,8 +211,21 @@ impl std::error::Error for Missing {}
 
 impl Missing {
     pub fn fetch(&self, root: &Path, cfg: &Config) -> Result<()> {
-        let mut cmd = client(root, &Endpoint::new(cfg, None));
-        transfer(cmd.arg("smudge"), Some(&self.0.encode()))?;
+        let pointer = self.0.encode();
+        let download = |endpoint: &Endpoint| {
+            let mut cmd = client(root, endpoint, &cfg.branch);
+            transfer(cmd.arg("smudge"), Some(&pointer))
+        };
+        if let Err(err) = download(&Endpoint::new(cfg, None)) {
+            if !failover::unavailable(cfg, &err) {
+                return Err(err);
+            }
+            download(&failover::alternate(cfg)?)?;
+            log::info!(
+                "Downloaded Git LFS object via {}",
+                failover::fallback_name(cfg)
+            );
+        }
         ensure!(
             self.0.path(&root.join(".git")).is_file(),
             "Git LFS did not download {}",

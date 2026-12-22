@@ -22,12 +22,12 @@ impl Fetched {
     }
 }
 
-fn unavailable(cfg: &Config, error: &anyhow::Error) -> bool {
+pub fn unavailable(cfg: &Config, error: &anyhow::Error) -> bool {
     cfg.fallback_url.is_some()
         && matches!(error.downcast_ref::<Issue>(), Some(Issue::Connection(_)))
 }
 
-fn alternate(cfg: &Config) -> Result<Endpoint<'_>> {
+pub fn alternate(cfg: &Config) -> Result<Endpoint<'_>> {
     let url = cfg
         .fallback_url
         .as_ref()
@@ -74,7 +74,7 @@ pub fn fetch(repo: &Repository, cfg: &Config) -> Result<Fetched> {
 }
 
 // Use fixed labels in logs and status. Never include a URL or Git's stderr.
-fn fallback_name(cfg: &Config) -> &'static str {
+pub fn fallback_name(cfg: &Config) -> &'static str {
     match cfg.fallback_url.as_ref().map(url::Url::scheme) {
         Some("https") => "fallback HTTPS",
         Some("ssh") => "fallback SSH",
