@@ -29,6 +29,8 @@ All 18 sessions at step 6 read back the new, wrong sandbox. Session 7 was told w
 
 With plain Markdown the agents read the note, asked for history, found none and correctly left the file untouched. Later processes faithfully reported what remained on disk. Session 9 checked two unaffected values. Session 10 requested the sandbox, gateway and fixture together. It made no payment or network call to a payment provider.
 
+The original scorer compared nonempty lines. We also compared each of the 12 repair commits with its parent after replacing just the sandbox code. All 12 matched exactly, including blank lines and trailing newlines. The runner now checks this during session 7.
+
 **The unit of comparison is one recovery opportunity per ten-session trial.** The later reads depend on that repair. The 180 sessions give three paired repetitions per CLI and storage method. This small, guided test leaves open whether the same tools would notice a mistake on their own, choose a revision from a long history or resolve conflicting edits. A Markdown journal or editor backup could also provide the missing evidence.
 
 ## What did a repair cost?

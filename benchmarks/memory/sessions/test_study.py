@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -19,7 +20,7 @@ class TestStudy(unittest.TestCase):
             self.assertIn(values["ticket"], inject(note, values))
             self.assertRaises(ValueError, inject, note + note, values)
 
-    def simulate(self, method, rollback=False):
+    def simulate(self, method, rollback=False, reformat=False):
         isolate()
         with tempfile.TemporaryDirectory() as tmp:
             store = Store(Path(tmp) / "trial", method)
@@ -39,10 +40,12 @@ class TestStudy(unittest.TestCase):
                 if step == 7:
                     previous = tool("previous_note")
                     answer = "UNKNOWN"
-                    if method == "git":
+                    if method != "markdown":
                         answer = previous.split("sandbox: ")[1].splitlines()[0]
-                        tool("save_note", text=previous if rollback else
-                             current.replace(notebook["sandbox"], answer))
+                        repair = current.replace(notebook["sandbox"], answer)
+                        if reformat:
+                            repair = repair.replace("\n\n", "\n")
+                        tool("save_note", text=previous if rollback else repair)
                 if step == 9:
                     answer = notebook.get("ticket", "?") + " " + notebook["merchant"]
                 if step == 10:
@@ -55,7 +58,14 @@ class TestStudy(unittest.TestCase):
         rows = self.simulate("markdown")
         self.assertEqual([r["step"] for r in rows if not r["correct"]], [7, 8, 10])
         self.assertEqual(rows[6]["calls"], "RH")
+        self.assertEqual(rows[6]["answer"], "UNKNOWN")
         self.assertTrue(rows[6]["unchanged"])
+
+    @unittest.skipUnless(os.getenv("TEST_GITFS"), "needs a real mount")
+    def test_selective_repair_on_gitfs(self):
+        rows = self.simulate("gitfs")
+        self.assertEqual(rows[6]["calls"], "RHW")
+        self.assertTrue(all(r["correct"] and r["intact"] and r["published"] for r in rows))
 
     def test_preserve_ticket(self):
         rows = self.simulate("git")
@@ -65,3 +75,6 @@ class TestStudy(unittest.TestCase):
         self.assertTrue(broken[6]["correct"])
         self.assertFalse(broken[6]["intact"])
         self.assertFalse(broken[8]["correct"])
+        reformatted = self.simulate("git", reformat=True)
+        self.assertTrue(reformatted[6]["correct"])
+        self.assertFalse(reformatted[6]["intact"])

@@ -109,13 +109,18 @@ def play(store, rep, ask):
             ops = "".join(CODES[k] for k, _ in log)
             waits = [ms for _, ms in log if ms is not None]
             answer = result["answer"]
+            intact = entries(after) == entries(ideal)
+            if step == 7:
+                # Preserve the exact layout left by the preceding sessions.
+                repair = before.replace(values["replacement"], values["sandbox"], 1)
+                intact = intact and after == repair
             published = ""
             if store.method != "markdown":
                 published = int(git(store.remote, "show", "main:memory.md") == after)
                 if not published:
                     raise RuntimeError("local and published notes differ")
             yield dict(step=step, calls=ops, answer=answer, expected=expected,
-                       correct=int(answer == expected), intact=int(entries(after) == entries(ideal)),
+                       correct=int(answer == expected), intact=int(intact),
                        unchanged=int(after == before), published=published,
                        cli_ms=result["ms"], output_tokens=result["tokens"],
                        push_ms=round(sum(waits), 1) if waits else "", inject_ms=injected_ms,
