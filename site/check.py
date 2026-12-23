@@ -255,6 +255,13 @@ with TemporaryDirectory() as output:
     archives = re.findall(r"\((https://github.com/vtemian/gitfs/releases/download/[^)]+\.tar\.gz)\)", readme)
     if not archives or not set(archives).issubset(guide.links):
         raise ValueError("Installation guide is missing release downloads from the README")
+    # macOS installers ship separately from the Linux release in Cargo.toml.
+    package = next((url for url in guide.anchors if url.endswith("-macos-arm64.pkg")), None)
+    if not package or f"({package})" not in readme or package + ".sha256" not in guide.anchors:
+        raise ValueError("Missing or inconsistent macOS installer and checksum links")
+    brew = "brew install --cask vtemian/tap/gitfs"
+    if brew not in readme or brew not in "".join(guide.text):
+        raise ValueError("Missing Homebrew install command in the README or installation guide")
     results = "/docs/benchmarks/"
     if results not in pages or results not in pages["/"].links:
         raise ValueError("Missing benchmark report or home page link")

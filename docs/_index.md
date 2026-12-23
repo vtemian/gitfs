@@ -22,7 +22,9 @@ memory/
 
 ## Mount
 
-[Install GitFS](usage.md#installation). On Linux, replace `REPOSITORY` with a local path, an SSH address or an HTTPS URL. Mount an existing `main` branch in an empty directory you own.
+On a Mac, [install with Homebrew or download the macOS installer](usage.md#macos).
+
+On Linux, [install GitFS](usage.md#installation) and replace `REPOSITORY` with a local path, an SSH address or an HTTPS URL. Mount an existing `main` branch in an empty directory you own.
 
 ```sh
 mkdir memory
