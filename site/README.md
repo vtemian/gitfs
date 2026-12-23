@@ -10,6 +10,10 @@ hugo -s site --panicOnWarning
 
 The Python check builds into a temporary directory. The last command builds the public files in `build/site`. Keep the top-level `404.html` and `_headers` in the output.
 
+Pull requests that change the site, manual, benchmark inputs, `Cargo.toml`, root `README.md` or website workflow run the Node tests and Python check. The check builds the site with Hugo. Only `main` can publish to Cloudflare Pages.
+
+The [CI workflow](../.github/workflows/ci.yml) compares the whole pull request or push. If you also change code or dependencies, the Linux and macOS builds run as well. Manual CI runs and `release:` pushes keep the full build matrix.
+
 ## Check the user actions locally
 
 The homepage, agent memory guide and template emit a browser event on an explicit action. Paste this listener into the browser console on the page you want to test.
