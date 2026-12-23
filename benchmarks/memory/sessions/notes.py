@@ -140,6 +140,9 @@ def dispatch(store, request):
 
 
 def isolate():
+    for key in list(os.environ):
+        if key == "GIT_CONFIG" or key.startswith("GIT_CONFIG_"):
+            del os.environ[key]
     os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
                       GIT_TERMINAL_PROMPT="0")
     for key in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "SENTRY_DSN"):
