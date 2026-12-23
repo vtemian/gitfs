@@ -27,6 +27,15 @@ Each repetition has its own synthetic checkout identifiers. All six CLI and stor
 
 The summary counts initial read/write pairs with the correct answer and intact note, then counts selective repairs with `RHW`, the original answer, a changed file and all required lines. It reports unchanged `UNKNOWN` replies separately. Read-only checks require the expected answer and an unchanged file. `repair_cli_ms` and `repair_tokens` are medians over all three session 7 attempts in each cell. The publication median excludes setup and the injected edit.
 
+## Check the storage independently
+
+With GitFS installed and mounting enabled, run the following from the repository root on Linux or macOS. This test seeds the note as it would look after session 5, writes both the error and the repair, then unmounts. It mounts the same local remote with a fresh checkout and verifies the repaired note, the damaged parent in `history/` and the original in Git. It makes no model calls.
+
+```bash
+cd benchmarks/memory/sessions
+TEST_REMOUNT=1 python3 -B -m unittest -v test_remount
+```
+
 ## Repeat the experiment
 
 Use a trusted Linux host with a writable FUSE 3 setup, Git, Python 3 and GitFS 3.0.0 on the noninteractive SSH path. Use a controller with Python 3, `/usr/bin/ssh`, a simple SSH alias and both CLIs already signed in. All Python code uses the standard library. The following commands assume Bash and start at the repository root.
