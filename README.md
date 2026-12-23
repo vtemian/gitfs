@@ -37,9 +37,9 @@ On **macOS 26 or later (Apple silicon)**, Homebrew runs the signed installer and
 brew install --cask vtemian/tap/gitfs
 ```
 
-Without Homebrew, [download GitFS 3.0.0 for macOS (.pkg)](https://github.com/vtemian/gitfs/releases/download/macos-v3.0.0/GitFS-3.0.0-macos-arm64.pkg) and follow the [macOS guide](https://gitfs.md/docs/usage/#macos) to verify the package and add `gitfs` to your path.
+Without Homebrew, [download GitFS 3.0.0 for macOS (.pkg)](https://github.com/vtemian/gitfs/releases/download/macos-v3.0.0/GitFS-3.0.0-macos-arm64.pkg). The [macOS guide](https://gitfs.md/docs/usage/#macos) covers checksum verification, shell setup and mounting a local repository.
 
-Before the first mount, enable **GitFS** in **System Settings → General → Login Items & Extensions → File System Extensions**.
+Before the first mount, enable **GitFS** in **System Settings → General → Login Items & Extensions → File System Extensions**. To see the mount command, run `open /Applications/GitFS.app`.
 
 ## Try it on the Linux kernel
 
