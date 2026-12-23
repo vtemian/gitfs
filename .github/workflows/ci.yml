@@ -11,20 +11,28 @@ permissions:
 jobs:
   scope:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
-      docs_only: ${{ steps.diff.outputs.docs_only }}
+      skip_rust: ${{ steps.diff.outputs.docs_only == 'true' || steps.merge.outputs.verified == 'true' }}
+      pr_prefix: ${{ steps.diff.outputs.pr_prefix }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           # A PR merge has the base as its first parent. A push can span many commits.
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
-          sparse-checkout: .github/workflows
+          sparse-checkout: .github/ci
+      - name: Test merge checks
+        run: python3 -m unittest discover -s .github/ci
       - name: Check for changes outside the site and documentation
         id: diff
         if: github.event_name != 'workflow_dispatch' && !startsWith(github.event.head_commit.message, 'release:')
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
           # Only skip on a successful comparison. Count moves out of source as deletions.
           if git diff --quiet --no-renames "$BASE" HEAD -- . \
@@ -33,11 +41,24 @@ jobs:
             ':(exclude,glob)benchmarks/**/*.md' ':(exclude,glob)benchmarks/writable/*.csv' \
             ':(exclude,glob)benchmarks/memory/results/writable-ioctl/*.csv'; then
             echo "docs_only=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # The tested merge and the final commit can have different SHAs but identical trees.
+            tree=$(git rev-parse 'HEAD^{tree}')
+            echo "pr_prefix=pr-$PR-$tree-" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            echo "check_merge=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Check whether PR CI passed for this exact tree
+        id: merge
+        if: steps.diff.outputs.check_merge == 'true'
+        env:
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/ci/verified_merge.py
 
   rust:
     needs: scope
-    if: needs.scope.outputs.docs_only != 'true'
+    if: needs.scope.outputs.skip_rust != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -98,7 +119,7 @@ jobs:
           test "$(smoke/$binary --version)" = "gitfs $version"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: gitfs-${{ matrix.os }}
+          name: gitfs-${{ needs.scope.outputs.pr_prefix }}${{ matrix.os }}
           path: dist/*.tar.gz
           if-no-files-found: error
 
