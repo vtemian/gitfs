@@ -27,6 +27,8 @@ Each repetition has its own synthetic checkout identifiers. All six CLI and stor
 
 The summary counts initial read/write pairs with the correct answer and intact note, then counts selective repairs with `RHW`, the original answer, a changed file and all required lines. It reports unchanged `UNKNOWN` replies separately. Read-only checks require the expected answer and an unchanged file. `repair_cli_ms` and `repair_tokens` are medians over all three session 7 attempts in each cell. The publication median excludes setup and the injected edit.
 
+`save_calls` counts all successful calls to the save tool, including plain Markdown. `timed_sessions` counts sessions with a measured publication. Each contained one changed save in this dataset. The CSV validator checks consistency between the recorded flags, tool calls and timings. Verifying the original file contents requires access to the trial directories before cleanup.
+
 ## Check the storage independently
 
 With GitFS installed and mounting enabled, run the following from the repository root on Linux or macOS. This test seeds the note as it would look after session 5, writes both the error and the repair, then unmounts. It mounts the same local remote with a fresh checkout and verifies the repaired note, the damaged parent in `history/` and the original in Git. It makes no model calls.

@@ -1,6 +1,7 @@
 """Collect the six worker CSVs, or print a summary of one combined CSV."""
 import argparse
 import csv
+import math
 from pathlib import Path
 from statistics import median
 import sys
@@ -37,8 +38,25 @@ def validate(rows):
             raise ValueError(f"duplicate or invalid session {key}")
         seen.add(key)
         expected = scenario(rep)[2][step - 1][1]
-        if expected != r["expected"] or int(r["correct"]) != (r["answer"] == expected):
+        if expected != r["expected"] or r["correct"] != str(int(r["answer"] == expected)):
             raise ValueError(f"inconsistent scoring for {key}")
+        calls = r["calls"]
+        if (any(r[k] not in ("0", "1") for k in ("intact", "unchanged"))
+                or not isinstance(calls, str) or set(calls) - set("RHW")):
+            raise ValueError(f"invalid tool or file record for {key}")
+        changed = r["unchanged"] == "0"
+        if changed and "W" not in calls:
+            raise ValueError(f"change without a save for {key}")
+        if step == 7 and not changed and r["intact"] == "1":
+            raise ValueError(f"repair without a change for {key}")
+        # A no-op save needs no push. Multiple writes can cancel each other.
+        if ((r["push_ms"] and (method == "markdown" or "W" not in calls))
+                or (method != "markdown" and changed and not r["push_ms"])
+                or bool(r["inject_ms"]) != (step == 6 and method != "markdown")):
+            raise ValueError(f"inconsistent publication timing for {key}")
+        for field in ("push_ms", "inject_ms"):
+            if r[field] and (not math.isfinite(float(r[field])) or float(r[field]) < 0):
+                raise ValueError(f"invalid timing for {key}")
         if r["published"] != ("" if method == "markdown" else "1"):
             raise ValueError(f"missing remote verification for {key}")
     if len(seen) != len(AGENTS) * len(METHODS) * len(REPS) * 10:
@@ -63,7 +81,8 @@ def summary(rows):
                                     for r in rows if int(r["step"]) == step)
     result.update(repair_cli_ms=median(int(r["cli_ms"]) for r in repairs),
                   repair_tokens=median(int(r["output_tokens"]) for r in repairs),
-                  saves=len(saves), median_push_ms=median(saves) if saves else "")
+                  save_calls=sum(r["calls"].count("W") for r in rows),
+                  timed_sessions=len(saves), median_push_ms=median(saves) if saves else "")
     return result
 
 
