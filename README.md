@@ -31,14 +31,15 @@ sudo apt-get install gitfs
 
 GitFS 3.0.0 for Linux is also available for [x86-64](https://github.com/vtemian/gitfs/releases/download/v3.0.0/gitfs-3.0.0-x86_64-unknown-linux-gnu.tar.gz) and [ARM64](https://github.com/vtemian/gitfs/releases/download/v3.0.0/gitfs-3.0.0-aarch64-unknown-linux-gnu.tar.gz). See the [installation guide](https://gitfs.md/docs/usage/#installation) for packages and source builds.
 
-On Apple silicon with macOS 26 or later, install GitFS.app and the `gitfs` command with Homebrew.
+On **macOS 26 or later (Apple silicon)**, Homebrew runs the signed installer and adds `gitfs` to your path.
 
 ```sh
 brew install --cask vtemian/tap/gitfs
-open -a GitFS
 ```
 
-Enable **GitFS** in **System Settings → General → Login Items & Extensions → File System Extensions**. The [macOS guide](https://gitfs.md/docs/usage/#macos) also covers the [notarized ZIP](https://github.com/vtemian/gitfs/releases/tag/macos-v3.0.0) and building from source.
+Without Homebrew, [download GitFS 3.0.0 for macOS (.pkg)](https://github.com/vtemian/gitfs/releases/download/macos-v3.0.0/GitFS-3.0.0-macos-arm64.pkg). The [macOS guide](https://gitfs.md/docs/usage/#macos) covers checksum verification, shell setup and mounting a local repository.
+
+Before the first mount, enable **GitFS** in **System Settings → General → Login Items & Extensions → File System Extensions**. To see the mount command, run `open /Applications/GitFS.app`.
 
 ## Try it on the Linux kernel
 

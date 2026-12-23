@@ -15,6 +15,7 @@ export function observeActions(page, report) {
     case '/':
       listen('.guides a[href="/docs/agent-memory/"]', 'open_memory_guide');
       listen('.actions a[href="/docs/usage/#installation"]', 'home_install');
+      listen('.mac-install a', 'home_install');
       listen('#editor', 'demo_first_edit', 'input');
       listen('#history, .to-history', 'demo_history');
       break;

@@ -22,7 +22,15 @@ memory/
 
 ## Mount
 
-[Install GitFS](usage.md#installation). On Linux, replace `REPOSITORY` with a local path, an SSH address or an HTTPS URL. Mount an existing `main` branch in an empty directory you own.
+On **macOS 26 or later (Apple silicon)**, use Homebrew or [download the signed installer (.pkg)](https://github.com/vtemian/gitfs/releases/download/macos-v3.0.0/GitFS-3.0.0-macos-arm64.pkg).
+
+```sh
+brew install --cask vtemian/tap/gitfs
+```
+
+Follow the [macOS guide](usage.md#macos) to enable the GitFS extension and mount your repository.
+
+On Linux, [install GitFS](usage.md#installation) and replace `REPOSITORY` with a local path, an SSH address or an HTTPS URL. Mount an existing `main` branch in an empty directory you own.
 
 ```sh
 mkdir memory

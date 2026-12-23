@@ -19,31 +19,44 @@ If `add-apt-repository` is missing, install `software-properties-common` first. 
 
 ### macOS
 
-On Apple silicon with macOS 26 or later, install GitFS.app and its mount helper with Homebrew. GitFS uses [Apple FSKit](https://developer.apple.com/documentation/fskit) and runs in user space.
+On **Apple silicon with macOS 26 or later**, install with Homebrew or [download GitFS 3.0.0 (.pkg)](https://github.com/vtemian/gitfs/releases/download/macos-v3.0.0/GitFS-3.0.0-macos-arm64.pkg).
+
+#### Homebrew
 
 ```sh
 brew install --cask vtemian/tap/gitfs
-open -a GitFS
 ```
 
-Enable **GitFS** in **System Settings → General → Login Items & Extensions → File System Extensions**. Reopen GitFS.app to see its mount instructions. The helper sets up a private FSKit session. The Linux `mount -t fuse.gitfs` examples cannot start it on macOS.
+Enter your Mac administrator password when prompted. Homebrew installs `/Applications/GitFS.app` and adds `gitfs` to your path.
 
-Use the repository from the [local example](mounts.md#local-example) or [your GitHub repository](#agent-memory) and an empty directory you own. Once mounted, the same file operations work on both platforms. To unmount, close open files and leave the directory. Use `umount "$work/mount"` for the local example or `umount memory` for the GitHub guide.
+Already installed 3.0.0 with the old ZIP cask? Unmount your GitFS volumes, then run `brew update` and `brew reinstall --cask vtemian/tap/gitfs`. The version stays at 3.0.0.
+
+#### Install without Homebrew
+
+Save the [SHA-256 checksum](https://github.com/vtemian/gitfs/releases/download/macos-v3.0.0/GitFS-3.0.0-macos-arm64.pkg.sha256) alongside the signed and notarized package. Run this in the download directory to open Installer if the checksum matches.
+
+```sh
+shasum -a 256 -c GitFS-3.0.0-macos-arm64.pkg.sha256 &&
+  open -W ./GitFS-3.0.0-macos-arm64.pkg
+```
+
+Follow the installer prompts. Add the bundled helper to your path in this terminal and put the same line in your shell profile (for example, `~/.zshrc`) for future sessions.
+
+```sh
+export PATH="/Applications/GitFS.app/Contents/Helpers:$PATH"
+```
+
+#### Before the first mount
+
+Enable **GitFS** in **System Settings → General → Login Items & Extensions → File System Extensions**. To check the extension and see the mount command, run `open /Applications/GitFS.app`.
+
+The macOS helper starts a private [FSKit](https://developer.apple.com/documentation/fskit) session. For a [local test](mounts.md#local-example), follow the setup through `mkdir "$work/mount"`, then use the [macOS mount example](https://github.com/vtemian/homebrew-tap#gitfs). The `mount -t fuse.gitfs` commands in this guide are for Linux.
+
+Once mounted, the same file operations work on both platforms. To unmount, close open files and leave the directory. Use `umount "$work/mount"` for the local example or `umount memory` for [your GitHub repository](#agent-memory).
 
 **Receiving changes from another clone.** Keep the default `current/` layout. GitFS uses FSKit cache notifications on macOS 27 or later when built with Swift 6.4 or later. If an app still shows an old version after the mount has picked up a change, close and reopen the affected file or directory.
 
 On macOS 27.0.1 with `current_path=/`, looking up a missing top-level name can keep it inaccessible after a peer adds it. Remount to clear that lookup. GitFS also blocks creation of the volume’s `.fseventsd` directory and its `fseventsd-uuid` file to keep the system event log out of Git.
-
-#### Install from the ZIP
-
-Download the [signed and notarized ZIP](https://github.com/vtemian/gitfs/releases/download/macos-v3.0.0/GitFS-3.0.0-macos-arm64.zip) and its [SHA-256 checksum](https://github.com/vtemian/gitfs/releases/download/macos-v3.0.0/GitFS-3.0.0-macos-arm64.zip.sha256). In the download directory, run `shasum -a 256 -c GitFS-3.0.0-macos-arm64.zip.sha256`. After the check passes, unzip the archive and move GitFS.app to Applications.
-
-```sh
-open /Applications/GitFS.app
-export PATH="/Applications/GitFS.app/Contents/Helpers:$PATH"
-```
-
-Enable the extension as described above. To use the helper in new terminals, add the `export` line to your shell profile.
 
 #### Build the macOS app from source
 
