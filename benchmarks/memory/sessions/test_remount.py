@@ -20,6 +20,10 @@ def unmount(store):
 
 @unittest.skipUnless(os.getenv("TEST_REMOUNT"), "needs two real mounts")
 class TestRemount(unittest.TestCase):
+    def cleanup(self, temp, mount):
+        self.assertFalse(mount.is_mount(), f"still mounted, keeping {temp}")
+        shutil.rmtree(temp)
+
     def test_selective_repair_survives_fresh_checkout(self):
         isolate()
         seed, values, turns = scenario(1)
@@ -28,6 +32,7 @@ class TestRemount(unittest.TestCase):
         repaired = original + "- ticket: " + values["ticket"] + "\n"
         temp = Path(tempfile.mkdtemp(prefix="note-remount-"))
         store = Store(temp / "trial", "gitfs")
+        self.addCleanup(self.cleanup, temp, store.mount)
         try:
             store.start(original)
             store.save(damaged)
@@ -47,6 +52,3 @@ class TestRemount(unittest.TestCase):
             self.assertEqual(git(store.remote, "show", "main~2:memory.md"), original)
         finally:
             unmount(store)
-
-        self.assertFalse(store.mount.is_mount())
-        shutil.rmtree(temp)

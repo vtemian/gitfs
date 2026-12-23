@@ -61,9 +61,10 @@ run_block() {
     rc=\$?
     echo \$rc >$lane.status
     exit \$rc" &
-  local worker=$!
-  python3 -B benchmarks/memory/sessions/client.py "$agent" "$host" "$root" "$lane"
-  wait "$worker"
+  local worker=$! rc=0
+  python3 -B benchmarks/memory/sessions/client.py "$agent" "$host" "$root" "$lane" || rc=1
+  wait "$worker" || rc=1
+  return "$rc"
 }
 pids=()
 for agent in claude codex; do
