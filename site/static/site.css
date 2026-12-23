@@ -57,6 +57,11 @@ header a:last-child { margin: 0 0 0 auto }
 .actions a { padding: .7rem 1.15rem; gap: .55rem; border-radius: 3rem; border: 1px solid #393a38; font-size: .94rem; font-weight: 500 }
 .actions a:first-child { color: #111; background: var(--text); border-color: transparent }
 .actions a:first-child:hover { background: #d7eeda }
+.mac-install { margin-top: 1.25rem; width: fit-content; color: var(--muted); font-size: .8125rem }
+.mac-install div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem }
+.mac-install a:last-child { color: var(--green) }
+.mac-install a:hover { text-decoration: underline; text-underline-offset: .2em }
+.mac-install code { display: block; margin-top: .25rem; color: #d0d1cf; user-select: all; -webkit-user-select: all }
 .guides { color: var(--muted); font-size: .925rem }
 .desktop {
   position: relative; isolation: isolate;

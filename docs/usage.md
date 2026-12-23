@@ -19,7 +19,7 @@ If `add-apt-repository` is missing, install `software-properties-common` first. 
 
 ### macOS
 
-On **Apple silicon with macOS 26 or later**, install GitFS with Homebrew or use the signed and notarized installer below.
+On **Apple silicon with macOS 26 or later**, install with Homebrew or [download GitFS 3.0.0 (.pkg)](https://github.com/vtemian/gitfs/releases/download/macos-v3.0.0/GitFS-3.0.0-macos-arm64.pkg).
 
 #### Homebrew
 
@@ -33,7 +33,7 @@ Already installed 3.0.0 with the old ZIP cask? Unmount your GitFS volumes, then 
 
 #### Install without Homebrew
 
-[Download GitFS 3.0.0 for macOS (.pkg)](https://github.com/vtemian/gitfs/releases/download/macos-v3.0.0/GitFS-3.0.0-macos-arm64.pkg) and its [SHA-256 checksum](https://github.com/vtemian/gitfs/releases/download/macos-v3.0.0/GitFS-3.0.0-macos-arm64.pkg.sha256). Run this in the download directory to verify the package and open Installer if the checksum matches.
+Save the [SHA-256 checksum](https://github.com/vtemian/gitfs/releases/download/macos-v3.0.0/GitFS-3.0.0-macos-arm64.pkg.sha256) alongside the signed and notarized package. Run this in the download directory to open Installer if the checksum matches.
 
 ```sh
 shasum -a 256 -c GitFS-3.0.0-macos-arm64.pkg.sha256 &&

@@ -262,6 +262,9 @@ with TemporaryDirectory() as output:
     brew = "brew install --cask vtemian/tap/gitfs"
     if brew not in readme or brew not in "".join(guide.text):
         raise ValueError("Missing Homebrew install command in the README or installation guide")
+    home = pages["/"]
+    if brew not in "".join(home.text) or not {package, "/docs/usage/#macos"}.issubset(home.anchors):
+        raise ValueError("Homepage must link to the macOS guide and show the same cask and installer")
     results = "/docs/benchmarks/"
     if results not in pages or results not in pages["/"].links:
         raise ValueError("Missing benchmark report or home page link")
