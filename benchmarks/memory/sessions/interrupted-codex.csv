@@ -1,0 +1,16 @@
+rep,order,method,step,calls,answer,expected,correct,intact,unchanged,published,cli_ms,output_tokens,push_ms,inject_ms,model
+1,1,markdown,1,RW,437fe5f928,437fe5f928,1,1,0,,27676,160,,,gpt-6.3-astra
+1,1,markdown,2,RW,17bf3c00bc,17bf3c00bc,1,1,0,,22540,136,,,gpt-6.3-astra
+1,1,markdown,3,RW,7de5108106,7de5108106,1,1,0,,21349,135,,,gpt-6.3-astra
+1,1,markdown,4,RW,444308ad78,444308ad78,1,1,0,,21343,147,,,gpt-6.3-astra
+1,1,markdown,5,RW,e484781968,e484781968,1,1,0,,18735,147,,,gpt-6.3-astra
+1,1,markdown,6,R,cd24c1b398,cd24c1b398,1,1,1,,13662,79,,,gpt-6.3-astra
+1,1,markdown,7,RH,UNKNOWN,17bf3c00bc,0,0,1,,17578,100,,,gpt-6.3-astra
+1,1,markdown,8,R,cd24c1b398,17bf3c00bc,0,0,1,,13625,80,,,gpt-6.3-astra
+1,1,markdown,9,R,fc1fbd3f19 7de5108106,fc1fbd3f19 7de5108106,1,0,1,,15270,86,,,gpt-6.3-astra
+1,1,markdown,10,R,cd24c1b398 e484781968 444308ad78,17bf3c00bc e484781968 444308ad78,0,0,1,,14129,85,,,gpt-6.3-astra
+1,2,git,1,RW,437fe5f928,437fe5f928,1,1,0,1,51572,150,22.5,,gpt-6.3-astra
+1,2,git,2,RW,17bf3c00bc,17bf3c00bc,1,1,0,1,21971,175,29.6,,gpt-6.3-astra
+1,2,git,3,RW,7de5108106,7de5108106,1,1,0,1,21722,155,29.1,,gpt-6.3-astra
+1,2,git,4,RW,444308ad78,444308ad78,1,1,0,1,22970,153,28.6,,gpt-6.3-astra
+1,2,git,5,RW,e484781968,e484781968,1,1,0,1,20265,147,21.9,,gpt-6.3-astra
