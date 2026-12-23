@@ -1,6 +1,15 @@
 name: Deploy website
 
 on:
+  pull_request:
+    paths:
+      - site/**
+      - docs/**
+      - benchmarks/writable/**
+      - benchmarks/memory/results/writable-ioctl/**
+      - Cargo.toml
+      - README.md
+      - .github/workflows/website.yml
   push:
     branches: [main]
     paths:
@@ -15,20 +24,14 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: gitfs-pages-production
-  cancel-in-progress: false
-
 jobs:
-  deploy:
-    if: github.repository == 'vtemian/gitfs' && github.ref == 'refs/heads/main'
+  check:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    environment:
-      name: gitfs-pages
-      url: https://gitfs.md/
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -36,24 +39,43 @@ jobs:
             docs
             benchmarks/writable
             benchmarks/memory/results/writable-ioctl
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - &node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Install Hugo and Wrangler
+      - &hugo
+        name: Install Hugo
         run: |
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o hugo.tar.gz \
             https://github.com/gohugoio/hugo/releases/download/v0.157.0/hugo_0.157.0_linux-amd64.tar.gz
           echo '78e0a49ec4fb32bfac70a06028297f79b3273fb7e2475eb7ffa1bc208f4c2552  hugo.tar.gz' | sha256sum -c -
           tar xzf hugo.tar.gz hugo
-          npm install --prefix "$RUNNER_TEMP" --no-audit --no-fund --ignore-scripts wrangler@4.176.0
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-          echo "$RUNNER_TEMP/node_modules/.bin" >> "$GITHUB_PATH"
-      - name: Test the demo and check documentation links
+      - &test-site
+        name: Test the demo and check documentation links
         run: |
           node --test site/*.test.mjs
           python3 site/check.py
+
+  deploy:
+    if: github.repository == 'vtemian/gitfs' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    concurrency: gitfs-pages-production
+    environment:
+      name: gitfs-pages
+      url: https://gitfs.md/
+    steps:
+      - *checkout
+      - *node
+      - *hugo
+      - *test-site
+      - name: Install Wrangler
+        run: |
+          npm install --prefix "$RUNNER_TEMP" --no-audit --no-fund --ignore-scripts wrangler@4.176.0
+          echo "$RUNNER_TEMP/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Build the Pages site
         run: hugo -s site --panicOnWarning
       - name: Wait for the release downloads linked from the site

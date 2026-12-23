@@ -9,7 +9,35 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          # A PR merge has the base as its first parent. A push can span many commits.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+          sparse-checkout: .github/workflows
+      - name: Check for changes outside the site and documentation
+        id: diff
+        if: github.event_name != 'workflow_dispatch' && !startsWith(github.event.head_commit.message, 'release:')
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Only skip on a successful comparison. Count moves out of source as deletions.
+          if git diff --quiet --no-renames "$BASE" HEAD -- . \
+            ':(exclude)site/' ':(exclude)docs/' ':(exclude,glob)*.md' \
+            ':(exclude)CHANGELOG.txt' ':(exclude).github/workflows/website.yml' \
+            ':(exclude,glob)benchmarks/**/*.md' ':(exclude,glob)benchmarks/writable/*.csv' \
+            ':(exclude,glob)benchmarks/memory/results/writable-ioctl/*.csv'; then
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+          fi
+
   rust:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
     strategy:
       fail-fast: false
       matrix:
