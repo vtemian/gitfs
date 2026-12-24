@@ -216,8 +216,11 @@ class Endpoint:
 
     def raw_write(self, path, text):
         target = self.cur / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text)
+        try:
+            target.write_text(text)
+        except FileNotFoundError:
+            target.parent.mkdir(parents=True)
+            target.write_text(text)
 
     def write(self, path, text):
         """Save a complete file the way an agent's write tool does, then publish."""

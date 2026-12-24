@@ -839,9 +839,15 @@ def concurrent(ctx):
             final = world.tree() if world.versioned else read_tree(world.shared)
             rec.check("replicas-match-published-state",
                       all(read_tree(e.cur) == final for e in endpoints))
-            lost = sum(final.get(f"agents/{n}.md", "").splitlines()[2:] !=
-                       [f"- {value}" for value, _ in journals[n]] for n in names)
-            rec.check("journals-complete", lost == 0, f"{lost} journals differ")
+            lost = {}
+            for name in names:
+                have = final.get(f"agents/{name}.md", "").splitlines()[2:]
+                want = [f"- {value}" for value, _ in journals[name]]
+                if have != want:
+                    lost[name] = len([line for line in want if line not in have])
+            rec.metric("journal_lines_lost", sum(lost.values()), "lines")
+            rec.check("journals-complete", not lost,
+                      " ".join(f"{n}: {count} missing" for n, count in lost.items()))
             memory = final.get("memory.md", "")
             stale = [n for n, value in status.items()
                      if f"## Agent {n}\n- status: {value}\n" not in memory]
