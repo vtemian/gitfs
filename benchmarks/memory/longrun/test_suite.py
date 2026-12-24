@@ -144,8 +144,11 @@ class TestReport(unittest.TestCase):
             report.validate([metric])
         with self.assertRaises(ValueError):
             report.validate([self.row(), metric, self.row(kind="metric", value="-1", unit="ms")])
+        for reps in (0, 2):
+            with self.assertRaises(ValueError):
+                report.validate([self.row()], reps=reps)
         with self.assertRaises(ValueError):
-            report.validate([self.row()], reps=2)
+            report.validate([self.row(value="")])
 
     def test_tables_count_passes_and_show_spread(self):
         rows = [self.row(), self.row(rep="2", value="0"), self.row(rep="3", value=""),

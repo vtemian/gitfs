@@ -39,11 +39,14 @@ def validate(rows, reps=None):
             raise ValueError(f"{where}: unknown kind")
         key = row["scenario"], row["case"], row["method"], row["rep"]
         finished.setdefault(key, 0)
-        finished[key] += row["kind"] == "check" and row["name"] == "completed"
+        if row["kind"] == "check" and row["name"] == "completed":
+            if row["value"] == "":
+                raise ValueError(f"{where}: a completion record is 0 or 1")
+            finished[key] += 1
     wrong = [key for key, count in finished.items() if count != 1]
     if wrong:
         raise ValueError(f"no single completion record for {wrong[0]}")
-    if reps:
+    if reps is not None:
         for scenario, case, method, _ in list(finished):
             have = {key[3] for key in finished if key[:3] == (scenario, case, method)}
             if have != {str(r) for r in range(1, reps + 1)}:
