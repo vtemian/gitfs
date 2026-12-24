@@ -46,6 +46,7 @@ pub struct Config {
     cache: Option<bool>,
     cache_dir: Option<PathBuf>,
     pub branch: String,
+    pub branches: Vec<String>,
     pub current: String,
     pub singlethread: bool,
     pub search_index: Option<PathBuf>,
@@ -122,6 +123,7 @@ impl Cli {
             cache: None,
             cache_dir: None,
             branch: "main".into(),
+            branches: Vec::new(),
             current: "current".into(),
             singlethread: false,
             search_index: None,
@@ -226,6 +228,9 @@ impl Cli {
                     });
                 }
                 "branch" => opts.branch = value.into(),
+                "branches" => {
+                    opts.branches = value.split(':').map(String::from).collect();
+                }
                 "current_path" => opts.current = value.into(),
                 "history_path" => opts.history = value.into(),
                 "username" => opts.credentials.username = value.into(),
@@ -339,6 +344,15 @@ impl Cli {
                 .unwrap_or(user.dir)
                 .join(".ssh/id_rsa");
             opts.credentials.ssh_key = path.is_file().then_some(path);
+        }
+        if !opts.branches.is_empty() {
+            let single = self.options.iter().flat_map(|s| s.split(','));
+            ensure!(
+                !single.into_iter().any(|item| item.starts_with("branch=")),
+                "choose either branch or branches"
+            );
+            crate::branches::validate(&opts.branches, opts.depth)?;
+            opts.branch = opts.branches[0].clone();
         }
         ensure!(git2::Branch::name_is_valid(&opts.branch)?, "invalid branch");
         ensure!(
@@ -594,6 +608,27 @@ mod tests {
         .lfs;
         assert!(!custom.enabled && !custom.auto_fetch && !custom.auto_push);
         assert_eq!(custom.threshold, 262144);
+    }
+
+    #[test]
+    fn branches_select_a_sibling_directory_layout() {
+        assert!(config("ro").unwrap().branches.is_empty());
+        let c = config("branches=demo:feature/login").unwrap();
+        assert_eq!(c.branches, ["demo", "feature/login"]);
+        assert_eq!(c.branch, "demo");
+        assert_eq!(config("branches=main").unwrap().branches, ["main"]);
+        for options in [
+            "branches=",
+            "branches=main:",
+            "branches=main:main",
+            "branches=main:..",
+            "branches=Feature/x:feature/x",
+            "branch=main,branches=main:demo",
+            "branches=main:demo,branch=demo",
+            "branches=main:demo,depth=1",
+        ] {
+            assert!(config(options).is_err(), "{options}");
+        }
     }
 
     #[test]

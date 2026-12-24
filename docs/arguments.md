@@ -21,6 +21,7 @@ Separate options with commas or repeat `-o`. Later values override earlier ones.
 | --- | --- | --- |
 | `ro`, `rw` | `rw` | Mount read-only or allow writes. The last flag wins |
 | `branch` | `main` | Existing branch to clone, fetch and push |
+| `branches` | Unset | Colon-separated existing branches to [mount side by side](filesystem.md#several-branches-side-by-side), one directory each. Replaces `branch` and requires `depth=0`. Available in source builds from `main`. The 3.0.0 release binaries lack this option |
 | `depth` | 0 | Initial Git history depth. Zero requests all available history. Later commits accumulate |
 | `cache` | false | Reuse a private checkout per remote, branch and depth. Mutually exclusive with `repo_path` |
 | `cache_dir` | Unset | Enables caching in a dedicated directory owned by the mounting user with mode 0700. Conflicts with `cache=false` and `repo_path` |

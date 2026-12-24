@@ -119,6 +119,17 @@ fn digest(mut input: &File, mut output: impl Write) -> io::Result<Pointer> {
     Ok(Pointer { oid, size })
 }
 
+// Git LFS keeps objects in the Git directory that linked worktrees share,
+// not in a worktree's own administrative directory.
+fn storage(repo: &Repository) -> &Path {
+    let git = repo.path();
+    if repo.is_worktree() {
+        git.ancestors().nth(2).unwrap_or(git)
+    } else {
+        git
+    }
+}
+
 fn client(root: &Path, endpoint: &Endpoint, branch: &str) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(root)
@@ -183,7 +194,7 @@ fn transfer(cmd: &mut Command, input: Option<&str>) -> Result<()> {
 }
 
 pub fn push(repo: &Repository, cfg: &Config, endpoint: &Endpoint) -> Result<()> {
-    if cfg.lfs.enabled && cfg.lfs.auto_push && repo.path().join("lfs/objects").is_dir() {
+    if cfg.lfs.enabled && cfg.lfs.auto_push && storage(repo).join("lfs/objects").is_dir() {
         let mut cmd = client(
             repo.workdir().context("missing checkout")?,
             endpoint,
@@ -227,7 +238,7 @@ impl Missing {
             );
         }
         ensure!(
-            self.0.path(&root.join(".git")).is_file(),
+            self.0.path(storage(&Repository::open(root)?)).is_file(),
             "Git LFS did not download {}",
             self.0.oid
         );
@@ -285,7 +296,7 @@ pub struct Cache {
 
 impl Cache {
     pub fn open(&mut self, ptr: &Pointer, repo: &Repository, fetch: bool) -> io::Result<File> {
-        let file = match open_regular(&ptr.path(repo.path())) {
+        let file = match open_regular(&ptr.path(storage(repo))) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound && fetch => {
                 return Err(io::Error::other(Missing(ptr.clone())));
@@ -388,7 +399,7 @@ pub fn clean(repo: &Repository, index: &git2::Index, path: &Path, threshold: u64
     let mut tmp = tempfile::NamedTempFile::new_in(repo.path())?;
     let pointer = digest(&file, &mut tmp)?;
     ensure!(pointer.size == meta.len(), "LFS file changed while staging");
-    let dest = pointer.path(repo.path());
+    let dest = pointer.path(storage(repo));
     fs::create_dir_all(dest.parent().unwrap())?;
     tmp.as_file().sync_all()?;
     tmp.persist(&dest)?;

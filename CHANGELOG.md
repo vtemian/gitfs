@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Set [`branches`](docs/filesystem.md#several-branches-side-by-side) to mount several branches as sibling directories that share one Git object store. Each branch commits, fetches and pushes on its own. The single-branch layout stays the default.
 - Set [`fallback_url`](docs/synchronization.md#use-a-fallback-url) to retry sync over another transport when a connection fails. GitFS checks the remote tip before retrying an interrupted push.
 
 ## 3.0.0 - 2026-12-21

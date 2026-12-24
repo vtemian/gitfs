@@ -129,6 +129,7 @@ fn notify(
     history: &Path,
     changes: CheckoutChanges,
 ) -> io::Result<()> {
+    let (current, history) = (&changes.rebase(current), &changes.rebase(history));
     let paths = changes
         .current
         .iter()
@@ -233,6 +234,7 @@ mod tests {
         let changes = CheckoutChanges {
             current: [Path::new("note").to_owned()].into(),
             days: ["2026-12-20".to_owned()].into(),
+            branch: None,
         };
         let worker = std::thread::spawn(move || notify(changes));
         let mut length = [0; 4];

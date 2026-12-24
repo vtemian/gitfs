@@ -77,45 +77,70 @@ pub(super) enum Event {
     Stop,
 }
 
+// One sync loop per branch. The control socket addresses all of them.
 pub struct Worker {
-    events: Sender<Event>,
+    events: Vec<Sender<Event>>,
     server: Option<Server>,
-    thread: JoinHandle<Result<()>>,
+    threads: Vec<JoinHandle<Result<()>>>,
 }
 
 impl Worker {
     pub fn start(state: Shared) -> Result<Self> {
-        let (events, rx) = mpsc::channel();
-        let tx = events.clone();
-        let server = Server::start(state.clone(), tx.clone())
+        let mut events = Vec::new();
+        let mut named = Vec::new();
+        let mut loops = Vec::new();
+        for (branch, target) in crate::branches::targets(&state)? {
+            let (tx, rx) = mpsc::channel();
+            events.push(tx.clone());
+            named.push((branch, tx.clone()));
+            loops.push((target, tx, rx));
+        }
+        let server = Server::start(state, named)
             .map_err(|e| {
                 log::warn!("Mount control unavailable ({e:#})");
             })
             .ok();
-        let thread = thread::Builder::new()
-            .name("gitfs-sync".into())
-            .spawn(move || run(state, tx, rx))?;
-        Ok(Self {
+        let mut worker = Self {
             events,
             server,
-            thread,
-        })
+            threads: Vec::new(),
+        };
+        for (target, tx, rx) in loops {
+            let spawned = thread::Builder::new()
+                .name("gitfs-sync".into())
+                .spawn(move || run(target, tx, rx));
+            match spawned {
+                Ok(thread) => worker.threads.push(thread),
+                Err(e) => {
+                    // Never leave another branch syncing after a failed start.
+                    let _ = worker.finish();
+                    return Err(e.into());
+                }
+            }
+        }
+        Ok(worker)
     }
 
     pub fn finish(self) -> Result<()> {
         drop(self.server);
-        let _ = self.events.send(Event::Stop);
-        self.thread
-            .join()
-            .map_err(|_| anyhow!("sync worker panicked"))?
+        for events in &self.events {
+            let _ = events.send(Event::Stop);
+        }
+        // Let every branch finish its final sync before reporting a failure.
+        let results: Vec<_> = self.threads.into_iter().map(JoinHandle::join).collect();
+        for result in results {
+            result.map_err(|_| anyhow!("sync worker panicked"))??;
+        }
+        Ok(())
     }
 }
 
 fn run(state: Shared, events: Sender<Event>, rx: Receiver<Event>) -> Result<()> {
-    let (root, cfg) = {
+    let (root, cfg, gate) = {
         let fs = lock(&state)?;
-        (fs.root.clone(), fs.config.clone())
+        (fs.root.clone(), fs.config.clone(), fs.network.clone())
     };
+    let transfers = gate.clone();
     let network = Repository::open(&root)?;
     let downloader = Repository::open(&root)?;
     let (fetch, requests) = mpsc::channel();
@@ -124,7 +149,10 @@ fn run(state: Shared, events: Sender<Event>, rx: Receiver<Event>) -> Result<()> 
             .name("gitfs-fetch".into())
             .spawn_scoped(scope, move || {
                 while requests.recv().is_ok() {
-                    let result = failover::fetch(&downloader, &cfg);
+                    let result = {
+                        let _transfer = transfers.lock().unwrap_or_else(|e| e.into_inner());
+                        failover::fetch(&downloader, &cfg)
+                    };
                     if events.send(Event::Fetched(result)).is_err() {
                         break;
                     }
@@ -144,7 +172,10 @@ fn run(state: Shared, events: Sender<Event>, rx: Receiver<Event>) -> Result<()> 
         .refname_to_id(&format!("refs/remotes/origin/{}", cfg.branch))?;
     drop(fs);
     if local != remote {
-        let tip = failover::fetch(&network, &cfg).context("final fetch")?;
+        let tip = {
+            let _transfer = gate.lock().unwrap_or_else(|e| e.into_inner());
+            failover::fetch(&network, &cfg).context("final fetch")?
+        };
         apply(&state, &network, tip).context("final sync")?;
     }
     Ok(())
@@ -370,8 +401,12 @@ fn apply(state: &Shared, network: &Repository, upstream: Fetched) -> Result<bool
         let cfg = fs.config.clone();
         let head = fs.repo.head()?.peel_to_commit()?.id();
         fs.progress.network = "pushing";
+        let gate = fs.network.clone();
         drop(fs);
-        let result = failover::push(network, &cfg, upstream, head);
+        let result = {
+            let _transfer = gate.lock().unwrap_or_else(|e| e.into_inner());
+            failover::push(network, &cfg, upstream, head)
+        };
         let mut fs = lock(state)?;
         fs.progress.network = "idle";
         let via = result.map_err(|err| {

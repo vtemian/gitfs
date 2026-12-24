@@ -62,6 +62,8 @@ enum View<'a> {
 mod directory;
 #[cfg(target_os = "linux")]
 use directory::{DirectoryCache, DirectoryScan, Names};
+#[cfg(target_os = "linux")]
+pub(crate) type DirectoryPage = (Names, bool);
 
 #[cfg(target_os = "linux")]
 mod probe;
@@ -97,11 +99,27 @@ impl std::error::Error for InvalidationFailure {}
 pub struct CheckoutChanges {
     pub current: std::collections::HashSet<PathBuf>,
     pub days: std::collections::HashSet<String>,
+    /// The branch directory that owns these paths, in the branches layout.
+    pub branch: Option<OsString>,
 }
 
 impl CheckoutChanges {
     pub fn is_empty(&self) -> bool {
         self.current.is_empty() && self.days.is_empty()
+    }
+
+    /// Map a mount path of the single-branch layout below the owning branch.
+    pub fn rebase(&self, path: &Path) -> PathBuf {
+        let Some(branch) = &self.branch else {
+            return path.to_owned();
+        };
+        let mut full = Path::new("/").join(branch);
+        if let Ok(rest) = path.strip_prefix("/")
+            && !rest.as_os_str().is_empty()
+        {
+            full.push(rest);
+        }
+        full
     }
 }
 
@@ -135,12 +153,32 @@ pub struct Filesystem {
     pub progress: crate::worker::Progress,
     pub last_change: Instant,
     pub last_access: Instant,
+    /// Set only on the root of the branches layout. Every path-based call
+    /// is forwarded to the branch that owns the path.
+    pub branches: Option<crate::branches::Router>,
+    /// Branches share one object database. One network transfer at a time.
+    pub network: Arc<std::sync::Mutex<()>>,
 }
 
 impl Filesystem {
     pub fn new(repo: Repository, config: Arc<Config>) -> anyhow::Result<Self> {
-        let root = repo.workdir().unwrap().to_path_buf();
         let history = History::new(&repo, config.cache_size)?;
+        Self::build(repo, config, history)
+    }
+
+    // The root of the branches layout owns no tree and no history of its own.
+    pub fn router(
+        repo: Repository,
+        config: Arc<Config>,
+        router: crate::branches::Router,
+    ) -> anyhow::Result<Self> {
+        let mut state = Self::build(repo, config, History::default())?;
+        state.branches = Some(router);
+        Ok(state)
+    }
+
+    fn build(repo: Repository, config: Arc<Config>, history: History) -> anyhow::Result<Self> {
+        let root = repo.workdir().unwrap().to_path_buf();
         let hard_ignore = config
             .hard_ignore
             .iter()
@@ -184,6 +222,8 @@ impl Filesystem {
             progress: Default::default(),
             last_change: Instant::now(),
             last_access: Instant::now(),
+            branches: None,
+            network: Default::default(),
         };
         state.update_submodules()?;
         Ok(state)
@@ -227,6 +267,9 @@ impl Filesystem {
     }
 
     pub fn busy(&self) -> bool {
+        if let Some(router) = &self.branches {
+            return router.busy();
+        }
         self.writers().next().is_some()
     }
 
@@ -324,8 +367,10 @@ impl Filesystem {
             #[cfg(target_os = "macos")]
             if let Ok(m) = full.symlink_metadata() {
                 // APFS accepts aliases that differ in case or Unicode normalization.
+                // In a linked worktree .git is a file, so compare identity alone.
                 use std::os::unix::fs::MetadataExt;
-                if m.is_dir() && m.ino() == self.root.join(".git").symlink_metadata()?.ino() {
+                let git = self.root.join(".git").symlink_metadata()?;
+                if (m.dev(), m.ino()) == (git.dev(), git.ino()) {
                     return Err(errno(libc::ENOENT));
                 }
             }
@@ -392,6 +437,9 @@ impl Filesystem {
     // pointer check in open(). Stat that descriptor, even after a rename.
     // Snapshots and LFS payloads still need their virtual path attributes.
     pub fn open_file_stat(&self, id: u64) -> io::Result<Option<libc::stat>> {
+        if let Some(router) = &self.branches {
+            return router.open_file_stat(id);
+        }
         let file = match self.handles.get(&id) {
             Some(Handle::Working {
                 file,
@@ -410,6 +458,9 @@ impl Filesystem {
 
     #[cfg(target_os = "linux")]
     pub fn enable_probe_reuse(&mut self) {
+        if let Some(router) = &self.branches {
+            return router.enable_probe_reuse();
+        }
         self.probes = Some(Probes::default());
     }
 
@@ -453,6 +504,10 @@ impl Filesystem {
     }
 
     pub fn search(&mut self, path: &Path, uid: u32, query: &str) -> io::Result<&[u8]> {
+        if let Some(router) = &mut self.branches {
+            router.search(path, uid, query, self.config.search_index.is_some())?;
+            return Ok(self.branches.as_ref().map_or(&[][..], |r| r.answer()));
+        }
         let Some(dir) = &self.config.search_index else {
             return Err(errno(libc::ENOSYS));
         };
@@ -486,6 +541,9 @@ impl Filesystem {
     }
 
     pub fn stat(&mut self, path: &Path) -> io::Result<libc::stat> {
+        if let Some(router) = &self.branches {
+            return router.stat(path, &self.config, self.mounted);
+        }
         let mut s = match self.view(path)? {
             View::Root => virtual_stat(libc::S_IFDIR | 0o555, self.mounted),
             View::History(p) => {
@@ -513,6 +571,9 @@ impl Filesystem {
 
     #[cfg(any(test, target_os = "linux"))]
     pub fn access(&mut self, path: &Path, mode: i32) -> io::Result<()> {
+        if let Some(router) = &self.branches {
+            return router.access(path, mode);
+        }
         self.stat(path)?;
         if mode & libc::W_OK != 0 {
             match self.view(path)? {
@@ -526,6 +587,9 @@ impl Filesystem {
     }
 
     pub fn list(&mut self, path: &Path) -> io::Result<Vec<OsString>> {
+        if let Some(router) = &self.branches {
+            return router.list(path);
+        }
         match self.view(path)? {
             View::Root => Ok(vec![
                 self.config.current.clone().into(),
@@ -559,6 +623,9 @@ impl Filesystem {
     }
 
     pub fn readlink(&mut self, path: &Path) -> io::Result<PathBuf> {
+        if let Some(router) = &self.branches {
+            return router.readlink(path);
+        }
         match self.view(path)? {
             View::Root => Err(errno(libc::EINVAL)),
             View::History(p) => {
@@ -569,6 +636,9 @@ impl Filesystem {
     }
 
     pub fn open(&mut self, path: &Path, flags: i32, create: Option<u32>) -> io::Result<u64> {
+        if let Some(router) = &self.branches {
+            return router.open(path, flags, create);
+        }
         let handle = self.open_handle(path, flags, create)?;
         Ok(self.insert_handle(handle))
     }
@@ -582,6 +652,9 @@ impl Filesystem {
 
     #[cfg(target_os = "linux")]
     pub fn opendir(&mut self) -> u64 {
+        if let Some(router) = &mut self.branches {
+            return router.opendir();
+        }
         self.insert_handle(Handle::Directory(None))
     }
 
@@ -595,6 +668,9 @@ impl Filesystem {
         start: usize,
         plus: bool,
     ) -> io::Result<Option<(Names, bool)>> {
+        if let Some(router) = &mut self.branches {
+            return router.directory_page(id, path, start, plus);
+        }
         if start == 0 {
             let View::Current(relative) = self.view(path)? else {
                 return Ok(None);
@@ -727,6 +803,9 @@ impl Filesystem {
     // Checkout discards it under the same lock before changing the tree.
     #[cfg(target_os = "linux")]
     pub fn read_path(&mut self, path: &Path, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+        if let Some(router) = &self.branches {
+            return router.read_path(path, buf, offset);
+        }
         let probe = self.probes.as_mut().and_then(|p| p.take(path));
         // A newer probe supersedes even a saved multi-request reader.
         // On expiry or inode mismatch, always fall back to a fresh open.
@@ -754,6 +833,9 @@ impl Filesystem {
     }
 
     pub fn read(&self, id: u64, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+        if let Some(router) = &self.branches {
+            return router.read(id, buf, offset);
+        }
         let handle = self.handles.get(&id).ok_or_else(|| errno(libc::EBADF))?;
         Self::read_handle(handle, buf, offset)
     }
@@ -781,6 +863,9 @@ impl Filesystem {
     }
 
     pub fn write(&mut self, id: u64, data: &[u8], offset: u64) -> io::Result<usize> {
+        if let Some(router) = &self.branches {
+            return router.write(id, data, offset);
+        }
         match self
             .handles
             .get_mut(&id)
@@ -823,6 +908,9 @@ impl Filesystem {
     }
 
     pub fn flush(&mut self, id: u64, sync: bool, datasync: bool) -> io::Result<()> {
+        if let Some(router) = &self.branches {
+            return router.flush(id, sync, datasync);
+        }
         let handle = self.handles.get(&id).ok_or_else(|| errno(libc::EBADF))?;
         if let Handle::Working {
             file,
@@ -845,6 +933,9 @@ impl Filesystem {
     }
 
     pub fn release(&mut self, id: u64) -> io::Result<()> {
+        if let Some(router) = &mut self.branches {
+            return router.release(id);
+        }
         if let Handle::Working {
             path,
             dirty: Some(msg),
@@ -863,6 +954,9 @@ impl Filesystem {
     }
 
     pub fn truncate(&mut self, path: &Path, size: u64, handle: Option<u64>) -> io::Result<()> {
+        if let Some(router) = &self.branches {
+            return router.truncate(path, size, handle);
+        }
         let (p, full) = self.writable(path)?;
         Self::check_size(&self.config, size)?;
         if let Some(id) = handle {
@@ -902,6 +996,9 @@ impl Filesystem {
     }
 
     pub fn mkdir(&mut self, path: &Path, mode: u32) -> io::Result<()> {
+        if let Some(router) = &self.branches {
+            return router.mkdir(path, mode);
+        }
         let (p, full) = self.writable(path)?;
         fs::DirBuilder::new().mode(mode & 0o777).create(&full)?;
         Self::index_change(&mut self.index, &self.config, p);
@@ -923,6 +1020,9 @@ impl Filesystem {
     }
 
     pub fn rmdir(&mut self, path: &Path) -> io::Result<()> {
+        if let Some(router) = &self.branches {
+            return router.rmdir(path);
+        }
         let (p, full) = self.writable(path)?;
         if !full.symlink_metadata()?.is_dir() {
             return Err(errno(libc::ENOTDIR));
@@ -957,6 +1057,9 @@ impl Filesystem {
     }
 
     pub fn unlink(&mut self, path: &Path) -> io::Result<()> {
+        if let Some(router) = &self.branches {
+            return router.unlink(path);
+        }
         let (p, full) = self.writable(path)?;
         fs::remove_file(full)?;
         Self::index_change(&mut self.index, &self.config, p);
@@ -965,6 +1068,9 @@ impl Filesystem {
     }
 
     pub fn rename(&mut self, old: &Path, new: &Path) -> io::Result<()> {
+        if let Some(router) = &self.branches {
+            return router.rename(old, new);
+        }
         let (p, src) = self.writable(old)?;
         let (q, dst) = self.writable(new)?;
         // Moving an ancestor would relocate the gitlink without also updating
@@ -999,6 +1105,9 @@ impl Filesystem {
     }
 
     pub fn symlink(&mut self, target: &Path, path: &Path) -> io::Result<()> {
+        if let Some(router) = &self.branches {
+            return router.symlink(target, path);
+        }
         let (p, full) = self.writable(path)?;
         std::os::unix::fs::symlink(target, full)?;
         Self::index_change(&mut self.index, &self.config, p);
@@ -1015,6 +1124,9 @@ impl Filesystem {
     }
 
     pub fn link(&mut self, old: &Path, new: &Path) -> io::Result<()> {
+        if let Some(router) = &self.branches {
+            return router.link(old, new);
+        }
         let (p, src) = self.writable(old)?;
         let (q, dst) = self.writable(new)?;
         fs::hard_link(src, dst)?;
@@ -1028,6 +1140,9 @@ impl Filesystem {
     }
 
     pub fn chmod(&mut self, path: &Path, mode: u32) -> io::Result<()> {
+        if let Some(router) = &self.branches {
+            return router.chmod(path, mode);
+        }
         let (p, full) = self.writable(path)?;
         let mode = mode & 0o7777;
         if !matches!(mode, 0o644 | 0o755) {
@@ -1048,6 +1163,9 @@ impl Filesystem {
     }
 
     pub fn chown(&mut self, path: &Path, uid: u32, gid: u32) -> io::Result<()> {
+        if let Some(router) = &self.branches {
+            return router.chown(path, uid, gid);
+        }
         let (_, full) = self.writable(path)?;
         std::os::unix::fs::lchown(
             &full,
@@ -1064,6 +1182,9 @@ impl Filesystem {
     }
 
     pub fn utimens(&self, path: &Path, times: [libc::timespec; 2]) -> io::Result<()> {
+        if let Some(router) = &self.branches {
+            return router.utimens(path, times);
+        }
         let (_, full) = self.writable(path)?;
         utimensat(
             nix::fcntl::AT_FDCWD,
