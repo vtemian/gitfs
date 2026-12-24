@@ -65,6 +65,7 @@ pub struct Config {
     pub cache_size: usize,
     pub metadata_timeout: Option<Duration>,
     pub foreground: bool,
+    pub progress: Option<bool>,
     pub debug: bool,
     pub allow_root: bool,
     pub allow_other: bool,
@@ -141,6 +142,7 @@ impl Cli {
             cache_size: 800,
             metadata_timeout: None,
             foreground: false,
+            progress: None,
             allow_root: true,
             allow_other: false,
             mount_flags: Vec::new(),
@@ -273,6 +275,12 @@ impl Cli {
                         .collect()
                 }
                 "foreground" => opts.foreground = flag(value)?,
+                "progress" => {
+                    opts.progress = match value {
+                        "auto" => None,
+                        _ => Some(flag(value)?),
+                    }
+                }
                 "allow_other" => opts.allow_other = flag(value)?,
                 "allow_root" => opts.allow_root = flag(value)?,
                 "debug" => opts.debug = flag(value)?,
