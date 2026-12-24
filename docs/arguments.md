@@ -75,12 +75,30 @@ On Linux, [`mount -t fuse.gitfs`](mounts.md#linux-mount) also accepts `exec`, `n
 | --- | --- | --- |
 | `user`, `group` | Effective user and group | Names used for the ownership displayed by GitFS. Process privileges stay unchanged |
 | `foreground` | false | Keep the mount in this terminal |
+| `progress` | auto | Show startup phases on stderr while the repository is cloned and mounted. `auto` enables them when stderr is a terminal. Use `true` or `false` to override |
 | `allow_root` | true | Linux only. Allow the mounting user and root |
 | `allow_other` | false | Linux only. Allow other users subject to kernel permissions. Takes precedence over allow_root |
 | `debug` | false | Enable debug logging. On Linux, also enable FUSE diagnostics and run in the foreground |
 | `log` | syslog | System log, a daily rotated file, or `-` for stdout in foreground mode |
 | `log_level` | warning | error, warning, info or debug |
 | `sentry_dsn` | `SENTRY_DSN` | Send fixed error categories and the GitFS version asynchronously. Detailed messages stay local. An empty value disables reporting |
+
+### Startup progress
+
+When you start a mount from a terminal, GitFS shows the current startup phase on stderr:
+
+```text
+gitfs: Fetching objects 45% (5380/11956), 12.4 MiB
+gitfs: Resolving deltas 100% (7741/7741)
+gitfs: Checking out files 100% (1893/1893)
+gitfs: Indexing history
+gitfs: Starting the filesystem
+gitfs: Mounted at /mnt/data
+```
+
+Counts appear when the transfer or checkout reports a total. Otherwise the line shows only the phase name. A local path cloned without a transfer and a reused `repo_path` report phases without counts. `Mounted at` is printed only after the mount accepts requests. If startup fails, the error follows the last phase.
+
+Progress lines contain fixed phase names, counters and the mount point. They never include the remote URL, credentials or messages from the server. Mounts started from scripts, `/etc/fstab` or a service stay quiet because stderr isn't a terminal. Set `-o progress=false` to silence an interactive mount, or `-o progress=true` to write one line per update to a pipe or file.
 
 ### FUSE and logging
 

@@ -98,6 +98,8 @@ fn launch_background(mut command: Command) -> Result<Child> {
 }
 
 fn ready(cfg: &Config) -> Result<()> {
+    // The mount helper succeeded and the volume is being served.
+    crate::startup::mounted(&cfg.mount);
     if !cfg.foreground {
         use std::os::fd::{AsFd, AsRawFd};
         let mut parent = UnixStream::from(std::io::stdin().as_fd().try_clone_to_owned()?);

@@ -5,10 +5,12 @@ use crate::{
     config::{Config, Credentials},
     diagnostic::Issue,
     repository::Endpoint,
+    startup,
 };
 use anyhow::{Context, Result, ensure};
 use git2::{Repository, build::CheckoutBuilder};
 use std::{
+    io::Read,
     path::Path,
     process::{Command, Stdio},
 };
@@ -83,19 +85,59 @@ pub fn clone(cfg: &Config, path: &Path) -> Result<Repository> {
     if cfg.depth > 0 {
         cmd.arg("--depth").arg(cfg.depth.to_string());
     }
-    let output = cmd
+    startup::phase(startup::FETCH);
+    if startup::enabled() {
+        // Git stays quiet without a terminal unless asked for progress.
+        cmd.arg("--progress");
+    }
+    let mut child = cmd
         .arg("--")
         .arg(&cfg.remote)
         .arg(path)
-        .output()
+        .spawn()
         .context("starting git clone for shallow repository")?;
-    if !output.status.success() {
-        return Err(Issue::output("shallow clone", &output.stderr))
+    // Stdout is discarded, so draining stderr to its end cannot deadlock.
+    let stderr = watch(child.stderr.take().context("missing git stderr")?);
+    if !child.wait()?.success() {
+        return Err(Issue::output("shallow clone", &stderr))
             .with_context(|| format!("could not clone branch {}", cfg.branch));
     }
     let repo = Repository::open(path)?;
-    repo.checkout_head(Some(CheckoutBuilder::new().force()))?;
+    let mut checkout = CheckoutBuilder::new();
+    checkout
+        .force()
+        .progress(|_, done, total| startup::checkout(done, total));
+    repo.checkout_head(Some(&mut checkout))?;
     Ok(repo)
+}
+
+// Git separates progress updates with carriage returns. Turn them into
+// startup steps and keep every other line for diagnosing a failure.
+fn watch(mut stderr: impl Read) -> Vec<u8> {
+    let (mut kept, mut line, mut buf) = (Vec::new(), Vec::new(), [0; 4096]);
+    let mut end = |line: &mut Vec<u8>| {
+        match startup::git_line(line) {
+            Some(step) => startup::step(step),
+            None if line.is_empty() => {}
+            None => {
+                kept.extend_from_slice(line);
+                kept.push(b'\n');
+            }
+        }
+        line.clear();
+    };
+    while let Ok(n) = stderr.read(&mut buf)
+        && n > 0
+    {
+        for &byte in &buf[..n] {
+            match byte {
+                b'\r' | b'\n' => end(&mut line),
+                _ => line.push(byte),
+            }
+        }
+    }
+    end(&mut line);
+    kept
 }
 
 pub fn fetch(repo: &Repository, cfg: &Config, endpoint: &Endpoint, spec: &str) -> Result<bool> {

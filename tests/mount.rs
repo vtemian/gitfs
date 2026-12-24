@@ -1554,3 +1554,110 @@ fn mounted_fallback_reports_delivery_and_returns_to_origin() {
     }
     m.finish();
 }
+
+// An invalid ignore pattern stops startup after the clone, before any mount.
+fn failed_startup(options: &str) -> String {
+    let project = seeded_project();
+    let mut args = project.args();
+    args[0] = format!("file://{}", project.remote.display());
+    let out = Command::new(BIN)
+        .args(args)
+        .args(["-o", "hard_ignore=["])
+        .args(["-o", options])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(!stderr.contains("remote.git"), "{stderr}");
+    assert!(!stderr.contains("Mounted at"), "{stderr}");
+    let error = stderr.lines().last().unwrap();
+    assert!(
+        error.starts_with("gitfs: filesystem initialization failed"),
+        "{stderr}"
+    );
+    stderr
+}
+
+#[test]
+fn progress_reports_clone_phases_and_keeps_the_startup_error_visible() {
+    // Cover the libgit2 transfer and the shallow clone made by Git.
+    for options in ["progress=true", "progress=true,depth=1"] {
+        let stderr = failed_startup(options);
+        let lines: Vec<_> = stderr.lines().collect();
+        let position = |line: &str| {
+            lines
+                .iter()
+                .position(|l| *l == line)
+                .unwrap_or_else(|| panic!("missing {line:?} with {options}: {stderr}"))
+        };
+        let fetched = position("gitfs: Fetching objects 100% (3/3)");
+        let checked_out = position("gitfs: Checking out files 100% (1/1)");
+        let indexing = position("gitfs: Indexing history");
+        assert!(fetched < checked_out && checked_out < indexing, "{stderr}");
+        assert_eq!(indexing, lines.len() - 2, "{stderr}");
+    }
+}
+
+#[test]
+fn scripted_mounts_print_no_progress() {
+    // Without a terminal on stderr, only an explicit option enables progress.
+    for options in ["progress=auto", "progress=false", "depth=1"] {
+        let stderr = failed_startup(options);
+        assert_eq!(stderr.lines().count(), 1, "{options}: {stderr}");
+    }
+}
+
+#[test]
+#[ignore = "requires permission to mount GitFS"]
+fn progress_reports_readiness_only_for_a_usable_mount() {
+    use std::io::{BufRead, BufReader};
+    for options in ["progress=true", "progress=true,depth=1"] {
+        let project = seeded_project();
+        let mut child = Command::new(BIN)
+            .args(project.args())
+            .args(["-o", options])
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stderr = BufReader::new(child.stderr.take().unwrap());
+        let m = Mounted {
+            child,
+            mount: project.mount.clone(),
+            unmounted: false,
+            timeout: Duration::from_secs(12),
+        };
+        let seed = m.mount.join("current/seed");
+        let ready = format!(
+            "gitfs: Mounted at {}",
+            m.mount.canonicalize().unwrap().display()
+        );
+        let mut seen = Vec::new();
+        let mut output = stderr.lines();
+        for line in output.by_ref() {
+            let line = line.unwrap();
+            if line == ready {
+                // No polling. The branch must be readable as soon as it is announced.
+                assert_eq!(fs::read(&seed).unwrap(), b"before");
+            } else {
+                assert!(!line.contains("Mounted at"), "{line}");
+            }
+            seen.push(line);
+            if seen.last() == Some(&ready) {
+                break;
+            }
+        }
+        // Keep the pipe open for any later diagnostics from the mount.
+        thread::spawn(move || output.for_each(drop));
+        let position = |line: &str| {
+            seen.iter()
+                .position(|l| l == line)
+                .unwrap_or_else(|| panic!("missing {line:?} with {options}: {seen:?}"))
+        };
+        assert!(
+            position("gitfs: Checking out files 100% (1/1)")
+                < position("gitfs: Starting the filesystem")
+        );
+        assert_eq!(position(&ready), seen.len() - 1, "{seen:?}");
+        m.finish();
+    }
+}

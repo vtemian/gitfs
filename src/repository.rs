@@ -15,6 +15,7 @@ use git2::{
 use crate::{
     config::{Config, Credentials},
     diagnostic::Issue,
+    startup,
 };
 
 impl Credentials {
@@ -95,6 +96,7 @@ impl Checkout {
             .context("repo_path must be empty or a clean gitfs checkout")?;
         lock.try_lock().context("repo_path already in use")?;
         let lock = Reservation(lock);
+        startup::phase(startup::UPDATE);
         let repo = Repository::open(&path)?;
         ensure!(
             repo.workdir().context("bare checkout")?.canonicalize()? == path
@@ -218,11 +220,20 @@ fn clone_branch(cfg: &Config, path: &Path) -> Result<Repository> {
     if crate::shallow::needs_git(cfg) {
         return crate::shallow::clone(cfg, path);
     }
+    startup::phase(startup::FETCH);
+    let mut callbacks = cfg.credentials.callbacks();
+    callbacks.transfer_progress(|stats| {
+        startup::transfer(&stats);
+        true
+    });
     let mut opts = FetchOptions::new();
-    opts.remote_callbacks(cfg.credentials.callbacks());
+    opts.remote_callbacks(callbacks);
+    let mut checkout = CheckoutBuilder::new();
+    checkout.progress(|_, done, total| startup::checkout(done, total));
     RepoBuilder::new()
         .branch(&cfg.branch)
         .fetch_options(opts)
+        .with_checkout(checkout)
         .clone(&cfg.remote, path)
         .map_err(|e| Issue::git("clone", &e))
         .with_context(|| format!("could not clone branch {}", cfg.branch))
