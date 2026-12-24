@@ -14,18 +14,16 @@ import threading
 import time
 
 
-_cpu = 0.0
-_cpu_lock = threading.Lock()
+_cpu = threading.local()
 
 
 def cpu_ms():
-    """CPU time of every Git child this process has reaped."""
-    return round(_cpu * 1000, 1)
+    """CPU time of the Git children the calling thread has reaped."""
+    return round(getattr(_cpu, "seconds", 0.0) * 1000, 1)
 
 
 def run(repo, *args, check=True):
     """Run one Git command and account for its CPU time."""
-    global _cpu
     proc = subprocess.Popen(["git", "-C", str(repo), *args], stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True)
     out = proc.stdout.read()
@@ -33,8 +31,7 @@ def run(repo, *args, check=True):
     # Reap the child here to read its resource usage.
     _, status, usage = os.wait4(proc.pid, 0)
     proc.returncode = os.waitstatus_to_exitcode(status)
-    with _cpu_lock:
-        _cpu += usage.ru_utime + usage.ru_stime
+    _cpu.seconds = getattr(_cpu, "seconds", 0.0) + usage.ru_utime + usage.ru_stime
     if check and proc.returncode:
         raise RuntimeError(f"git {' '.join(args)}: {out.strip()}")
     return proc.returncode, out
@@ -100,7 +97,11 @@ def checkpoint(repo, message="Save memory", pull=False, live=False):
             stale.unlink()
             result["unlocked"] = 1
         run(repo, "add", "-A")
-        committed = run(repo, "commit", "-q", "-m", message, check=False)[0] == 0
+        code, said = run(repo, "commit", "-q", "-m", message, check=False)
+        committed = code == 0
+        if not committed and run(repo, "diff", "--cached", "--quiet", check=False)[0] != 0:
+            # Git refused staged changes, which is different from having nothing to commit.
+            raise RuntimeError(f"git commit: {said.strip()}")
         for attempt in range(6):
             fetched = pull or attempt > 0
             if fetched:

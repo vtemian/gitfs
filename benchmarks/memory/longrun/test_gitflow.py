@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -124,6 +125,24 @@ class TestCheckpoint(unittest.TestCase):
         self.edit(self.a, "one: 1", "one: again")
         gitflow.checkpoint(self.a)
         self.assertGreater(gitflow.cpu_ms(), before)
+
+    def test_git_cpu_time_is_counted_per_thread(self):
+        seen = []
+        self.edit(self.a, "one: 1", "one: again")
+        gitflow.checkpoint(self.a)
+        thread = threading.Thread(target=lambda: seen.append(gitflow.cpu_ms()))
+        thread.start()
+        thread.join()
+        self.assertEqual(seen, [0.0])
+
+    def test_refused_commit_is_an_error_instead_of_clean(self):
+        hook = self.a / ".git" / "hooks" / "pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.edit(self.a, "one: 1", "one: refused")
+        with self.assertRaises(RuntimeError):
+            gitflow.checkpoint(self.a)
 
 
 class TestWatch(unittest.TestCase):
