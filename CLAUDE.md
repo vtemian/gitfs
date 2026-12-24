@@ -52,6 +52,7 @@ GitFS is a Rust filesystem for a writable Git branch and historical snapshots. S
 ## Code map
 
 - `src/config.rs` and `src/logging.rs` handle CLI options and diagnostics.
+- `src/options.rs` lists every mount option for `gitfs --help`. Keep it in step with the parser and `docs/arguments.md`.
 - `src/fuse.rs` owns the Linux FUSE 3 callbacks.
 - `src/fskit.rs` manages macOS mounts and the connection to the Swift extension in `macos/Extension/`.
 - `src/fs.rs` handles path routing, metadata, handles, and working tree mutations.

@@ -29,6 +29,41 @@ fn cli() {
     assert!(!String::from_utf8_lossy(&out.stderr).contains("redact-me"));
 }
 
+#[test]
+fn help_lists_mount_options_offline() {
+    let help = |flag| {
+        let out = Command::new(BIN).arg(flag).output().unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let short = help("-h");
+    assert!(short.contains("Run gitfs --help to list all mount options."));
+    assert!(!short.contains("depth") && !short.contains("docs/arguments.md"));
+    let long = help("--help");
+    assert!(long.len() > short.len() && long.contains("Mount options (-o):"));
+    // Flags stand alone and the other options name their value, unit and default.
+    for line in [
+        "\n  ro, rw\n          Mount read-only",
+        "[default: rw]",
+        "\n  depth=N\n          Initial Git history depth in commits.",
+        "\n  allow_other[=BOOL]\n",
+        "\n  max_size=MIB\n          Maximum resulting write end or truncate length in MiB.",
+        "\n  merge_timeout=SECONDS\n          Quiet period in seconds before processing writes [default: 5]",
+        "\n  search_transport=xattr|ioctl\n",
+        "[default: ioctl for rw, xattr for ro] [Linux only]",
+        "[aliases: fetch_delay]",
+        "\n  defaults, _netdev, dev, suid, nodev, nosuid\n",
+    ] {
+        assert!(long.contains(line), "{line:?} is missing from:\n{long}");
+    }
+    let out = Command::new(BIN)
+        .args(["https://example.invalid/repo", "/missing", "-o", "depth"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("depth requires a value, depth=N"));
+}
+
 struct Mounted {
     child: Child,
     mount: PathBuf,

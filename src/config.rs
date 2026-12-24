@@ -16,7 +16,8 @@ use nix::{
     version,
     disable_version_flag = true,
     about,
-    after_help = "Mounted branches:\n  gitfs status [MOUNT]\n  gitfs sync [--wait] [MOUNT]\n  gitfs search DIRECTORY <QUERY|--stdin>\n\nExample: gitfs /srv/data.git /mnt/data -o branch=main,foreground=true\nSee docs/arguments.md for mount options."
+    after_help = crate::options::short_help(),
+    after_long_help = crate::options::long_help()
 )]
 pub struct Cli {
     #[arg(short='v', long, action=ArgAction::Version)]
@@ -155,6 +156,7 @@ impl Cli {
         };
         let mut search_ioctl = None;
         for item in self.options.iter().flat_map(|s| s.split(',')) {
+            crate::options::check(item)?;
             // mount.fuse supplies rw (or ro) and often appends dev,suid.
             // Keep libfuse's safer nodev,nosuid defaults even for those hints.
             let Some((key, value)) = item.split_once('=') else {
