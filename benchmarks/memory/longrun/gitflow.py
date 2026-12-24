@@ -59,28 +59,37 @@ def _keep_local(repo):
     run(repo, "commit", "-q", "--no-edit")
 
 
-def _integrate(repo):
-    """Replay local commits on the fetched branch. Returns the files both sides changed."""
-    if run(repo, "rebase", "-q", "--autostash", "origin/main", check=False)[0] == 0:
-        return []
-    run(repo, "rebase", "--abort", check=False)
+def _integrate(repo, live):
+    """Bring in origin/main. Returns the files both sides changed, or None when put off.
+
+    A synchronous save owns the checkout, so its commits are replayed for a
+    linear history. A watcher shares the checkout with a writer and must not
+    rewind files the writer may be reading, so it merges and never stashes.
+    """
+    if not live:
+        if run(repo, "rebase", "-q", "origin/main", check=False)[0] == 0:
+            return []
+        run(repo, "rebase", "--abort", check=False)
     _, base = run(repo, "merge-base", "HEAD", "origin/main")
     base = base.strip()
     mine = set(run(repo, "diff", "--name-only", base, "HEAD")[1].split("\n"))
     theirs = set(run(repo, "diff", "--name-only", base, "origin/main")[1].split("\n"))
     message = "Merge origin/main, keeping local lines where both sides changed"
-    if run(repo, "merge", "-q", "--autostash", "-X", "ours", "-m", message, "origin/main",
-           check=False)[0] != 0:
+    if run(repo, "merge", "-q", "-X", "ours", "-m", message, "origin/main", check=False)[0] != 0:
+        if not (Path(repo) / ".git" / "MERGE_HEAD").exists():
+            # Git refused to touch a file with a newer unsaved edit. Try again later.
+            return None
         _keep_local(repo)
     return sorted((mine & theirs) - {""})
 
 
-def checkpoint(repo, message="Save memory", pull=False):
+def checkpoint(repo, message="Save memory", pull=False, live=False):
     """Commit and publish the working tree.
 
     Returns `status` (clean, pushed or deferred), the number of push `retries`,
     whether remote commits were `integrated` and the `conflicts` resolved in
     favour of local lines. A deferred commit stays local until a later call succeeds.
+    Pass `live` when another process may write to the checkout during the call.
     """
     repo = Path(repo)
     result = dict(status="clean", retries=0, conflicts=[], unlocked=0, integrated=False)
@@ -99,7 +108,10 @@ def checkpoint(repo, message="Save memory", pull=False):
                     break
                 code, behind = run(repo, "rev-list", "--count", "HEAD..origin/main", check=False)
                 if code == 0 and behind.strip() != "0":
-                    result["conflicts"] += _integrate(repo)
+                    conflicts = _integrate(repo, live)
+                    if conflicts is None:
+                        break
+                    result["conflicts"] += conflicts
                     result["integrated"] = True
             if fetched or not committed:
                 # An empty remote has no origin/main until the first push.
@@ -150,7 +162,7 @@ def watch(repo, quiet, fetch):
         if pending and now - changed < quiet or not (pending or due):
             continue
         with contextlib.suppress(RuntimeError):
-            result = checkpoint(repo, pull=due or deferred)
+            result = checkpoint(repo, pull=due or deferred, live=True)
             deferred = result["status"] == "deferred"
             after = signature(repo)
             if not result["integrated"]:
@@ -165,7 +177,7 @@ def watch(repo, quiet, fetch):
         if due:
             polled = time.monotonic()
     with contextlib.suppress(RuntimeError):
-        checkpoint(repo)
+        checkpoint(repo, live=True)
 
 
 if __name__ == "__main__":

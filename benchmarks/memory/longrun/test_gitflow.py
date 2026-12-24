@@ -68,6 +68,42 @@ class TestCheckpoint(unittest.TestCase):
         self.assertIn("one: from-b", self.published())
         self.assertEqual(git(self.remote, "show", "main:other.md"), "kept\n")
 
+    def test_live_checkout_merges_without_rewinding_or_stashing(self):
+        self.edit(self.a, "one: 1", "one: changed")
+        gitflow.checkpoint(self.a)
+        self.edit(self.b, "two: 2", "two: changed")
+        self.assertEqual(gitflow.checkpoint(self.b, live=True)["status"], "pushed")
+        self.assertIn("one: changed", self.published())
+        self.assertIn("two: changed", self.published())
+        self.assertEqual(len(git(self.remote, "rev-list", "--merges", "main").split()), 1)
+
+    def test_live_checkout_puts_off_a_merge_over_an_unsaved_edit(self):
+        self.edit(self.a, "one: 1", "one: changed")
+        gitflow.checkpoint(self.a)
+        (self.b / "other.md").write_text("local\n")
+        git(self.b, "add", "-A")
+        git(self.b, "commit", "-q", "-m", "Local save")
+        self.edit(self.b, "two: 2", "two: unsaved")
+        original = gitflow.run
+
+        def after_staging(repo, *args, **options):
+            result = original(repo, *args, **options)
+            if args[0] == "commit":
+                # The writer saves again between the commit and the merge.
+                self.edit(self.b, "two: unsaved", "two: newer unsaved")
+            return result
+
+        gitflow.run = after_staging
+        self.addCleanup(setattr, gitflow, "run", original)
+        result = gitflow.checkpoint(self.b, pull=True, live=True)
+        self.assertEqual(result["status"], "deferred")
+        self.assertIn("two: newer unsaved", (self.b / "memory.md").read_text())
+        self.assertEqual(git(self.b, "stash", "list"), "")
+        gitflow.run = original
+        self.assertEqual(gitflow.checkpoint(self.b, pull=True, live=True)["status"], "pushed")
+        self.assertIn("two: newer unsaved", self.published())
+        self.assertIn("one: changed", self.published())
+
     def test_offline_commit_is_deferred_then_published(self):
         parked = self.root / "parked.git"
         self.remote.rename(parked)
