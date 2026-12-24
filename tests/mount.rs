@@ -663,6 +663,95 @@ fn checkout_invalidates_cached_attributes_before_sync_returns() {
     }
 }
 
+// presslabs/gitfs#185 reported EFAULT while listing a directory whose child
+// had an accented name. Cover the kernel's directory encoding in both views.
+#[test]
+#[ignore = "requires permission to mount GitFS"]
+fn accented_directory_names_list_in_current_and_history() {
+    let project = seeded_project();
+    // Precomposed U+00ED, as most keyboards and Git hosts produce it.
+    let (accented, renamed) = ("gh\u{ed}", "another gh\u{ed} folder");
+    let seeded = project.peer.join("abc");
+    fs::create_dir_all(seeded.join(accented)).unwrap();
+    fs::create_dir(seeded.join("plain")).unwrap();
+    fs::write(seeded.join(accented).join("file.txt"), "accented").unwrap();
+    fs::write(seeded.join("plain/file.txt"), "plain").unwrap();
+    let initial = project.publish("accented directory");
+    let mut m = Mounted::start_with_options(
+        &project,
+        &[
+            "-o",
+            "merge_timeout=60,fetch_timeout=60,idle_fetch_timeout=60",
+        ],
+    );
+    let parent = m.mount.join("current/abc");
+    m.until(|| parent.is_dir());
+    // Compare exact names. A lossy or renormalized entry would not match.
+    let list = |dir: &std::path::Path| {
+        let mut names = dir
+            .read_dir()
+            .unwrap()
+            .map(|item| item.unwrap().file_name().into_string().unwrap())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    };
+    let check = |dir: &std::path::Path, name: &str| {
+        assert_eq!(list(dir), [name, "plain"]);
+        assert!(dir.join(name).is_dir());
+        assert_eq!(list(&dir.join(name)), ["file.txt"]);
+        assert_eq!(
+            fs::read(dir.join(name).join("file.txt")).unwrap(),
+            b"accented"
+        );
+        assert_eq!(fs::read(dir.join("plain/file.txt")).unwrap(), b"plain");
+    };
+    let snapshot = |id: &str| {
+        fs::read_dir(m.mount.join("history"))
+            .unwrap()
+            .flat_map(|day| fs::read_dir(day.unwrap().path()).unwrap())
+            .map(|entry| entry.unwrap().path())
+            .find(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .ends_with(&id[..10])
+            })
+            .map(|p| p.join("abc"))
+    };
+    check(&parent, accented);
+    let old = snapshot(&initial).unwrap();
+    check(&old, accented);
+
+    fs::rename(parent.join(accented), parent.join(renamed)).unwrap();
+    check(&parent, renamed);
+    assert!(!parent.join(accented).try_exists().unwrap());
+    control(&project, &["sync", "--wait"], true);
+    let head = git(&project.remote, &["rev-parse", "main"]);
+    assert_ne!(head, initial);
+    assert_eq!(
+        git(
+            &project.remote,
+            &[
+                "-c",
+                "core.quotePath=false",
+                "ls-tree",
+                "-r",
+                "--name-only",
+                "main",
+                "abc"
+            ],
+        ),
+        format!("abc/{renamed}/file.txt\nabc/plain/file.txt")
+    );
+    check(&parent, renamed);
+    let new = snapshot(&head).unwrap();
+    check(&new, renamed);
+    assert!(!new.join(accented).try_exists().unwrap());
+    check(&old, accented);
+    m.finish();
+}
+
 fn seeded_project() -> Project {
     let project = Project::empty();
     fs::write(project.peer.join("seed"), "before").unwrap();

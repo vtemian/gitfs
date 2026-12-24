@@ -29,6 +29,24 @@ struct ClientTest {
         return paths
     }
 
+    // Compare raw bytes. FSFileName(string:) keeps the precomposed scalar.
+    static func checkAccented(_ channel: Channel, _ parent: Data, _ name: FSFileName) throws {
+        // Snapshots are exact Git trees, including the directory placeholders.
+        let list = { (path: Data) throws -> [Data] in
+            let names: [Data] = try channel.call("list", ["path": path])
+            return names.filter { $0 != Data(".keep".utf8) }
+        }
+        let names = try list(parent)
+        precondition(names == [name.data, Data("plain".utf8)])
+        let folder = parent + Data([47]) + name.data
+        let files = try list(folder)
+        precondition(files == [Data("file.txt".utf8)])
+        let handle: UInt64 = try channel.call("open", ["path": folder + Data("/file.txt".utf8), "writable": false])
+        let text: Data = try channel.call("read", ["handle": handle, "offset": 0, "length": 64])
+        try channel.perform("close", ["handle": handle])
+        precondition(text == Data("accented".utf8))
+    }
+
     static func main() async throws {
         let channel = try Channel(directory: URL(fileURLWithPath: CommandLine.arguments[1]))
         let root: [Data] = try channel.call("list", ["path": Data("/".utf8)])
@@ -102,6 +120,34 @@ struct ClientTest {
         precondition(detached.size == 3 && detached.linkCount == 0)
         try await volume.closeItem(file, modes: [])
         try await volume.reclaimItem(file)
+        // presslabs/gitfs#185 failed to list a directory with an accented child.
+        let accented = FSFileName(string: "gh\u{ed}")
+        let spaced = FSFileName(string: "another gh\u{ed} folder")
+        precondition(accented.data == Data([0x67, 0x68, 0xc3, 0xad]))
+        let folders = FSItem.SetAttributesRequest()
+        folders.mode = 0o755
+        let (abc, _) = try await volume.createItem(
+            named: FSFileName(string: "abc"), type: .directory, inDirectory: dir, attributes: folders)
+        _ = try await volume.createItem(
+            named: FSFileName(string: "plain"), type: .directory, inDirectory: abc, attributes: folders)
+        let (nested, _) = try await volume.createItem(
+            named: accented, type: .directory, inDirectory: abc, attributes: folders)
+        let (text, _) = try await volume.createItem(
+            named: FSFileName(string: "file.txt"), type: .file, inDirectory: nested, attributes: attrs)
+        try await volume.openItem(text, modes: [.write])
+        _ = try await volume.write(contents: Data("accented".utf8), to: text, at: 0)
+        try await volume.closeItem(text, modes: [])
+        let parent = Data("/current/abc".utf8)
+        try checkAccented(channel, parent, accented)
+        _ = try await volume.renameItem(
+            nested, inDirectory: abc, named: accented, to: spaced, inDirectory: abc, overItem: nil)
+        let (again, _) = try await volume.lookupItem(named: spaced, inDirectory: abc)
+        precondition(again === nested)
+        do {
+            _ = try await volume.lookupItem(named: accented, inDirectory: abc)
+            throw POSIXError(.EIO)
+        } catch POSIXError.ENOENT {}
+        try checkAccented(channel, parent, spaced)
         let (history, _) = try await volume.lookupItem(named: FSFileName(string: "history"), inDirectory: volume.root)
         do {
             _ = try await volume.createItem(named: name, type: .file, inDirectory: history, attributes: attrs)
@@ -125,6 +171,18 @@ struct ClientTest {
             guard ContinuousClock.now < deadline else { throw POSIXError(.ETIMEDOUT) }
             try await Task.sleep(for: .milliseconds(50))
         }
+        // The renamed folder must also be listed from its committed snapshot.
+        var committed: Data?
+        while committed == nil {
+            guard ContinuousClock.now < deadline else { throw POSIXError(.ETIMEDOUT) }
+            for snapshot in try snapshots(channel).subtracting(initial) {
+                let folder = snapshot + Data("/abc".utf8)
+                let names: [Data]? = try? channel.call("list", ["path": folder])
+                if names?.contains(spaced.data) == true { committed = folder }
+            }
+            if committed == nil { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        try checkAccented(channel, committed!, spaced)
         let oldPath = initial.first! + Data("/file".utf8)
         let old: UInt64 = try channel.call("open", ["path": oldPath, "writable": false])
         let oldData: Data = try channel.call("read", ["handle": old, "offset": 0, "length": 1024])

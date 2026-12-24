@@ -531,6 +531,61 @@ fn platform_filenames_and_binary_content() {
     assert_eq!(read(fs, &old.join(name)), b"\0\xff");
 }
 
+#[test]
+fn accented_directory_names_list_in_current_and_history() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    let parent = Path::new("/current/abc");
+    // Precomposed U+00ED, as most keyboards and Git hosts produce it.
+    let (accented, renamed) = ("gh\u{ed}", "another gh\u{ed} folder");
+    for dir in [parent, &parent.join(accented), &parent.join("plain")] {
+        fs.mkdir(dir, 0o755).unwrap();
+    }
+    write(
+        fs,
+        &format!("/current/abc/{accented}/file.txt"),
+        b"accented",
+    );
+    write(fs, "/current/abc/plain/file.txt", b"plain");
+    assert_eq!(fs.list(parent).unwrap(), [accented, "plain"]);
+    assert_eq!(
+        read(fs, &parent.join(accented).join("file.txt")),
+        b"accented"
+    );
+    fs.commit().unwrap();
+    assert_eq!(
+        content(&fs.repo, &format!("abc/{accented}/file.txt")),
+        b"accented"
+    );
+    let old = snapshot(fs, "/history").join("abc");
+
+    fs.rename(&parent.join(accented), &parent.join(renamed))
+        .unwrap();
+    assert_eq!(fs.list(parent).unwrap(), [renamed, "plain"]);
+    assert_errno(fs.list(&parent.join(accented)), libc::ENOENT);
+    assert_eq!(fs.list(&parent.join(renamed)).unwrap(), ["file.txt"]);
+    assert_eq!(
+        read(fs, &parent.join(renamed).join("file.txt")),
+        b"accented"
+    );
+    fs.commit().unwrap();
+    assert!(!exists(&fs.repo, &format!("abc/{accented}")));
+    let new = snapshot(fs, "/history").join("abc");
+    assert_ne!(new, old);
+    // Snapshots are exact Git trees, including mkdir's placeholders.
+    for (dir, name) in [(&old, accented), (&new, renamed)] {
+        assert_eq!(fs.list(dir).unwrap(), [".keep", name, "plain"]);
+        assert_eq!(fs.list(&dir.join(name)).unwrap(), [".keep", "file.txt"]);
+        assert_eq!(
+            fs.stat(&dir.join(name)).unwrap().st_mode & libc::S_IFMT,
+            libc::S_IFDIR
+        );
+        assert_eq!(read(fs, &dir.join(name).join("file.txt")), b"accented");
+        assert_eq!(read(fs, &dir.join("plain/file.txt")), b"plain");
+    }
+    assert_errno(fs.list(&new.join(accented)), libc::ENOENT);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn checkout_evicts_names_without_replacing_in_flight_listings() {
