@@ -111,7 +111,14 @@ impl<W: Write> Reporter<W> {
 
     fn mounted(&mut self, mount: &Path) {
         self.close();
-        let _ = writeln!(self.out, "gitfs: Mounted at {}", mount.display());
+        // A path may hold control characters. Keep them from forging lines
+        // or driving the terminal.
+        let mount: String = mount
+            .to_string_lossy()
+            .chars()
+            .map(|c| if c.is_control() { '?' } else { c })
+            .collect();
+        let _ = writeln!(self.out, "gitfs: Mounted at {mount}");
         let _ = self.out.flush();
     }
 }
@@ -291,6 +298,13 @@ mod tests {
              \r\x1b[Kgitfs: Fetching objects 100% (2/2)\n\
              \r\x1b[Kgitfs: Starting the filesystem\n"
         );
+    }
+
+    #[test]
+    fn control_characters_in_the_mount_point_are_replaced() {
+        let mut r = Reporter::new(Vec::new(), false);
+        r.mounted(Path::new("/mnt/a\nb\x1b[2Jc"));
+        assert_eq!(output(r), "gitfs: Mounted at /mnt/a?b?[2Jc\n");
     }
 
     #[test]

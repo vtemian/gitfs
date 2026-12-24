@@ -1619,7 +1619,14 @@ fn progress_reports_readiness_only_for_a_usable_mount() {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap();
+        // Read on another thread so a missing report fails instead of hanging.
         let stderr = BufReader::new(child.stderr.take().unwrap());
+        let (tx, output) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            for line in stderr.lines().map_while(Result::ok) {
+                let _ = tx.send(line);
+            }
+        });
         let m = Mounted {
             child,
             mount: project.mount.clone(),
@@ -1632,9 +1639,10 @@ fn progress_reports_readiness_only_for_a_usable_mount() {
             m.mount.canonicalize().unwrap().display()
         );
         let mut seen = Vec::new();
-        let mut output = stderr.lines();
-        for line in output.by_ref() {
-            let line = line.unwrap();
+        while seen.last() != Some(&ready) {
+            let line = output
+                .recv_timeout(m.timeout)
+                .unwrap_or_else(|_| panic!("no readiness report with {options}: {seen:?}"));
             if line == ready {
                 // No polling. The branch must be readable as soon as it is announced.
                 assert_eq!(fs::read(&seed).unwrap(), b"before");
@@ -1642,12 +1650,7 @@ fn progress_reports_readiness_only_for_a_usable_mount() {
                 assert!(!line.contains("Mounted at"), "{line}");
             }
             seen.push(line);
-            if seen.last() == Some(&ready) {
-                break;
-            }
         }
-        // Keep the pipe open for any later diagnostics from the mount.
-        thread::spawn(move || output.for_each(drop));
         let position = |line: &str| {
             seen.iter()
                 .position(|l| l == line)

@@ -96,9 +96,9 @@ gitfs: Starting the filesystem
 gitfs: Mounted at /mnt/data
 ```
 
-Counts appear when the transfer or checkout reports a total. Otherwise the line shows only the phase name. A local path cloned without a transfer and a reused `repo_path` report phases without counts. `Mounted at` is printed only after the mount accepts requests. If startup fails, the error follows the last phase.
+Counts appear when fetching objects, resolving deltas or checking out files reports a total. Other phases show only their name. A local path cloned without a transfer and a reused `repo_path` report phases without counts. `Mounted at` is printed only after the mount accepts requests. If startup fails, the error follows the last phase.
 
-Progress lines contain fixed phase names, counters and the mount point. They never include the remote URL, credentials or messages from the server. Mounts started from scripts, `/etc/fstab` or a service stay quiet because stderr isn't a terminal. Set `-o progress=false` to silence an interactive mount, or `-o progress=true` to write one line per update to a pipe or file.
+Progress lines contain fixed phase names, counters and the mount point. They never include the remote URL, credentials or messages from the server. Mounts started from scripts, `/etc/fstab` or a service stay quiet because stderr isn't a terminal. Set `-o progress=false` to silence an interactive mount, or `-o progress=true` to write progress to a pipe or file. There, rapid updates are combined into at most one line per second, plus the final count of each phase.
 
 ### FUSE and logging
 

@@ -88,7 +88,8 @@ pub fn clone(cfg: &Config, path: &Path) -> Result<Repository> {
     startup::phase(startup::FETCH);
     if startup::enabled() {
         // Git stays quiet without a terminal unless asked for progress.
-        cmd.arg("--progress");
+        // The parser needs the untranslated phase names.
+        cmd.arg("--progress").env("LC_ALL", "C");
     }
     let mut child = cmd
         .arg("--")
@@ -126,9 +127,13 @@ fn watch(mut stderr: impl Read) -> Vec<u8> {
         }
         line.clear();
     };
-    while let Ok(n) = stderr.read(&mut buf)
-        && n > 0
-    {
+    loop {
+        let n = match stderr.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
         for &byte in &buf[..n] {
             match byte {
                 b'\r' | b'\n' => end(&mut line),
