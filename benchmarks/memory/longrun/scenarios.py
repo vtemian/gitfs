@@ -139,11 +139,18 @@ class Context:
         root = self.root / f"{self.scenario}-{name}-{self.method}-{self.rep}"
         world = World(root, self.method, quiet=self.options.quiet, fetch=self.options.fetch,
                       gitfs=self.options.gitfs)
+        broken = None
         try:
-            world.seed(revisions)
+            try:
+                world.seed(revisions)
+            except Exception as error:  # The case body still has to run to its first step.
+                broken = error
             yield world, rec
+            if broken:
+                raise broken
             rec.check("completed", True)
         except Exception as error:
+            error = broken or error
             rec.check("completed", False, f"{type(error).__name__}: {error}")
             print(f"  ! {self.scenario}/{name}/{self.method}: {error}", file=sys.stderr)
         finally:

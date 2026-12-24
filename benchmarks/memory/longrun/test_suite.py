@@ -99,6 +99,18 @@ class TestScoring(unittest.TestCase):
         checks, _ = play(self, "remount", "gitfs", gitfs="/nonexistent/gitfs")
         self.assertEqual(checks["stop-with-pending-save", "completed"], 0)
 
+    def test_a_failed_setup_is_recorded_with_its_own_error(self):
+        original = World.seed
+        self.addCleanup(setattr, World, "seed", original)
+
+        def full_disk(world, revisions, spacing=600):
+            raise OSError("No space left on device")
+
+        World.seed = full_disk
+        _, rows = play(self, "remount", "git-save")
+        done, = [r for r in rows if r["name"] == "completed"]
+        self.assertEqual((done["value"], done["detail"]), (0, "OSError: No space left on device"))
+
     @unittest.skipUnless(os.getenv("TEST_GITFS"), "needs a GitFS executable and a mount")
     def test_gitfs_recovers_exactly_and_remounts(self):
         checks, _ = play(self, "overwrite", "gitfs")
