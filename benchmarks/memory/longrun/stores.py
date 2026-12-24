@@ -289,7 +289,7 @@ class GitEndpoint(Endpoint):
 
     def _checkpoint(self, pull=False):
         before = gitflow.cpu_ms()
-        result = gitflow.checkpoint(self.cur, pull=pull)
+        result = gitflow.checkpoint(self.cur, pull=pull, live=self.batch)
         self.spent += gitflow.cpu_ms() - before
         self.conflicts += result["conflicts"]
         return result["status"]
@@ -340,7 +340,8 @@ class GitfsEndpoint(Endpoint):
         self.sync = self.world.method == "gitfs-sync"
         self.view.mkdir(parents=True, exist_ok=True)
         options = (f"branch=main,merge_timeout={self.world.quiet},"
-                   f"fetch_timeout={self.world.fetch},repo_path={self.cache},"
+                   f"fetch_timeout={self.world.fetch},idle_fetch_timeout={self.world.fetch},"
+                   f"repo_path={self.cache},"
                    "committer_name=Memory lab,committer_email=lab@example.test,"
                    f"log={self.log},log_level=info")
         if sys.platform != "darwin":
