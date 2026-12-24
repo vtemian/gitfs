@@ -14,7 +14,7 @@ Every store receives the same file operations from the same task code. An agent 
 | `gitfs` | A writable GitFS mount commits and pushes after the same quiet period | One per mount |
 | `gitfs-sync` | The same mount, and the save also runs `gitfs sync --wait` before it returns | One per mount |
 
-`git-save` and `gitfs-sync` are the synchronous pair. `git-batch` and `gitfs` are the batching pair. The batching stores use `--quiet` as their quiet period (one second, where GitFS defaults to five) and the resident stores poll the remote every `--fetch` seconds (two, where GitFS defaults to 30). Each Git or GitFS agent has its own checkout or mount of one local bare remote.
+`git-save` and `gitfs-sync` are the synchronous pair. `git-batch` and `gitfs` are the batching pair. The batching stores use `--quiet` as their quiet period (one second, where GitFS defaults to five) and the resident stores poll the remote every `--fetch` seconds (two, where GitFS defaults to 30). GitFS normally slows to one poll every 30 minutes after ten quiet periods without filesystem requests. The suite sets `idle_fetch_timeout` to the same two seconds, because the watcher never slows down. Each Git or GitFS agent has its own checkout or mount of one local bare remote.
 
 The checkpoint is the commit workflow under test. It holds a lock per checkout, removes an index lock left by a killed Git process, pushes first and fetches only after a rejected push. A synchronous save owns its checkout for the duration of the call, so it rebases local commits for a linear history. When the rebase conflicts it merges instead, keeps the local lines of the conflicting hunks, keeps the other side as the second parent and returns the affected files to the caller. The watcher shares its checkout with a live writer. It always merges, never stashes, and puts the merge off when Git refuses to overwrite a newer unsaved edit. A failed push leaves the commit for a later call.
 
@@ -58,7 +58,7 @@ A check is 1, 0 or blank when it does not apply. A case that raises an error rec
 
 ## Reproduce
 
-On Linux with Git, Python 3.10 or later, FUSE 3 and a GitFS executable, run the tests and then the suite from this directory. The run below took 74 minutes on the DGX Spark.
+On Linux with Git, Python 3.10 or later, FUSE 3 and a GitFS executable, run the tests and then the suite from this directory. The run below took 73 minutes on the DGX Spark.
 
 ```sh
 TEST_GITFS=$(command -v gitfs) python3 -B -m unittest -v
@@ -68,7 +68,7 @@ python3 -B report.py results/new/results.csv --reps 5
 
 `--methods markdown git-save git-batch` needs no mount. `--scenarios` selects scenarios. Each case builds new repositories under a temporary directory, unmounts what it mounted and deletes its files. A case that cannot unmount keeps its directory and prints the path.
 
-On macOS, FSKit runs the two GitFS stores. `--no-kill` leaves out the three cases that kill the GitFS process, so no dead FSKit volume is left on the machine.
+On macOS, FSKit runs the two GitFS stores. `--no-kill` leaves out the `sync-component-killed` and `loss-window` cases and makes `machine-loss` stop its store cleanly before deleting it, so no dead FSKit volume is left on the machine.
 
 ```sh
 python3 -B run.py --out results/new-macos --methods gitfs gitfs-sync --reps 3 --fleets 2 4 --no-kill
