@@ -77,7 +77,8 @@ fn attach(primary: &Repository, cfg: &Config) -> Result<Repository> {
         // Origin and credentials come from the shared configuration that
         // reuse already checked. Never adopt a foreign repository placed here.
         ensure!(
-            repo.is_worktree()
+            path.symlink_metadata()?.is_dir()
+                && repo.is_worktree()
                 && repo.path().ancestors().nth(2) == Some(primary.path())
                 && repo.head()?.shorthand() == Some(&cfg.branch),
             "repo_path belongs to another branch or remote"
