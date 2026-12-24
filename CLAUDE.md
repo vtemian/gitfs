@@ -55,6 +55,7 @@ GitFS is a Rust filesystem for a writable Git branch and historical snapshots. S
 - `src/fuse.rs` owns the Linux FUSE 3 callbacks.
 - `src/fskit.rs` manages macOS mounts and the connection to the Swift extension in `macos/Extension/`.
 - `src/fs.rs` handles path routing, metadata, handles, and working tree mutations.
+- `src/branches.rs` routes the optional `branches` layout to one linked worktree and sync worker per branch.
 - `src/history.rs` indexes reachable commits and reads immutable Git trees.
 - `src/repository.rs` handles transport, checkout, staging, commits, and conflict resolution.
 - `src/worker.rs` schedules sync and coordinates shutdown.

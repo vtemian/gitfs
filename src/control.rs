@@ -138,7 +138,7 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn start(state: Shared, events: Sender<Event>) -> Result<Self> {
+    pub fn start(state: Shared, events: Vec<(Option<String>, Sender<Event>)>) -> Result<Self> {
         // The mount point was canonicalized before startup. Looking it up here
         // would send a request to the filesystem that is still starting.
         let path = socket(&directory()?, &lock(&state)?.config.mount);
@@ -190,8 +190,13 @@ impl Server {
                             if !lock(&state).is_ok_and(|fs| !fs.busy()) {
                                 let _ = write!(client, "ERR close writable files before syncing");
                             } else if op[0] == b'W' {
-                                let _ = events.send(Event::Sync(Some(Reply { client })));
-                            } else if events.send(Event::Sync(None)).is_ok() {
+                                for (reply, (_, tx)) in Reply::split(client, &events).zip(&events) {
+                                    let _ = tx.send(Event::Sync(Some(reply)));
+                                }
+                            } else if events
+                                .iter()
+                                .all(|(_, tx)| tx.send(Event::Sync(None)).is_ok())
+                            {
                                 let _ = write!(client, "OK sync requested");
                             }
                         }
@@ -218,18 +223,72 @@ impl Drop for Server {
     }
 }
 
-pub struct Reply {
+// One client waits for every branch. Answer once, after the last of them.
+// A branch that stops without replying closes the connection unanswered.
+struct Answer {
     client: UnixStream,
+    waiting: usize,
+    success: String,
+    failures: Vec<String>,
+}
+
+pub struct Reply {
+    branch: Option<String>,
+    answer: Arc<std::sync::Mutex<Answer>>,
 }
 
 impl Reply {
-    pub fn send(mut self, message: &str) {
-        let _ = self.client.write_all(message.as_bytes());
+    fn split(
+        client: UnixStream,
+        events: &[(Option<String>, Sender<Event>)],
+    ) -> impl Iterator<Item = Self> + use<> {
+        let answer = Arc::new(std::sync::Mutex::new(Answer {
+            client,
+            waiting: events.len(),
+            success: String::new(),
+            failures: Vec::new(),
+        }));
+        let branches: Vec<_> = events.iter().map(|(branch, _)| branch.clone()).collect();
+        branches.into_iter().map(move |branch| Self {
+            branch,
+            answer: answer.clone(),
+        })
+    }
+
+    pub fn send(self, message: &str) {
+        let Ok(mut answer) = self.answer.lock() else {
+            return;
+        };
+        match (message.strip_prefix("ERR "), &self.branch) {
+            (Some(failure), Some(branch)) => answer.failures.push(format!("{branch}: {failure}")),
+            (Some(failure), None) => answer.failures.push(failure.to_owned()),
+            (None, _) => answer.success = message.to_owned(),
+        }
+        answer.waiting -= 1;
+        if answer.waiting == 0 {
+            let message = if answer.failures.is_empty() {
+                std::mem::take(&mut answer.success)
+            } else {
+                format!("ERR {}", answer.failures.join("; "))
+            };
+            let _ = answer.client.write_all(message.as_bytes());
+        }
     }
 }
 
 fn status(state: &Shared) -> Result<String> {
     let fs = lock(state)?;
+    let Some(router) = &fs.branches else {
+        return report(&fs);
+    };
+    let reports = router
+        .states()
+        .map(|branch| report(&*lock(branch)?))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(reports.join("\n\n"))
+}
+
+fn report(fs: &crate::fs::Filesystem) -> Result<String> {
     let branch = &fs.config.branch;
     let local = fs.repo.head()?.peel_to_commit()?.id();
     let remote = fs
@@ -276,4 +335,46 @@ fn status(state: &Shared) -> Result<String> {
         progress.network,
         fs.root.display()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(branches: &[Option<&str>], messages: &[&str]) -> String {
+        let (client, mut peer) = UnixStream::pair().unwrap();
+        let events: Vec<_> = branches
+            .iter()
+            .map(|branch| (branch.map(String::from), std::sync::mpsc::channel().0))
+            .collect();
+        let replies: Vec<_> = Reply::split(client, &events).collect();
+        peer.set_nonblocking(true).unwrap();
+        for (reply, message) in replies.into_iter().zip(messages) {
+            // Nothing is sent before the last branch has answered.
+            assert!(peer.read(&mut [0]).is_err());
+            reply.send(message);
+        }
+        peer.set_nonblocking(false).unwrap();
+        let mut response = String::new();
+        peer.read_to_string(&mut response).unwrap();
+        response
+    }
+
+    #[test]
+    fn sync_answers_once_for_all_branches() {
+        let ok = "OK synchronized";
+        assert_eq!(answer(&[None], &[ok]), ok);
+        assert_eq!(answer(&[None], &["ERR offline"]), "ERR offline");
+        assert_eq!(answer(&[Some("main"), Some("demo")], &[ok, ok]), ok);
+        assert_eq!(
+            answer(&[Some("main"), Some("demo")], &[ok, "ERR push rejected"]),
+            "ERR demo: push rejected"
+        );
+        assert_eq!(
+            answer(&[Some("main"), Some("demo")], &["ERR a", "ERR b"]),
+            "ERR main: a; demo: b"
+        );
+        // A branch that stops without answering leaves the client unanswered.
+        assert_eq!(answer(&[Some("main"), Some("demo")], &[ok]), "");
+    }
 }

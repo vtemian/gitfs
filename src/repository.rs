@@ -77,7 +77,7 @@ pub struct Checkout {
 }
 
 impl Checkout {
-    fn clean_and_synced(repo: &Repository) -> Result<bool> {
+    pub(crate) fn clean_and_synced(repo: &Repository) -> Result<bool> {
         let mut status = git2::StatusOptions::new();
         status.include_ignored(true).include_untracked(true);
         let head = repo.head()?;
@@ -110,17 +110,7 @@ impl Checkout {
             depth == cfg.depth,
             "repo_path was created with depth={depth}, use a separate checkout for a different depth"
         );
-        ensure!(
-            Self::clean_and_synced(&repo)?,
-            "repo_path contains unsynchronized work, recover it before remounting"
-        );
-        let tracking = repo.refname_to_id(&format!("refs/remotes/origin/{}", cfg.branch))?;
-        let upstream = crate::failover::fetch(&repo, cfg)?.tip();
-        ensure!(
-            upstream == tracking || repo.graph_descendant_of(upstream, tracking)?,
-            "upstream history was rewritten, use a fresh checkout"
-        );
-        integrate(&repo, cfg, upstream, None)?;
+        Self::resume(&repo, cfg)?;
         Ok((
             Self {
                 path,
@@ -129,6 +119,22 @@ impl Checkout {
             },
             repo,
         ))
+    }
+
+    // Only a clean, published checkout may follow its upstream at mount.
+    pub(crate) fn resume(repo: &Repository, cfg: &Config) -> Result<()> {
+        ensure!(
+            Self::clean_and_synced(repo)?,
+            "repo_path contains unsynchronized work, recover it before remounting"
+        );
+        let tracking = repo.refname_to_id(&format!("refs/remotes/origin/{}", cfg.branch))?;
+        let upstream = crate::failover::fetch(repo, cfg)?.tip();
+        ensure!(
+            upstream == tracking || repo.graph_descendant_of(upstream, tracking)?,
+            "upstream history was rewritten, use a fresh checkout"
+        );
+        integrate(repo, cfg, upstream, None)?;
+        Ok(())
     }
 
     pub fn clone(cfg: &Config) -> Result<(Self, Repository)> {
@@ -203,7 +209,7 @@ impl Checkout {
         if self.temporary {
             let repo = Repository::open(&self.path)?;
             ensure!(
-                Self::clean_and_synced(&repo)?,
+                Self::clean_and_synced(&repo)? && crate::branches::synced(&repo)?,
                 "checkout retained at {} because there are unsynchronized changes",
                 self.path.display()
             );

@@ -1554,3 +1554,77 @@ fn mounted_fallback_reports_delivery_and_returns_to_origin() {
     }
     m.finish();
 }
+
+#[test]
+#[ignore = "requires permission to mount GitFS"]
+fn mounted_branches_are_independent_sibling_directories() {
+    let project = seeded_project();
+    let peer = &project.peer;
+    git(peer, &["checkout", "-b", "feature/login"]);
+    fs::write(peer.join("seed"), "login").unwrap();
+    git(peer, &["commit", "-am", "login"]);
+    git(peer, &["push", "origin", "feature/login"]);
+    git(peer, &["checkout", "main"]);
+    let mut args = project.args();
+    let branch = args.iter().position(|arg| arg == "branch=main").unwrap();
+    args[branch] = "branches=main:feature/login".into();
+    let mut m = Mounted {
+        child: Command::new(BIN).args(args).spawn().unwrap(),
+        mount: project.mount.clone(),
+        unmounted: false,
+        timeout: Duration::from_secs(12),
+    };
+    let main = m.mount.join("main/current");
+    let login = m.mount.join("feature%2Flogin/current");
+    m.until(|| login.join("seed").is_file());
+    let mut names: Vec<_> = fs::read_dir(&m.mount)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["feature%2Flogin", "main"]);
+    assert!(!m.mount.join("feature").exists());
+    assert!(fs::create_dir(m.mount.join("other")).is_err());
+    assert_eq!(fs::read(main.join("seed")).unwrap(), b"before");
+    assert_eq!(fs::read(login.join("seed")).unwrap(), b"login");
+    let published = git(&project.remote, &["rev-parse", "main"]);
+    fs::write(login.join("seed"), "edited").unwrap();
+    fs::write(login.join("only-login"), "new").unwrap();
+    assert_eq!(fs::read(main.join("seed")).unwrap(), b"before");
+    assert!(!main.join("only-login").exists());
+    assert!(fs::rename(login.join("only-login"), main.join("only-login")).is_err());
+    m.until(|| {
+        git(
+            &project.remote,
+            &["ls-tree", "--name-only", "feature/login"],
+        )
+        .lines()
+        .any(|path| path == "only-login")
+    });
+    assert_eq!(
+        git(&project.remote, &["show", "feature/login:seed"]),
+        "edited"
+    );
+    assert_eq!(git(&project.remote, &["rev-parse", "main"]), published);
+    fs::write(peer.join("seed"), "after").unwrap();
+    project.publish("peer edit");
+    m.until(|| fs::read(main.join("seed")).as_deref().ok() == Some(b"after"));
+    assert_eq!(fs::read(login.join("seed")).unwrap(), b"edited");
+    let history = m.mount.join("feature%2Flogin/history");
+    assert!(history.read_dir().unwrap().next().is_some());
+    m.until(|| !control(&project, &["status"], true).contains("Open writers: 1"));
+    control(&project, &["sync", "--wait"], true);
+    let status = control(&project, &["status"], true);
+    assert!(
+        status.contains("Branch: main\n") && status.contains("Branch: feature/login\n"),
+        "{status}"
+    );
+    fs::write(main.join("final"), "shutdown").unwrap();
+    fs::write(login.join("final"), "login shutdown").unwrap();
+    m.finish();
+    assert_eq!(git(&project.remote, &["show", "main:final"]), "shutdown");
+    assert_eq!(
+        git(&project.remote, &["show", "feature/login:final"]),
+        "login shutdown"
+    );
+}
