@@ -9,7 +9,9 @@ These runs are kept as collected. The [current results](../../README.md) replace
 | `macos-fskit-14adfba-interrupted` | The first FSKit run, which stopped in its fifth scenario | The Mac's disk filled up during seeding. Other work on the machine had left about 0.5 GiB free |
 | `macos-fskit-b543938-low-disk` | Three complete FSKit repetitions | The disk stayed between 0.3 and 2.5 GiB free. Four of six four-agent cases ended with a stopped mount |
 | `macos-fskit-302bc8e` | Three complete FSKit repetitions with 78 GiB free | Collected before the save path stopped probing the parent directory. One of six four-agent cases ended with a stopped mount |
+| `linux-spark-fb3f9b7` | Five repetitions of every scenario with the merging watcher | Git CPU was summed from a counter shared by all agent threads, so concurrent `git-save` CPU was overstated. GitFS polled an idle remote every 30 minutes while the watcher polled every two seconds |
+| `macos-fskit-fb3f9b7` | Three complete FSKit repetitions | The same idle polling difference. The Mac's load average was between 164 and 189 on 10 cores |
 
 The low-disk CSV had four error messages with absolute temporary paths. Their prefix is now `<work>`. Nothing else was edited.
 
-Later commits changed three things that affect measurements: the convergence test, the watcher's merge strategy, and a directory probe that was timed as part of every save. The single-agent recovery checks gave the same pass counts in every run.
+Later commits changed five things that affect measurements: the convergence test, the watcher's merge strategy, a directory probe that was timed as part of every save, per-thread CPU accounting and GitFS idle polling. The single-agent recovery checks gave the same pass counts in every run.
