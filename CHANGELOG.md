@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
-- List every mount option in `gitfs --help` with its value, default, unit and platform. `gitfs -h` stays brief. A value option without a value, such as a bare `depth`, now names the expected form.
+- List every mount option in `gitfs --help` with its value form and, where they apply, its default, unit and platform. `gitfs -h` stays brief. A value option without a value, such as a bare `depth`, now names the expected form.
 - Set [`fallback_url`](docs/synchronization.md#use-a-fallback-url) to retry sync over another transport when a connection fails. GitFS checks the remote tip before retrying an interrupted push.
 
 ## 3.0.0 - 2026-12-21

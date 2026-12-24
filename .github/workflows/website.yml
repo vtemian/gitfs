@@ -37,6 +37,7 @@ jobs:
           sparse-checkout: |
             site
             docs
+            src
             benchmarks/writable
             benchmarks/memory/results/writable-ioctl
       - &node

@@ -208,16 +208,19 @@ def check_timings(home, source):
 def check_options(repo):
     # Documentation changes skip the Rust tests that compare the manual with the built-in help.
     source = (repo / "src/options.rs").read_text().split("#[cfg(test)]")[0]
-    lists = re.findall(r"(?:flag|opt|aliases)\(\s*&\[(.*?)\]", source, re.DOTALL)
-    listed = set(re.findall(r'"(\w+)"', "".join(lists)))
+
+    def names(pattern):
+        return set(re.findall(r'"(\w+)"', "".join(re.findall(pattern, source, re.DOTALL))))
+
+    # Options with a default have a table row. Aliases and the remaining flags appear in prose.
+    tabled = names(r"\bopt\(\s*&\[(.*?)\]") | names(r'\bflag\(\s*&\[([^\]]*)\],\s*"[^"]*",?\s*\)\s*\.default\(')
+    listed = tabled | names(r"(?:flag|aliases)\(\s*&\[(.*?)\]")
     manual = (repo / "docs/arguments.md").read_text()
-    rows = re.findall(r"^\| (`[^|]+) \|", manual, re.MULTILINE)
-    if not listed or not rows:
-        raise ValueError("Missing mount option table in the source or manual")
+    rows = set(re.findall(r"`(\w+)`", "".join(re.findall(r"^\| (`[^|]+) \|", manual, re.MULTILINE))))
+    if not tabled or tabled == listed or rows != tabled:
+        raise ValueError(f"Mount option tables differ in docs/arguments.md and src/options.rs: {rows ^ tabled}")
     if missing := listed - set(re.findall(r"`(\w+)`", manual)):
         raise ValueError(f"Mount options missing from docs/arguments.md: {missing}")
-    if unknown := set(re.findall(r"`(\w+)`", "".join(rows))) - listed:
-        raise ValueError(f"Mount options missing from src/options.rs: {unknown}")
 
 
 with TemporaryDirectory() as output:
