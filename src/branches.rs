@@ -693,6 +693,34 @@ mod tests {
         assert!(m.checkout.path.join(".git/gitfs-branches").is_dir());
     }
 
+    // The worktree's .git is a file. No other name may reach it either.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn aliases_of_a_worktree_git_file_stay_hidden() {
+        let mut m = mount("");
+        let root = state(&m.fs, 1).lock().unwrap().root.clone();
+        let pointer = std::fs::read(root.join(".git")).unwrap();
+        std::fs::hard_link(root.join(".git"), root.join("alias")).unwrap();
+        let fs = &mut m.fs;
+        for path in [
+            "/feature%2Flogin/current/alias",
+            "/feature%2Flogin/current/.GIT",
+        ] {
+            assert_eq!(code(fs.stat(path.as_ref())), Some(libc::ENOENT));
+            assert_eq!(
+                code(fs.open(path.as_ref(), libc::O_RDONLY, None)),
+                Some(libc::ENOENT)
+            );
+            assert_eq!(
+                code(fs.open(path.as_ref(), libc::O_WRONLY | libc::O_TRUNC, None)),
+                Some(libc::ENOENT)
+            );
+            assert_eq!(code(fs.unlink(path.as_ref())), Some(libc::ENOENT));
+        }
+        assert_eq!(std::fs::read(root.join(".git")).unwrap(), pointer);
+        assert_eq!(read(fs, "/feature%2Flogin/current/file"), b"login");
+    }
+
     #[test]
     fn root_layout_keeps_history_inside_each_branch() {
         let mut m = mount("current_path=/");

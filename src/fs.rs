@@ -367,8 +367,10 @@ impl Filesystem {
             #[cfg(target_os = "macos")]
             if let Ok(m) = full.symlink_metadata() {
                 // APFS accepts aliases that differ in case or Unicode normalization.
+                // In a linked worktree .git is a file, so compare identity alone.
                 use std::os::unix::fs::MetadataExt;
-                if m.is_dir() && m.ino() == self.root.join(".git").symlink_metadata()?.ino() {
+                let git = self.root.join(".git").symlink_metadata()?;
+                if (m.dev(), m.ino()) == (git.dev(), git.ino()) {
                     return Err(errno(libc::ENOENT));
                 }
             }

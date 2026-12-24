@@ -12,7 +12,7 @@ GitFS hides the checkout’s `.git/` directory and the `.keep` files it uses to 
 
 ## Several branches side by side
 
-By default a mount shows one branch. To work on several at once, list them in `branches`, separated by colons. Each branch gets its own directory at the top of the mount, with its own `current/` and `history/`.
+By default a mount shows one branch. Build from `main` to mount several. The 3.0.0 release binaries lack this option. To work on several branches at once, list them in `branches`, separated by colons. Each branch gets its own directory at the top of the mount, with its own `current/` and `history/`.
 
 ```sh
 mount -t fuse.gitfs -o allow_root=false,branches=main:feature/login \
@@ -23,7 +23,7 @@ ls mount
 You should see `feature%2Flogin` and `main`. A slash in a branch name appears as `%2F`, and a literal percent sign as `%25`, so a branch name is always a single directory and never looks like a path inside another branch.
 
 - Editing `mount/main/current/app.py` leaves `mount/feature%2Flogin/current/app.py` untouched. GitFS commits and pushes each edit only to the branch whose directory contains it.
-- Each branch fetches, merges and retries on its own schedule. `gitfs status` reports every branch. `gitfs sync` covers all of them and reports failures by branch name.
+- Each branch fetches, merges and retries on its own schedule. A failed push on one branch does not hold back the others. [Check each remote branch](synchronization.md#check-a-push) separately.
 - The branches share one checkout and one Git object store. Only the working files exist once per branch.
 - The top of the mount and the branch directories are read-only. A file cannot be renamed or hard-linked from one branch to another. Copy it instead.
 - `current_path`, `history_path` and `search_index` apply inside every branch directory.
