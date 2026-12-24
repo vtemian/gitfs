@@ -801,7 +801,8 @@ def concurrent(ctx):
             def work(endpoint, name):
                 pick = random.Random(f"{ctx.rep}/{fleet}/{name}")
                 for step in range(ctx.options.ops):
-                    time.sleep(pick.uniform(*ctx.options.think))
+                    if stop.wait(pick.uniform(*ctx.options.think)):
+                        return
                     roll, value = pick.random(), f"{name}/{step}"
                     start = time.monotonic()
                     if roll < .6:
@@ -827,8 +828,15 @@ def concurrent(ctx):
             before = time.monotonic()
             for worker in workers:
                 worker.start()
-            for worker in workers:
-                worker.join()
+            try:
+                for worker in workers:
+                    worker.join()
+            except BaseException:
+                # An interrupted run stops its agents before their stores are closed.
+                stop.set()
+                for worker in workers:
+                    worker.join()
+                raise
             if failures:
                 stop.set()
                 raise failures[0]
