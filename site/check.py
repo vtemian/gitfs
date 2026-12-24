@@ -205,8 +205,24 @@ def check_timings(home, source):
             raise ValueError(f"Incorrect home page timings for {metric}, expected {expected}")
 
 
+def check_options(repo):
+    # Documentation changes skip the Rust tests that compare the manual with the built-in help.
+    source = (repo / "src/options.rs").read_text().split("#[cfg(test)]")[0]
+    lists = re.findall(r"(?:flag|opt|aliases)\(\s*&\[(.*?)\]", source, re.DOTALL)
+    listed = set(re.findall(r'"(\w+)"', "".join(lists)))
+    manual = (repo / "docs/arguments.md").read_text()
+    rows = re.findall(r"^\| (`[^|]+) \|", manual, re.MULTILINE)
+    if not listed or not rows:
+        raise ValueError("Missing mount option table in the source or manual")
+    if missing := listed - set(re.findall(r"`(\w+)`", manual)):
+        raise ValueError(f"Mount options missing from docs/arguments.md: {missing}")
+    if unknown := set(re.findall(r"`(\w+)`", "".join(rows))) - listed:
+        raise ValueError(f"Mount options missing from src/options.rs: {unknown}")
+
+
 with TemporaryDirectory() as output:
     site = Path(__file__).resolve().parent
+    check_options(site.parent)
     subprocess.run(["hugo", "-s", site, "-d", output, "--panicOnWarning"], check=True)
     root = Path(output)
     pages = {

@@ -69,7 +69,7 @@ The legacy spellings `commiter_name`, `commiter_email`, `key` and `fetch_delay` 
 
 ## Mount permissions and logging
 
-On Linux, [`mount -t fuse.gitfs`](mounts.md#linux-mount) also accepts `exec`, `noexec`, `atime`, `noatime`, `sync`, `async` and `dirsync`. GitFS keeps FUSE’s `nodev,nosuid` defaults even if the helper passes `dev,suid`. Bare `allow_other` and `allow_root` are equivalent to setting them to `true`.
+On Linux, [`mount -t fuse.gitfs`](mounts.md#linux-mount) also accepts `exec`, `noexec`, `atime`, `noatime`, `sync`, `async` and `dirsync`. It accepts and ignores `defaults`, `_netdev`, `dev`, `suid`, `nodev` and `nosuid`. GitFS keeps FUSE’s `nodev,nosuid` defaults even if the helper passes `dev,suid`. Bare `allow_other` and `allow_root` are equivalent to setting them to `true`.
 
 | Option | Default | Meaning |
 | --- | --- | --- |

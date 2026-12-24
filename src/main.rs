@@ -15,6 +15,7 @@ use fuse as platform;
 mod history;
 mod lfs;
 mod logging;
+mod options;
 mod repository;
 mod search;
 mod shallow;
