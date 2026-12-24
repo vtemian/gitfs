@@ -148,16 +148,25 @@ class Context:
             yield world, rec
             if broken:
                 raise broken
-            rec.check("completed", True)
         except Exception as error:
-            error = broken or error
-            # Keep the machine's temporary paths out of the published results.
-            message = str(error).replace(str(self.root), "<work>")
-            rec.check("completed", False, f"{type(error).__name__}: {message}")
-            print(f"  ! {self.scenario}/{name}/{self.method}: {error}", file=sys.stderr)
+            broken = broken or error
+        except BaseException as error:
+            # An interrupt still stops the stores below, then ends the run.
+            broken = error
+            raise
         finally:
-            with contextlib.suppress(Exception):
+            try:
                 world.close()
+            except Exception as error:
+                # A store that cannot stop cleanly has not completed the case.
+                broken = broken or error
+            if broken:
+                # Keep the machine's temporary paths out of the published results.
+                message = str(broken).replace(str(self.root), "<work>")
+                rec.check("completed", False, f"{type(broken).__name__}: {message}")
+                print(f"  ! {self.scenario}/{name}/{self.method}: {broken}", file=sys.stderr)
+            else:
+                rec.check("completed", True)
             mounted = [e for e in world.endpoints.values()
                        if hasattr(e, "mounted") and e.mounted()]
             if mounted:
@@ -207,12 +216,16 @@ def timed_save(world, endpoint, path, text, timeout=30):
         watch = Watch(world, endpoint)
         watch.start()
     start = time.monotonic()
-    endpoint.write(path, text)
-    ack = time.monotonic() - start
-    if watch is None:
-        return ack, None, None
-    watch.join(timeout)
-    watch.done.set()
+    try:
+        endpoint.write(path, text)
+        ack = time.monotonic() - start
+        if watch is None:
+            return ack, None, None
+        watch.join(timeout)
+    finally:
+        if watch is not None:
+            watch.done.set()
+            watch.join()
     commit = watch.commit - start if watch.commit else None
     remote = watch.remote - start if watch.remote else None
     if remote is not None and world.show(path) != text:
@@ -768,6 +781,7 @@ def concurrent(ctx):
             seen, stop = [], threading.Event()
             ops, journals, status, leads = [], {n: [] for n in names}, {}, {"none"}
             lock = threading.Lock()
+            failures = []
 
             def observe():
                 last = world.head()
@@ -779,6 +793,12 @@ def concurrent(ctx):
                     time.sleep(.002)
 
             def agent(endpoint, name):
+                try:
+                    work(endpoint, name)
+                except Exception as error:
+                    failures.append(error)
+
+            def work(endpoint, name):
                 pick = random.Random(f"{ctx.rep}/{fleet}/{name}")
                 for step in range(ctx.options.ops):
                     time.sleep(pick.uniform(*ctx.options.think))
@@ -800,14 +820,18 @@ def concurrent(ctx):
                     with lock:
                         ops.append(time.monotonic() - start)
 
+            observer = threading.Thread(target=observe, daemon=True)
             if world.versioned:
-                threading.Thread(target=observe, daemon=True).start()
+                observer.start()
             workers = [threading.Thread(target=agent, args=pair) for pair in zip(endpoints, names)]
             before = time.monotonic()
             for worker in workers:
                 worker.start()
             for worker in workers:
                 worker.join()
+            if failures:
+                stop.set()
+                raise failures[0]
             done = time.monotonic()
             rec.ms("workload_ms", done - before)
 
@@ -835,6 +859,8 @@ def concurrent(ctx):
             rec.metric("sync_rounds_needed", rounds, "rounds")
             time.sleep(.1)
             stop.set()
+            if world.versioned:
+                observer.join()
 
             final = world.tree() if world.versioned else read_tree(world.shared)
             rec.check("replicas-match-published-state",
