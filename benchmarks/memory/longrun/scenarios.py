@@ -151,7 +151,9 @@ class Context:
             rec.check("completed", True)
         except Exception as error:
             error = broken or error
-            rec.check("completed", False, f"{type(error).__name__}: {error}")
+            # Keep the machine's temporary paths out of the published results.
+            message = str(error).replace(str(self.root), "<work>")
+            rec.check("completed", False, f"{type(error).__name__}: {message}")
             print(f"  ! {self.scenario}/{name}/{self.method}: {error}", file=sys.stderr)
         finally:
             with contextlib.suppress(Exception):
@@ -810,12 +812,16 @@ def concurrent(ctx):
             rec.ms("workload_ms", done - before)
 
             def converged():
+                """Equal branch tips can hide a save that a batching store has yet to commit."""
                 if not world.versioned:
                     return True
                 head = world.head()
-                return all(ref(e.local_head()) == head for e in endpoints)
+                if any(ref(e.local_head()) != head for e in endpoints):
+                    return False
+                published = world.tree()
+                return all(read_tree(e.cur) == published for e in endpoints)
 
-            unaided = wait_for(converged, world.quiet + 2 * world.fetch + 3, .02)
+            unaided = wait_for(converged, world.quiet + 2 * world.fetch + 3, .05)
             rec.check("converged-without-help", unaided is not None,
                       "" if unaided is not None else "replicas differed until an explicit sync")
             rounds = 0

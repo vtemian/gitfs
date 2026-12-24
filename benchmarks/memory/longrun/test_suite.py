@@ -95,6 +95,14 @@ class TestScoring(unittest.TestCase):
         self.assertEqual(checks["rapid", "value-saved-0.3s-before-overwrite-recoverable"], 0)
         self.assertEqual(checks["selective@12", "exact-state-fresh-clone"], 1)
 
+    def test_concurrent_agents_wait_for_a_pending_batched_save(self):
+        checks, rows = play(self, "concurrent", "git-batch", quiet=1.0, ops=3, think=(.01, .05))
+        for name in ("replicas-match-published-state", "journals-complete",
+                     "own-status-updates-kept", "completed"):
+            self.assertEqual(checks["agents-2", name], 1, name)
+        wait, = [r["value"] for r in rows if r["name"] == "converge_ms"]
+        self.assertGreater(wait, 900, "declared convergence before the quiet period ended")
+
     def test_a_failing_case_is_recorded_and_cleaned_up(self):
         checks, _ = play(self, "remount", "gitfs", gitfs="/nonexistent/gitfs")
         self.assertEqual(checks["stop-with-pending-save", "completed"], 0)
