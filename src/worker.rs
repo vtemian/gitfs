@@ -100,19 +100,25 @@ impl Worker {
                 log::warn!("Mount control unavailable ({e:#})");
             })
             .ok();
-        let mut threads = Vec::new();
-        for (target, tx, rx) in loops {
-            threads.push(
-                thread::Builder::new()
-                    .name("gitfs-sync".into())
-                    .spawn(move || run(target, tx, rx))?,
-            );
-        }
-        Ok(Self {
+        let mut worker = Self {
             events,
             server,
-            threads,
-        })
+            threads: Vec::new(),
+        };
+        for (target, tx, rx) in loops {
+            let spawned = thread::Builder::new()
+                .name("gitfs-sync".into())
+                .spawn(move || run(target, tx, rx));
+            match spawned {
+                Ok(thread) => worker.threads.push(thread),
+                Err(e) => {
+                    // Never leave another branch syncing after a failed start.
+                    let _ = worker.finish();
+                    return Err(e.into());
+                }
+            }
+        }
+        Ok(worker)
     }
 
     pub fn finish(self) -> Result<()> {

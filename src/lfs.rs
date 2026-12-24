@@ -238,7 +238,7 @@ impl Missing {
             );
         }
         ensure!(
-            self.0.path(&root.join(".git")).is_file(),
+            self.0.path(storage(&Repository::open(root)?)).is_file(),
             "Git LFS did not download {}",
             self.0.oid
         );

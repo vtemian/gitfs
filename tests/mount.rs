@@ -1592,7 +1592,8 @@ fn mounted_branches_are_independent_sibling_directories() {
     fs::write(login.join("only-login"), "new").unwrap();
     assert_eq!(fs::read(main.join("seed")).unwrap(), b"before");
     assert!(!main.join("only-login").exists());
-    assert!(fs::rename(login.join("only-login"), main.join("only-login")).is_err());
+    let moved = fs::rename(login.join("only-login"), main.join("only-login")).unwrap_err();
+    assert_eq!(moved.raw_os_error(), Some(libc::EXDEV));
     m.until(|| {
         git(
             &project.remote,

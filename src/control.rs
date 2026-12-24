@@ -191,7 +191,12 @@ impl Server {
                                 let _ = write!(client, "ERR close writable files before syncing");
                             } else if op[0] == b'W' {
                                 for (reply, (_, tx)) in Reply::split(client, &events).zip(&events) {
-                                    let _ = tx.send(Event::Sync(Some(reply)));
+                                    if let Err(std::sync::mpsc::SendError(Event::Sync(Some(
+                                        reply,
+                                    )))) = tx.send(Event::Sync(Some(reply)))
+                                    {
+                                        reply.send("ERR sync worker stopped");
+                                    }
                                 }
                             } else if events
                                 .iter()

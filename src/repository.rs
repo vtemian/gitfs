@@ -111,6 +111,11 @@ impl Checkout {
             "repo_path was created with depth={depth}, use a separate checkout for a different depth"
         );
         Self::resume(&repo, cfg)?;
+        // Branches from an earlier selection may still hold local work.
+        ensure!(
+            crate::branches::synced(&repo)?,
+            "repo_path contains unsynchronized work on another branch, recover it before remounting"
+        );
         Ok((
             Self {
                 path,

@@ -74,8 +74,12 @@ fn attach(primary: &Repository, cfg: &Config) -> Result<Repository> {
     let path = primary.path().join(WORKTREES).join(&name);
     if path.exists() {
         let repo = Repository::open(&path)?;
+        // Origin and credentials come from the shared configuration that
+        // reuse already checked. Never adopt a foreign repository placed here.
         ensure!(
-            repo.head()?.shorthand() == Some(&cfg.branch),
+            repo.is_worktree()
+                && repo.path().ancestors().nth(2) == Some(primary.path())
+                && repo.head()?.shorthand() == Some(&cfg.branch),
             "repo_path belongs to another branch or remote"
         );
         Checkout::resume(&repo, cfg)?;
@@ -933,8 +937,11 @@ mod tests {
         checkout.clean().unwrap();
         assert!(open_in(dir, &format!("branch={LOGIN}")).is_err());
         std::fs::write(worktree.join("form"), "unsaved").unwrap();
-        let error = open_in(dir, &options).err().unwrap();
-        assert!(format!("{error:#}").contains("unsynchronized work"));
+        // Even a selection without that branch must not strand its work.
+        for selection in [options.as_str(), "branch=main", "branches=main"] {
+            let error = open_in(dir, selection).err().unwrap();
+            assert!(format!("{error:#}").contains("unsynchronized work"));
+        }
         assert_eq!(std::fs::read(worktree.join("form")).unwrap(), b"unsaved");
     }
 

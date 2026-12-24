@@ -24,11 +24,11 @@ You should see `feature%2Flogin` and `main`. A slash in a branch name appears as
 
 - Editing `mount/main/current/app.py` leaves `mount/feature%2Flogin/current/app.py` untouched. GitFS commits and pushes each edit only to the branch whose directory contains it.
 - Each branch fetches, merges and retries on its own schedule. A failed push on one branch does not hold back the others. [Check each remote branch](synchronization.md#check-a-push) separately.
-- The branches share one checkout and one Git object store. Only the working files exist once per branch.
+- The branches share one Git object store and one Git LFS store. The first branch uses the checkout itself and each later branch is a linked worktree of it, so only the working files exist once per branch.
 - The top of the mount and the branch directories are read-only. A file cannot be renamed or hard-linked from one branch to another. Copy it instead.
 - `current_path`, `history_path` and `search_index` apply inside every branch directory.
 
-The branches must already exist on the remote. `branches` cannot be combined with `branch` or `depth`, and accepts at most 16 names. A [persistent checkout](mounts.md#shallow-clones-and-persistent-checkouts) belongs to one selection of branches.
+The branches must already exist on the remote. `branches` replaces `branch`, needs a full clone (`depth=0`, the default) and accepts at most 16 names. A [persistent checkout](mounts.md#shallow-clones-and-persistent-checkouts) belongs to one selection of branches.
 
 ## Snapshots
 
