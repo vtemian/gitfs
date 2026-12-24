@@ -22,7 +22,7 @@ If you see the old text or a missing file, check again after GitFS has had a cha
 
 ## Use a fallback URL
 
-If SSH becomes unavailable after you mount a repository, GitFS can retry over HTTPS. Build from `main` to use this option. The 3.0.0 release binaries lack it. Use two trusted URLs for the **same writable repository**. A separate mirror can share history and still send your changes to the wrong place.
+If SSH becomes unavailable after you mount a repository, GitFS can retry over HTTPS. This option requires GitFS 3.1.0 or later. The macOS 3.0.0 package lacks it. Use two trusted URLs for the **same writable repository**. A separate mirror can share history and still send your changes to the wrong place.
 
 For example, on Linux, replace `owner/project` in both URLs and use an empty mount directory.
 

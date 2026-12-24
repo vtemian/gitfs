@@ -79,9 +79,9 @@ export PATH="$app/Contents/Helpers:$PATH"
 
 ### Linux
 
-Install FUSE 3 and OpenSSL 3. Download GitFS 3.0.0 for [x86-64](https://github.com/vtemian/gitfs/releases/download/v3.0.0/gitfs-3.0.0-x86_64-unknown-linux-gnu.tar.gz) or [ARM64](https://github.com/vtemian/gitfs/releases/download/v3.0.0/gitfs-3.0.0-aarch64-unknown-linux-gnu.tar.gz).
+Install FUSE 3 and OpenSSL 3. Download GitFS 3.1.0 for [x86-64](https://github.com/vtemian/gitfs/releases/download/v3.1.0/gitfs-3.1.0-x86_64-unknown-linux-gnu.tar.gz) or [ARM64](https://github.com/vtemian/gitfs/releases/download/v3.1.0/gitfs-3.1.0-aarch64-unknown-linux-gnu.tar.gz).
 
-Verify the archive against [SHA256SUMS](https://github.com/vtemian/gitfs/releases/download/v3.0.0/SHA256SUMS), extract it and install the executable from the extracted folder.
+Verify the archive against [SHA256SUMS](https://github.com/vtemian/gitfs/releases/download/v3.1.0/SHA256SUMS), extract it and install the executable from the extracted folder.
 
 ```sh
 sudo install -m 755 gitfs /usr/local/bin/
@@ -94,7 +94,7 @@ For the FSKit build, follow the [macOS instructions](#macos). On Linux, use Rust
 - **Ubuntu or Debian** — `sudo apt-get install build-essential pkg-config libssl-dev fuse3 git`
 
 ```sh
-git clone --branch v3.0.0 https://github.com/vtemian/gitfs.git
+git clone --branch v3.1.0 https://github.com/vtemian/gitfs.git
 cd gitfs
 cargo install --locked --path .
 ```

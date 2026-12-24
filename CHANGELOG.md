@@ -5,8 +5,9 @@ All notable changes to GitFS will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 3.1.0 - 2026-12-24
 
+- Show [startup progress](docs/arguments.md#startup-progress) on stderr when you mount from a terminal. GitFS reports fetching, checkout, history indexing and the moment the mount accepts requests. Scripted mounts stay quiet. Set `progress=true` or `progress=false` to override.
 - Set [`fallback_url`](docs/synchronization.md#use-a-fallback-url) to retry sync over another transport when a connection fails. GitFS checks the remote tip before retrying an interrupted push.
 
 ## 3.0.0 - 2026-12-21
