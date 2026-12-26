@@ -328,6 +328,14 @@ mod tests {
             .find_blob(tree.get_name("renamed").unwrap().id())
             .unwrap();
         assert_eq!(blob.content(), vec![0x7f; 1024 * 1024 + 8]);
+        let accented = tree
+            .get_path("abc/another gh\u{ed} folder/file.txt".as_ref())
+            .unwrap();
+        assert_eq!(
+            repo.find_blob(accented.id()).unwrap().content(),
+            b"accented"
+        );
+        assert!(tree.get_path("abc/gh\u{ed}".as_ref()).is_err());
         let restored = repo.find_blob(tree.get_name("file").unwrap().id()).unwrap();
         assert_eq!(restored.content(), b"original");
         let commit = repo.head().unwrap().peel_to_commit().unwrap();
