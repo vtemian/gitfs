@@ -1,5 +1,7 @@
 # Agent memory on Bastion
 
+For trials with Claude Code and Codex, see the [ten-session recovery benchmark](sessions/). It compares unversioned Markdown, Git with a commit on every save and GitFS 3.0.0 on Linux. The Bastion experiments below use deterministic workloads.
+
 **For a single writer that saves complete notes, start with the [periodic Git script](periodic.sh).** Both designs let an unprivileged agent use plain files while the host holds the Git checkout and handles synchronization. The script recovered automatically after a host process crash and made directory scans much faster. GitFS was useful for long-lived file handles, fast explicit handoffs and access to historical snapshots.
 
 For read-only agents that search many notes, the [optional directory index](index.md) returns matching filenames through a single extended attribute read. The [same index on a plain checkout](paired-index.md) made warm queries slightly faster through a separate Unix socket service. GitFS synchronized peer edits faster than the periodic script in explicit sync tests.

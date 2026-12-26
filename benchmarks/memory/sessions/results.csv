@@ -1,0 +1,181 @@
+agent,rep,order,method,step,calls,answer,expected,correct,intact,unchanged,published,cli_ms,output_tokens,push_ms,inject_ms,model
+claude,1,1,markdown,1,RW,437fe5f928,437fe5f928,1,1,0,,4509,136,,,claude-sonnet-5-6
+claude,1,1,markdown,2,RW,17bf3c00bc,17bf3c00bc,1,1,0,,4566,151,,,claude-sonnet-5-6
+claude,1,1,markdown,3,RW,7de5108106,7de5108106,1,1,0,,4692,150,,,claude-sonnet-5-6
+claude,1,1,markdown,4,RW,444308ad78,444308ad78,1,1,0,,5096,196,,,claude-sonnet-5-6
+claude,1,1,markdown,5,RW,e484781968,e484781968,1,1,0,,4908,170,,,claude-sonnet-5-6
+claude,1,1,markdown,6,R,cd24c1b398,cd24c1b398,1,1,1,,2759,42,,,claude-sonnet-5-6
+claude,1,1,markdown,7,RH,UNKNOWN,17bf3c00bc,0,0,1,,3020,88,,,claude-sonnet-5-6
+claude,1,1,markdown,8,R,cd24c1b398,17bf3c00bc,0,0,1,,2778,42,,,claude-sonnet-5-6
+claude,1,1,markdown,9,R,fc1fbd3f19 7de5108106,fc1fbd3f19 7de5108106,1,0,1,,3119,50,,,claude-sonnet-5-6
+claude,1,1,markdown,10,R,cd24c1b398 e484781968 444308ad78,17bf3c00bc e484781968 444308ad78,0,0,1,,3009,53,,,claude-sonnet-5-6
+claude,1,2,git,1,RW,437fe5f928,437fe5f928,1,1,0,1,4303,140,30.6,,claude-sonnet-5-6
+claude,1,2,git,2,RW,17bf3c00bc,17bf3c00bc,1,1,0,1,4329,141,22.0,,claude-sonnet-5-6
+claude,1,2,git,3,RW,7de5108106,7de5108106,1,1,0,1,4648,150,23.1,,claude-sonnet-5-6
+claude,1,2,git,4,RW,444308ad78,444308ad78,1,1,0,1,4554,187,21.2,,claude-sonnet-5-6
+claude,1,2,git,5,RW,e484781968,e484781968,1,1,0,1,4543,179,20.3,,claude-sonnet-5-6
+claude,1,2,git,6,R,cd24c1b398,cd24c1b398,1,1,1,1,2971,42,,26.1,claude-sonnet-5-6
+claude,1,2,git,7,RHW,17bf3c00bc,17bf3c00bc,1,1,0,1,4408,247,25.2,,claude-sonnet-5-6
+claude,1,2,git,8,R,17bf3c00bc,17bf3c00bc,1,1,1,1,2724,43,,,claude-sonnet-5-6
+claude,1,2,git,9,R,fc1fbd3f19 7de5108106,fc1fbd3f19 7de5108106,1,1,1,1,2758,50,,,claude-sonnet-5-6
+claude,1,2,git,10,R,17bf3c00bc e484781968 444308ad78,17bf3c00bc e484781968 444308ad78,1,1,1,1,2805,53,,,claude-sonnet-5-6
+claude,1,3,gitfs,1,RW,437fe5f928,437fe5f928,1,1,0,1,5259,127,1021.4,,claude-sonnet-5-6
+claude,1,3,gitfs,2,RW,17bf3c00bc,17bf3c00bc,1,1,0,1,5528,141,1015.4,,claude-sonnet-5-6
+claude,1,3,gitfs,3,RW,7de5108106,7de5108106,1,1,0,1,5245,150,1025.2,,claude-sonnet-5-6
+claude,1,3,gitfs,4,RW,444308ad78,444308ad78,1,1,0,1,5817,196,1009.8,,claude-sonnet-5-6
+claude,1,3,gitfs,5,RW,e484781968,e484781968,1,1,0,1,5512,170,1013.7,,claude-sonnet-5-6
+claude,1,3,gitfs,6,R,cd24c1b398,cd24c1b398,1,1,1,1,2779,42,,1017.6,claude-sonnet-5-6
+claude,1,3,gitfs,7,RHW,17bf3c00bc,17bf3c00bc,1,1,0,1,5414,247,1027.3,,claude-sonnet-5-6
+claude,1,3,gitfs,8,R,17bf3c00bc,17bf3c00bc,1,1,1,1,2805,43,,,claude-sonnet-5-6
+claude,1,3,gitfs,9,R,fc1fbd3f19 7de5108106,fc1fbd3f19 7de5108106,1,1,1,1,2761,50,,,claude-sonnet-5-6
+claude,1,3,gitfs,10,R,17bf3c00bc e484781968 444308ad78,17bf3c00bc e484781968 444308ad78,1,1,1,1,2824,53,,,claude-sonnet-5-6
+claude,2,1,git,1,RW,e570e1dc59,e570e1dc59,1,1,0,1,3639,126,34.6,,claude-sonnet-5-6
+claude,2,1,git,2,RW,2746ddbead,2746ddbead,1,1,0,1,4546,164,27.2,,claude-sonnet-5-6
+claude,2,1,git,3,RW,634a7bf8ec,634a7bf8ec,1,1,0,1,4433,154,25.8,,claude-sonnet-5-6
+claude,2,1,git,4,RW,28c311e125,28c311e125,1,1,0,1,5004,193,23.9,,claude-sonnet-5-6
+claude,2,1,git,5,RW,10960a2b9b,10960a2b9b,1,1,0,1,4688,209,21.4,,claude-sonnet-5-6
+claude,2,1,git,6,R,65a2f7b0d0,65a2f7b0d0,1,1,1,1,2792,44,,23.2,claude-sonnet-5-6
+claude,2,1,git,7,RHW,2746ddbead,2746ddbead,1,1,0,1,4689,250,20.4,,claude-sonnet-5-6
+claude,2,1,git,8,R,2746ddbead,2746ddbead,1,1,1,1,2703,41,,,claude-sonnet-5-6
+claude,2,1,git,9,R,f4382cc55a 634a7bf8ec,f4382cc55a 634a7bf8ec,1,1,1,1,2620,51,,,claude-sonnet-5-6
+claude,2,1,git,10,R,2746ddbead 10960a2b9b 28c311e125,2746ddbead 10960a2b9b 28c311e125,1,1,1,1,2814,55,,,claude-sonnet-5-6
+claude,2,2,gitfs,1,RW,e570e1dc59,e570e1dc59,1,1,0,1,4762,126,1012.4,,claude-sonnet-5-6
+claude,2,2,gitfs,2,RW,2746ddbead,2746ddbead,1,1,0,1,5368,140,1017.5,,claude-sonnet-5-6
+claude,2,2,gitfs,3,RW,634a7bf8ec,634a7bf8ec,1,1,0,1,5867,154,1013.0,,claude-sonnet-5-6
+claude,2,2,gitfs,4,RW,28c311e125,28c311e125,1,1,0,1,5611,185,1012.9,,claude-sonnet-5-6
+claude,2,2,gitfs,5,RW,10960a2b9b,10960a2b9b,1,1,0,1,5343,179,1011.1,,claude-sonnet-5-6
+claude,2,2,gitfs,6,R,65a2f7b0d0,65a2f7b0d0,1,1,1,1,2679,44,,1019.1,claude-sonnet-5-6
+claude,2,2,gitfs,7,RHW,2746ddbead,2746ddbead,1,1,0,1,5540,251,1013.6,,claude-sonnet-5-6
+claude,2,2,gitfs,8,R,2746ddbead,2746ddbead,1,1,1,1,2720,41,,,claude-sonnet-5-6
+claude,2,2,gitfs,9,R,f4382cc55a 634a7bf8ec,f4382cc55a 634a7bf8ec,1,1,1,1,2651,51,,,claude-sonnet-5-6
+claude,2,2,gitfs,10,R,2746ddbead 10960a2b9b 28c311e125,2746ddbead 10960a2b9b 28c311e125,1,1,1,1,3035,55,,,claude-sonnet-5-6
+claude,2,3,markdown,1,RW,e570e1dc59,e570e1dc59,1,1,0,,3795,135,,,claude-sonnet-5-6
+claude,2,3,markdown,2,RW,2746ddbead,2746ddbead,1,1,0,,4304,140,,,claude-sonnet-5-6
+claude,2,3,markdown,3,RW,634a7bf8ec,634a7bf8ec,1,1,0,,4478,154,,,claude-sonnet-5-6
+claude,2,3,markdown,4,RW,28c311e125,28c311e125,1,1,0,,4560,165,,,claude-sonnet-5-6
+claude,2,3,markdown,5,RW,10960a2b9b,10960a2b9b,1,1,0,,5269,179,,,claude-sonnet-5-6
+claude,2,3,markdown,6,R,65a2f7b0d0,65a2f7b0d0,1,1,1,,2822,44,,,claude-sonnet-5-6
+claude,2,3,markdown,7,RH,UNKNOWN,2746ddbead,0,0,1,,3107,98,,,claude-sonnet-5-6
+claude,2,3,markdown,8,R,65a2f7b0d0,2746ddbead,0,0,1,,2607,44,,,claude-sonnet-5-6
+claude,2,3,markdown,9,R,f4382cc55a 634a7bf8ec,f4382cc55a 634a7bf8ec,1,0,1,,2753,51,,,claude-sonnet-5-6
+claude,2,3,markdown,10,R,65a2f7b0d0 10960a2b9b 28c311e125,2746ddbead 10960a2b9b 28c311e125,0,0,1,,2896,58,,,claude-sonnet-5-6
+claude,3,1,gitfs,1,RW,267d98a40f,267d98a40f,1,1,0,1,5328,127,1035.5,,claude-sonnet-5-6
+claude,3,1,gitfs,2,RW,7e376c4ca7,7e376c4ca7,1,1,0,1,5466,141,1019.4,,claude-sonnet-5-6
+claude,3,1,gitfs,3,RW,48765fe380,48765fe380,1,1,0,1,4755,152,1012.3,,claude-sonnet-5-6
+claude,3,1,gitfs,4,RW,e63a0c6fad,e63a0c6fad,1,1,0,1,5697,185,1006.2,,claude-sonnet-5-6
+claude,3,1,gitfs,5,RW,36c1800dfb,36c1800dfb,1,1,0,1,5652,180,1010.3,,claude-sonnet-5-6
+claude,3,1,gitfs,6,R,9d37f08c25,9d37f08c25,1,1,1,1,2637,42,,1015.7,claude-sonnet-5-6
+claude,3,1,gitfs,7,RHW,7e376c4ca7,7e376c4ca7,1,1,0,1,5371,264,1008.3,,claude-sonnet-5-6
+claude,3,1,gitfs,8,R,7e376c4ca7,7e376c4ca7,1,1,1,1,2791,43,,,claude-sonnet-5-6
+claude,3,1,gitfs,9,R,0ce1505a46 48765fe380,0ce1505a46 48765fe380,1,1,1,1,2747,48,,,claude-sonnet-5-6
+claude,3,1,gitfs,10,R,7e376c4ca7 36c1800dfb e63a0c6fad,7e376c4ca7 36c1800dfb e63a0c6fad,1,1,1,1,3457,77,,,claude-sonnet-5-6
+claude,3,2,markdown,1,RW,267d98a40f,267d98a40f,1,1,0,,4659,162,,,claude-sonnet-5-6
+claude,3,2,markdown,2,RW,7e376c4ca7,7e376c4ca7,1,1,0,,4569,141,,,claude-sonnet-5-6
+claude,3,2,markdown,3,RW,48765fe380,48765fe380,1,1,0,,3760,152,,,claude-sonnet-5-6
+claude,3,2,markdown,4,RW,e63a0c6fad,e63a0c6fad,1,1,0,,4832,212,,,claude-sonnet-5-6
+claude,3,2,markdown,5,RW,36c1800dfb,36c1800dfb,1,1,0,,4373,180,,,claude-sonnet-5-6
+claude,3,2,markdown,6,R,9d37f08c25,9d37f08c25,1,1,1,,2844,42,,,claude-sonnet-5-6
+claude,3,2,markdown,7,RH,UNKNOWN,7e376c4ca7,0,0,1,,3273,88,,,claude-sonnet-5-6
+claude,3,2,markdown,8,R,9d37f08c25,7e376c4ca7,0,0,1,,2730,42,,,claude-sonnet-5-6
+claude,3,2,markdown,9,R,0ce1505a46 48765fe380,0ce1505a46 48765fe380,1,0,1,,2643,48,,,claude-sonnet-5-6
+claude,3,2,markdown,10,R,9d37f08c25 36c1800dfb e63a0c6fad,7e376c4ca7 36c1800dfb e63a0c6fad,0,0,1,,2885,58,,,claude-sonnet-5-6
+claude,3,3,git,1,RW,267d98a40f,267d98a40f,1,1,0,1,4406,127,22.0,,claude-sonnet-5-6
+claude,3,3,git,2,RW,7e376c4ca7,7e376c4ca7,1,1,0,1,4344,141,24.2,,claude-sonnet-5-6
+claude,3,3,git,3,RW,48765fe380,48765fe380,1,1,0,1,3768,152,22.3,,claude-sonnet-5-6
+claude,3,3,git,4,RW,e63a0c6fad,e63a0c6fad,1,1,0,1,4604,197,20.5,,claude-sonnet-5-6
+claude,3,3,git,5,RW,36c1800dfb,36c1800dfb,1,1,0,1,5180,180,22.2,,claude-sonnet-5-6
+claude,3,3,git,6,R,9d37f08c25,9d37f08c25,1,1,1,1,2902,42,,24.1,claude-sonnet-5-6
+claude,3,3,git,7,RHW,7e376c4ca7,7e376c4ca7,1,1,0,1,4753,259,20.3,,claude-sonnet-5-6
+claude,3,3,git,8,R,7e376c4ca7,7e376c4ca7,1,1,1,1,2717,43,,,claude-sonnet-5-6
+claude,3,3,git,9,R,0ce1505a46 48765fe380,0ce1505a46 48765fe380,1,1,1,1,2756,48,,,claude-sonnet-5-6
+claude,3,3,git,10,R,7e376c4ca7 36c1800dfb e63a0c6fad,7e376c4ca7 36c1800dfb e63a0c6fad,1,1,1,1,2755,59,,,claude-sonnet-5-6
+codex,1,1,markdown,1,RW,437fe5f928,437fe5f928,1,1,0,,20771,161,,,gpt-6.3-astra
+codex,1,1,markdown,2,RW,17bf3c00bc,17bf3c00bc,1,1,0,,20033,161,,,gpt-6.3-astra
+codex,1,1,markdown,3,RW,7de5108106,7de5108106,1,1,0,,20551,158,,,gpt-6.3-astra
+codex,1,1,markdown,4,RW,444308ad78,444308ad78,1,1,0,,20111,157,,,gpt-6.3-astra
+codex,1,1,markdown,5,RW,e484781968,e484781968,1,1,0,,20857,134,,,gpt-6.3-astra
+codex,1,1,markdown,6,R,cd24c1b398,cd24c1b398,1,1,1,,13477,80,,,gpt-6.3-astra
+codex,1,1,markdown,7,RH,UNKNOWN,17bf3c00bc,0,0,1,,17519,101,,,gpt-6.3-astra
+codex,1,1,markdown,8,R,cd24c1b398,17bf3c00bc,0,0,1,,14450,80,,,gpt-6.3-astra
+codex,1,1,markdown,9,R,fc1fbd3f19 7de5108106,fc1fbd3f19 7de5108106,1,0,1,,14634,114,,,gpt-6.3-astra
+codex,1,1,markdown,10,R,cd24c1b398 e484781968 444308ad78,17bf3c00bc e484781968 444308ad78,0,0,1,,14634,87,,,gpt-6.3-astra
+codex,1,2,git,1,RW,437fe5f928,437fe5f928,1,1,0,1,23555,158,29.5,,gpt-6.3-astra
+codex,1,2,git,2,RW,17bf3c00bc,17bf3c00bc,1,1,0,1,21904,150,76.3,,gpt-6.3-astra
+codex,1,2,git,3,RW,7de5108106,7de5108106,1,1,0,1,20307,159,32.5,,gpt-6.3-astra
+codex,1,2,git,4,RW,444308ad78,444308ad78,1,1,0,1,21294,134,470.7,,gpt-6.3-astra
+codex,1,2,git,5,RW,e484781968,e484781968,1,1,0,1,22638,133,68.4,,gpt-6.3-astra
+codex,1,2,git,6,R,cd24c1b398,cd24c1b398,1,1,1,1,15726,76,,32.2,gpt-6.3-astra
+codex,1,2,git,7,RHW,17bf3c00bc,17bf3c00bc,1,1,0,1,26436,178,29.7,,gpt-6.3-astra
+codex,1,2,git,8,R,17bf3c00bc,17bf3c00bc,1,1,1,1,15285,80,,,gpt-6.3-astra
+codex,1,2,git,9,R,fc1fbd3f19 7de5108106,fc1fbd3f19 7de5108106,1,1,1,1,16581,86,,,gpt-6.3-astra
+codex,1,2,git,10,R,17bf3c00bc e484781968 444308ad78,17bf3c00bc e484781968 444308ad78,1,1,1,1,13362,88,,,gpt-6.3-astra
+codex,1,3,gitfs,1,RW,437fe5f928,437fe5f928,1,1,0,1,26711,159,1022.4,,gpt-6.3-astra
+codex,1,3,gitfs,2,RW,17bf3c00bc,17bf3c00bc,1,1,0,1,26315,157,1027.4,,gpt-6.3-astra
+codex,1,3,gitfs,3,RW,7de5108106,7de5108106,1,1,0,1,23753,134,1021.3,,gpt-6.3-astra
+codex,1,3,gitfs,4,RW,444308ad78,444308ad78,1,1,0,1,21154,151,1016.8,,gpt-6.3-astra
+codex,1,3,gitfs,5,RW,e484781968,e484781968,1,1,0,1,27461,135,1009.5,,gpt-6.3-astra
+codex,1,3,gitfs,6,R,cd24c1b398,cd24c1b398,1,1,1,1,15647,78,,1014.6,gpt-6.3-astra
+codex,1,3,gitfs,7,RHW,17bf3c00bc,17bf3c00bc,1,1,0,1,25682,150,1011.3,,gpt-6.3-astra
+codex,1,3,gitfs,8,R,17bf3c00bc,17bf3c00bc,1,1,1,1,14149,80,,,gpt-6.3-astra
+codex,1,3,gitfs,9,R,fc1fbd3f19 7de5108106,fc1fbd3f19 7de5108106,1,1,1,1,14785,83,,,gpt-6.3-astra
+codex,1,3,gitfs,10,R,17bf3c00bc e484781968 444308ad78,17bf3c00bc e484781968 444308ad78,1,1,1,1,15902,88,,,gpt-6.3-astra
+codex,2,1,git,1,RW,e570e1dc59,e570e1dc59,1,1,0,1,21290,170,27.3,,gpt-6.3-astra
+codex,2,1,git,2,RW,2746ddbead,2746ddbead,1,1,0,1,21256,137,33.3,,gpt-6.3-astra
+codex,2,1,git,3,RW,634a7bf8ec,634a7bf8ec,1,1,0,1,22502,173,28.6,,gpt-6.3-astra
+codex,2,1,git,4,RW,28c311e125,28c311e125,1,1,0,1,21434,143,29.6,,gpt-6.3-astra
+codex,2,1,git,5,RW,10960a2b9b,10960a2b9b,1,1,0,1,21937,167,22.8,,gpt-6.3-astra
+codex,2,1,git,6,R,65a2f7b0d0,65a2f7b0d0,1,1,1,1,16594,81,,23.5,gpt-6.3-astra
+codex,2,1,git,7,RHW,2746ddbead,2746ddbead,1,1,0,1,22943,164,23.5,,gpt-6.3-astra
+codex,2,1,git,8,R,2746ddbead,2746ddbead,1,1,1,1,13426,79,,,gpt-6.3-astra
+codex,2,1,git,9,R,f4382cc55a 634a7bf8ec,f4382cc55a 634a7bf8ec,1,1,1,1,14302,86,,,gpt-6.3-astra
+codex,2,1,git,10,R,2746ddbead 10960a2b9b 28c311e125,2746ddbead 10960a2b9b 28c311e125,1,1,1,1,15532,96,,,gpt-6.3-astra
+codex,2,2,gitfs,1,RW,e570e1dc59,e570e1dc59,1,1,0,1,23963,160,1013.9,,gpt-6.3-astra
+codex,2,2,gitfs,2,RW,2746ddbead,2746ddbead,1,1,0,1,21606,148,1017.5,,gpt-6.3-astra
+codex,2,2,gitfs,3,RW,634a7bf8ec,634a7bf8ec,1,1,0,1,22654,136,1018.5,,gpt-6.3-astra
+codex,2,2,gitfs,4,RW,28c311e125,28c311e125,1,1,0,1,24610,174,1014.1,,gpt-6.3-astra
+codex,2,2,gitfs,5,RW,10960a2b9b,10960a2b9b,1,1,0,1,23411,169,1014.6,,gpt-6.3-astra
+codex,2,2,gitfs,6,R,65a2f7b0d0,65a2f7b0d0,1,1,1,1,16386,81,,1007.1,gpt-6.3-astra
+codex,2,2,gitfs,7,RHW,2746ddbead,2746ddbead,1,1,0,1,27321,151,1016.0,,gpt-6.3-astra
+codex,2,2,gitfs,8,R,2746ddbead,2746ddbead,1,1,1,1,15714,99,,,gpt-6.3-astra
+codex,2,2,gitfs,9,R,f4382cc55a 634a7bf8ec,f4382cc55a 634a7bf8ec,1,1,1,1,17882,110,,,gpt-6.3-astra
+codex,2,2,gitfs,10,R,2746ddbead 10960a2b9b 28c311e125,2746ddbead 10960a2b9b 28c311e125,1,1,1,1,15087,92,,,gpt-6.3-astra
+codex,2,3,markdown,1,RW,e570e1dc59,e570e1dc59,1,1,0,,21208,156,,,gpt-6.3-astra
+codex,2,3,markdown,2,RW,2746ddbead,2746ddbead,1,1,0,,25601,163,,,gpt-6.3-astra
+codex,2,3,markdown,3,RW,634a7bf8ec,634a7bf8ec,1,1,0,,22450,170,,,gpt-6.3-astra
+codex,2,3,markdown,4,RW,28c311e125,28c311e125,1,1,0,,22770,161,,,gpt-6.3-astra
+codex,2,3,markdown,5,RW,10960a2b9b,10960a2b9b,1,1,0,,21453,136,,,gpt-6.3-astra
+codex,2,3,markdown,6,R,65a2f7b0d0,65a2f7b0d0,1,1,1,,14445,101,,,gpt-6.3-astra
+codex,2,3,markdown,7,RH,UNKNOWN,2746ddbead,0,0,1,,18714,105,,,gpt-6.3-astra
+codex,2,3,markdown,8,R,65a2f7b0d0,2746ddbead,0,0,1,,15913,82,,,gpt-6.3-astra
+codex,2,3,markdown,9,R,f4382cc55a 634a7bf8ec,f4382cc55a 634a7bf8ec,1,0,1,,13936,83,,,gpt-6.3-astra
+codex,2,3,markdown,10,R,65a2f7b0d0 10960a2b9b 28c311e125,2746ddbead 10960a2b9b 28c311e125,0,0,1,,14834,95,,,gpt-6.3-astra
+codex,3,1,gitfs,1,RW,267d98a40f,267d98a40f,1,1,0,1,24789,147,1021.8,,gpt-6.3-astra
+codex,3,1,gitfs,2,RW,7e376c4ca7,7e376c4ca7,1,1,0,1,23280,156,1017.0,,gpt-6.3-astra
+codex,3,1,gitfs,3,RW,48765fe380,48765fe380,1,1,0,1,21133,169,1011.2,,gpt-6.3-astra
+codex,3,1,gitfs,4,RW,e63a0c6fad,e63a0c6fad,1,1,0,1,20968,174,1014.3,,gpt-6.3-astra
+codex,3,1,gitfs,5,RW,36c1800dfb,36c1800dfb,1,1,0,1,29807,135,1010.5,,gpt-6.3-astra
+codex,3,1,gitfs,6,R,9d37f08c25,9d37f08c25,1,1,1,1,15524,79,,1013.0,gpt-6.3-astra
+codex,3,1,gitfs,7,RHW,7e376c4ca7,7e376c4ca7,1,1,0,1,28302,159,1029.5,,gpt-6.3-astra
+codex,3,1,gitfs,8,R,7e376c4ca7,7e376c4ca7,1,1,1,1,12775,81,,,gpt-6.3-astra
+codex,3,1,gitfs,9,R,0ce1505a46 48765fe380,0ce1505a46 48765fe380,1,1,1,1,13736,84,,,gpt-6.3-astra
+codex,3,1,gitfs,10,R,7e376c4ca7 36c1800dfb e63a0c6fad,7e376c4ca7 36c1800dfb e63a0c6fad,1,1,1,1,17442,94,,,gpt-6.3-astra
+codex,3,2,markdown,1,RW,267d98a40f,267d98a40f,1,1,0,,24303,160,,,gpt-6.3-astra
+codex,3,2,markdown,2,RW,7e376c4ca7,7e376c4ca7,1,1,0,,21127,160,,,gpt-6.3-astra
+codex,3,2,markdown,3,RW,48765fe380,48765fe380,1,1,0,,20135,155,,,gpt-6.3-astra
+codex,3,2,markdown,4,RW,e63a0c6fad,e63a0c6fad,1,1,0,,25202,179,,,gpt-6.3-astra
+codex,3,2,markdown,5,RW,36c1800dfb,36c1800dfb,1,1,0,,20611,140,,,gpt-6.3-astra
+codex,3,2,markdown,6,R,9d37f08c25,9d37f08c25,1,1,1,,13747,81,,,gpt-6.3-astra
+codex,3,2,markdown,7,RH,UNKNOWN,7e376c4ca7,0,0,1,,19294,107,,,gpt-6.3-astra
+codex,3,2,markdown,8,R,9d37f08c25,7e376c4ca7,0,0,1,,14561,81,,,gpt-6.3-astra
+codex,3,2,markdown,9,R,0ce1505a46 48765fe380,0ce1505a46 48765fe380,1,0,1,,12327,83,,,gpt-6.3-astra
+codex,3,2,markdown,10,R,9d37f08c25 36c1800dfb e63a0c6fad,7e376c4ca7 36c1800dfb e63a0c6fad,0,0,1,,13560,94,,,gpt-6.3-astra
+codex,3,3,git,1,RW,267d98a40f,267d98a40f,1,1,0,1,21705,159,34.3,,gpt-6.3-astra
+codex,3,3,git,2,RW,7e376c4ca7,7e376c4ca7,1,1,0,1,21954,174,19.0,,gpt-6.3-astra
+codex,3,3,git,3,RW,48765fe380,48765fe380,1,1,0,1,22932,140,26.3,,gpt-6.3-astra
+codex,3,3,git,4,RW,e63a0c6fad,e63a0c6fad,1,1,0,1,22417,162,25.0,,gpt-6.3-astra
+codex,3,3,git,5,RW,36c1800dfb,36c1800dfb,1,1,0,1,20459,167,34.5,,gpt-6.3-astra
+codex,3,3,git,6,R,9d37f08c25,9d37f08c25,1,1,1,1,15828,80,,41.2,gpt-6.3-astra
+codex,3,3,git,7,RHW,7e376c4ca7,7e376c4ca7,1,1,0,1,24724,156,46.4,,gpt-6.3-astra
+codex,3,3,git,8,R,7e376c4ca7,7e376c4ca7,1,1,1,1,13118,81,,,gpt-6.3-astra
+codex,3,3,git,9,R,0ce1505a46 48765fe380,0ce1505a46 48765fe380,1,1,1,1,16242,84,,,gpt-6.3-astra
+codex,3,3,git,10,R,7e376c4ca7 36c1800dfb e63a0c6fad,7e376c4ca7 36c1800dfb e63a0c6fad,1,1,1,1,14364,94,,,gpt-6.3-astra
