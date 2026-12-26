@@ -107,6 +107,14 @@ def check_search(root, pages):
     locations = [n.text for n in ElementTree.parse(root / "sitemap.xml").findall("{*}url/{*}loc")]
     if sorted(locations) != sorted(domain + path for path in pages):
         raise ValueError(f"Sitemap mismatch: {locations}")
+    directory = (root / "llms.txt").read_text()
+    if directory != (root / "llm.txt").read_text() or not directory.startswith("# GitFS\n\n> "):
+        raise ValueError("Both LLM directory paths must serve the same GitFS overview")
+    links = re.findall(r"^- \[[^\n]+?\]\((https://gitfs\.md/[^)]*)\): .+", directory, re.M)
+    if sorted(links) != sorted(locations):
+        raise ValueError("The LLM directory must describe each sitemap page exactly once")
+    if any("/llms.txt" not in page.links for page in pages.values()):
+        raise ValueError("Missing link to /llms.txt")
     feed = ElementTree.parse(root / "blog/index.xml")
     articles = [domain + p for p in pages if p.startswith("/blog/") and p != "/blog/"]
     if not articles or sorted(articles) != sorted(item.text for item in feed.findall("channel/item/link")):
