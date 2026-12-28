@@ -368,6 +368,7 @@ impl Batch {
         &mut self,
         repo: &Repository,
         cfg: &Config,
+        lfs: &mut crate::lfs::Cache,
         mut replaced: impl FnMut(&Path),
     ) -> Result<()> {
         if self.is_empty() {
@@ -409,7 +410,7 @@ impl Batch {
                 }),
             )?;
             for path in candidates {
-                if crate::lfs::clean(repo, &index, &path, cfg.lfs.threshold)? {
+                if crate::lfs::clean(repo, &index, &path, cfg.lfs.threshold, lfs)? {
                     replaced(&path);
                 }
             }
@@ -723,7 +724,9 @@ mod tests {
                 let mut batch = Batch::default();
                 std::fs::write(path.join("file"), b"local").unwrap();
                 batch.change(Some(Path::new("file")), None, "local".into());
-                batch.commit(&repo, &cfg, |_| {}).unwrap();
+                batch
+                    .commit(&repo, &cfg, &mut Default::default(), |_| {})
+                    .unwrap();
             }
             drop(repo);
             assert_eq!(checkout.clean().is_ok(), case == "clean");

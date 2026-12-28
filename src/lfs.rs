@@ -281,6 +281,8 @@ struct Stamp {
 #[derive(Default)]
 pub struct Cache {
     verified: indexmap::IndexMap<String, Stamp>,
+    #[cfg(target_os = "macos")]
+    items: std::collections::HashMap<u64, u64>,
 }
 
 impl Cache {
@@ -328,22 +330,42 @@ impl Cache {
         src.rewind()?;
         let mut tmp = tempfile::NamedTempFile::new_in(repo.path())?;
         io::copy(&mut src, &mut tmp)?;
-        replace(tmp, path)
+        self.replace(tmp, path)
     }
-}
 
-fn replace(tmp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
-    tmp.as_file()
-        .set_permissions(path.symlink_metadata()?.permissions())?;
-    tmp.as_file().sync_all()?;
-    tmp.persist(path)?;
-    Ok(())
+    // The local pointer and hydrated payload are two representations of
+    // one FSKit item. A peer checkout does not go through this substitution.
+    #[cfg(target_os = "macos")]
+    pub fn item_inode(&self, inode: u64) -> u64 {
+        self.items.get(&inode).copied().unwrap_or(inode)
+    }
+
+    fn replace(&mut self, tmp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
+        let old = path.symlink_metadata()?;
+        tmp.as_file().set_permissions(old.permissions())?;
+        tmp.as_file().sync_all()?;
+        #[cfg(target_os = "macos")]
+        let new = tmp.as_file().metadata()?.ino();
+        tmp.persist(path)?;
+        #[cfg(target_os = "macos")]
+        if old.nlink() == 1 {
+            let item = self.items.remove(&old.ino()).unwrap_or(old.ino());
+            self.items.insert(new, item);
+        }
+        Ok(())
+    }
 }
 
 // Cache bytes durably before substituting the Git pointer. A failed transfer
 // leaves a recoverable local commit and the worker retries before Git push.
 // Report the replacement immediately, even if a later commit step fails.
-pub fn clean(repo: &Repository, index: &git2::Index, path: &Path, threshold: u64) -> Result<bool> {
+pub fn clean(
+    repo: &Repository,
+    index: &git2::Index,
+    path: &Path,
+    threshold: u64,
+    cache: &mut Cache,
+) -> Result<bool> {
     // Enumeration includes deleted entries. Do not follow a replacement
     // symlink through an ancestor of an old index path.
     let mut full = repo.workdir().context("missing checkout")?.to_owned();
@@ -394,7 +416,7 @@ pub fn clean(repo: &Repository, index: &git2::Index, path: &Path, threshold: u64
     tmp.persist(&dest)?;
     let mut text = tempfile::NamedTempFile::new_in(repo.path())?;
     text.write_all(pointer.encode().as_bytes())?;
-    replace(text, &full)?;
+    cache.replace(text, &full)?;
     Ok(true)
 }
 

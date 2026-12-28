@@ -232,9 +232,10 @@ impl Filesystem {
 
     pub fn commit(&mut self) -> anyhow::Result<CheckoutChanges> {
         let index = &mut self.index;
-        self.batch.commit(&self.repo, &self.config, |path| {
-            Self::index_change(index, &self.config, path);
-        })?;
+        self.batch
+            .commit(&self.repo, &self.config, &mut self.lfs, |path| {
+                Self::index_change(index, &self.config, path);
+            })?;
         let mut paths = CheckoutChanges::default();
         self.history.refresh(&self.repo, Some(&mut paths.days))?;
         Ok(paths)
@@ -499,6 +500,10 @@ impl Filesystem {
             View::Current(p) => {
                 let full = self.local(p)?;
                 let mut s = lstat(&full)?;
+                #[cfg(target_os = "macos")]
+                {
+                    s.st_ino = self.lfs.item_inode(s.st_ino);
+                }
                 if self.config.lfs.enabled
                     && s.st_mode & libc::S_IFMT == libc::S_IFREG
                     && Pointer::candidate(s.st_size as u64)

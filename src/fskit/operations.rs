@@ -266,6 +266,45 @@ mod tests {
     }
 
     #[test]
+    fn local_lfs_replacements_keep_the_same_fskit_item() {
+        let mut f = fixture("lfs_size_threshold=0");
+        let fs = &mut f.fs;
+        let path = STANDARD.encode("/current/file");
+        let stat = json!({"op":"stat","path":path});
+        let old = run(fs, stat.clone()).unwrap()["inode"].clone();
+        let attrs = Path::new("/current/.gitattributes");
+        let attr = fs.open(attrs, libc::O_RDWR, Some(0o644)).unwrap();
+        fs.write(attr, b"file filter=lfs -text\n", 0).unwrap();
+        fs.release(attr).unwrap();
+        let open = json!({"op":"open","path":path,"writable":true,"inode":old});
+        let h = run(fs, open.clone()).unwrap();
+        run(
+            fs,
+            json!({"op":"write","handle":h,"offset":0,"data":STANDARD.encode(b"X")}),
+        )
+        .unwrap();
+        run(fs, json!({"op":"close","handle":h})).unwrap();
+        fs.commit().unwrap();
+        assert_eq!(run(fs, stat.clone()).unwrap()["inode"], old);
+        let h = run(fs, open).unwrap();
+        run(fs, json!({"op":"close","handle":h})).unwrap();
+        assert_eq!(run(fs, stat.clone()).unwrap()["inode"], old);
+        fs.commit().unwrap();
+        run(
+            fs,
+            json!({"op":"truncate","path":path,"size":3,"inode":old}),
+        )
+        .unwrap();
+        fs.commit().unwrap();
+        assert_eq!(run(fs, stat).unwrap()["inode"], old);
+        let read = json!({"op":"open","path":path,"writable":false,"inode":old});
+        let h = run(fs, read).unwrap();
+        let data = run(fs, json!({"op":"read","handle":h,"length":512,"offset":0})).unwrap();
+        assert_eq!(data, STANDARD.encode(b"Xri"));
+        run(fs, json!({"op":"close","handle":h})).unwrap();
+    }
+
+    #[test]
     fn native_operations_preserve_bytes_and_publish_working_files() {
         let mut f = fixture("");
         // APFS rejects invalid UTF-8 on create, but history entries may still
