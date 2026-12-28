@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 - Preserve independent edits when another passage in the same text file conflicts. [Check both parents](docs/synchronization.md#two-writers) using the merge ID reported by `gitfs sync --wait` and `gitfs status`.
+- On macOS, reject stale file handles before opening or truncating a replacement file. Retry a rejected FSKit cache update twice before stopping the mount.
 
 ## 3.1.0 - 2026-12-24
 

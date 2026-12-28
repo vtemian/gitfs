@@ -84,6 +84,8 @@ The merged note contains `Owner Alice` and `Passed`. Its first parent shows Alic
 
 This requires two divergent commits. If you read a file, receive a newer version and then overwrite it from the old copy, Git can see that as one ordinary edit. Reopen shared notes before saving and check `history/` if a line disappears.
 
+On macOS, the development app checks that a file still has the same identity between lookup and open. If a checkout replaces it in that interval, the operation can return `ESTALE` (stale file handle). Close the old handle, reopen the path and read the complete note again before reapplying your edit. Give the mount time to refresh between retries. This check needs both the updated extension and the updated CLI.
+
 ## When the remote is unavailable
 
 Keep the mount running. GitFS can commit locally and retry the push after reconnection. Check the remote branch before retiring the machine or asking another checkout to fetch the result.
