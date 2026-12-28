@@ -263,9 +263,7 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
             if modes.contains(.write) { try requireWritable() }
             let stat = try items.metadata(node.path)
             if stat.kind == .file {
-                let alreadyOpen = node.handle != nil
-                _ = try items.open(node, writing: modes.contains(.write))
-                if !alreadyOpen && !node.writing { node.readMetadata = stat }
+                _ = try items.open(node, writing: modes.contains(.write), stat: stat)
             }
         }
     }

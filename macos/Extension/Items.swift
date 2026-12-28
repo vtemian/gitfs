@@ -143,9 +143,15 @@ final class Items {
         if active[node.path] === node { active.removeValue(forKey: node.path) }
     }
 
-    func open(_ node: Node, writing: Bool) throws -> UInt64 {
+    func open(_ node: Node, writing: Bool, stat: Metadata? = nil) throws -> UInt64 {
         if let handle = node.handle, !writing || node.writing { return handle }
         guard !node.detached else { throw POSIXError(.ESTALE) }
+        // Lazy reads and writer downgrades can bypass openItem. Preserve the
+        // logical LFS attributes for those readers as well.
+        var attributes: Metadata?
+        if !writing && node.inode != 0 {
+            attributes = try stat ?? metadata(node.path)
+        }
         // A checkout can replace this path before the kernel retires the old
         // item. Never serve replacement bytes through its cached file length.
         let id: UInt64 = try channel.call("open", [
@@ -153,6 +159,7 @@ final class Items {
         ])
         let old = node.handle
         node.handle = id
+        node.readMetadata = attributes
         node.writing = writing
         opened[id] = node
         if let old {
