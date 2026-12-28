@@ -40,6 +40,7 @@ final class Node: FSItem {
     var parent: FSItem.Identifier
     var path: Data
     var handle: UInt64?
+    var readMetadata: Metadata?
     var writing = false
     var detached = false
 
@@ -165,6 +166,7 @@ final class Items {
         guard let handle = node.handle else { return }
         opened.removeValue(forKey: handle)
         node.handle = nil
+        node.readMetadata = nil
         node.writing = false
         try channel.perform("close", ["handle": handle])
     }
