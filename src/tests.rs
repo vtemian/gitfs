@@ -626,6 +626,44 @@ fn rejects_stale_push_and_preserves_both_parents() {
 }
 
 #[test]
+fn conflicting_line_keeps_independent_edits_in_the_same_note() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    let base = b"lead: none\n\n## A\nidle\n\n## B\nidle\n";
+    let local = b"lead: a\n\n## A\ndone-a\n\n## B\nidle\n";
+    let peer = b"lead: b\n\n## A\nidle\n\n## B\ndone-b\n";
+    let merged = b"lead: a\n\n## A\ndone-a\n\n## B\ndone-b\n";
+    upstream(
+        &f.remote,
+        &[
+            ("memory.md", Some(base)),
+            ("opaque", Some(base)),
+            (".gitattributes", Some(b"opaque -merge\n")),
+        ],
+    );
+    fs.integrate(fetch(&fs.repo, &fs.config).unwrap()).unwrap();
+    write(fs, "/current/memory.md", local);
+    write(fs, "/current/opaque", local);
+    fs.commit().unwrap();
+    let ours = fs.repo.head().unwrap().target().unwrap();
+    let theirs = upstream(
+        &f.remote,
+        &[("memory.md", Some(peer)), ("opaque", Some(peer))],
+    );
+    let id = fetch(&fs.repo, &fs.config).unwrap();
+    let mut changed = crate::fs::CheckoutChanges::default();
+    assert!(fs.checkout(id, Some(&mut changed)).unwrap());
+    assert_eq!(read(fs, Path::new("/current/memory.md")), merged);
+    assert_eq!(read(fs, Path::new("/current/opaque")), local);
+    assert!(changed.current.contains(Path::new("memory.md")));
+    assert!(!changed.current.contains(Path::new("opaque")));
+    push(&fs.repo, &fs.config).unwrap();
+    let head = f.remote.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.parent_ids().collect::<Vec<_>>(), [ours, theirs]);
+    assert_eq!(content(&f.remote, "memory.md"), merged);
+}
+
+#[test]
 fn conflicting_remote_deletion_keeps_local_file() {
     let mut f = fixture("");
     write(&mut f.fs, "/current/file", b"kept");

@@ -438,8 +438,31 @@ impl Batch {
     }
 }
 
-/// Resolve entire conflicting files from the local tree, including binary blobs,
-/// symlinks, modes and local deletions. Non-conflicting edits merge normally.
+// FileFavor overrides merge drivers. Only take its output for ordinary text
+// with a common ancestor, never for opaque blobs or structural conflicts.
+fn text_conflict(repo: &Repository, conflict: &git2::IndexConflict) -> Result<bool> {
+    let (Some(base), Some(ours), Some(theirs)) =
+        (&conflict.ancestor, &conflict.our, &conflict.their)
+    else {
+        return Ok(false);
+    };
+    for entry in [base, ours, theirs] {
+        if entry.path != ours.path || !matches!(entry.mode, 0o100644 | 0o100755) {
+            return Ok(false);
+        }
+        let blob = repo.find_blob(entry.id)?;
+        if blob.is_binary() || crate::lfs::Pointer::parse(blob.content()).is_some() {
+            return Ok(false);
+        }
+    }
+    let path = Path::new(OsStr::from_bytes(&ours.path));
+    let driver = repo.get_attr_bytes(path, "merge", git2::AttrCheckFlags::FILE_THEN_INDEX)?;
+    Ok(matches!(
+        git2::AttrValue::from_bytes(driver),
+        git2::AttrValue::Unspecified | git2::AttrValue::True | git2::AttrValue::String("text")
+    ))
+}
+
 fn merge_tree(
     repo: &Repository,
     local: &git2::Commit<'_>,
@@ -451,13 +474,30 @@ fn merge_tree(
     let conflicts = index.conflicts()?.collect::<Result<Vec<_>, _>>()?;
     if !conflicts.is_empty() {
         log::warn!(
-            "Resolving {} conflicts using local versions (local {}, upstream {})",
+            "Resolving {} conflicts in favor of local edits (local {}, upstream {})",
             conflicts.len(),
             local.id(),
             remote.id()
         );
     }
-    for c in conflicts {
+    // Keep the normal index for clean paths and conflict detection. Lazily
+    // compute one second index for the entire merge, like git merge -X ours.
+    let mut favored = None;
+    for mut c in conflicts {
+        let mut combined = false;
+        if text_conflict(repo, &c)? {
+            if favored.is_none() {
+                options.file_favor(git2::FileFavor::Ours);
+                favored = Some(repo.merge_commits(local, remote, Some(&options))?);
+            }
+            if let (Some(index), Some(ours)) = (&favored, &mut c.our)
+                && let Some(merged) = index.get_path(Path::new(OsStr::from_bytes(&ours.path)), 0)
+            {
+                combined = merged.id != ours.id;
+                ours.id = merged.id;
+                ours.file_size = merged.file_size;
+            }
+        }
         let entry = c
             .our
             .as_ref()
@@ -467,7 +507,9 @@ fn merge_tree(
         log::debug!(
             "Conflict at {:?}, {}",
             OsStr::from_bytes(&entry.path),
-            if c.our.is_some() {
+            if combined {
+                "keeping independent edits from both sides"
+            } else if c.our.is_some() {
                 "keeping local file"
             } else {
                 "omitting incoming file"
