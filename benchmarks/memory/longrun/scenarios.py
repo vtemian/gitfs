@@ -1,5 +1,6 @@
 """Identical memory tasks for every store. Each case records timings and validated checks."""
 import contextlib
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -768,6 +769,23 @@ def percentile(values, share):
     return ordered[min(len(ordered) - 1, int(len(ordered) * share))]
 
 
+def edit_shared(endpoint, heading, key, value, retries=None):
+    """Only repeat idempotent field assignments. Always read a fresh copy."""
+    delays = iter((.025, .05, .1))
+    while True:
+        try:
+            text = set_line(endpoint.read("memory.md"), heading, key, value)
+            endpoint.raw_write("memory.md", text)
+            break
+        except OSError as error:
+            delay = next(delays, None)
+            if error.errno != errno.ESTALE or retries is None or delay is None:
+                raise
+            retries.append(value)
+            time.sleep(delay)
+    endpoint.publish()
+
+
 def concurrent(ctx):
     """Several agents journal and update one shared note at a realistic pace."""
     for fleet in ctx.options.fleets:
@@ -779,6 +797,7 @@ def concurrent(ctx):
             base = len(world.commits()) if world.versioned else 0
             seen, stop = [], threading.Event()
             ops, journals, status, leads = [], {n: [] for n in names}, {}, {"none"}
+            retries = [] if ctx.options.retry_stale else None
             lock = threading.Lock()
             failures = []
 
@@ -809,12 +828,10 @@ def concurrent(ctx):
                         endpoint.write(path, endpoint.read(path) + f"- {value}\n")
                         journals[name].append((value, start))
                     elif roll < .85:
-                        text = set_line(endpoint.read("memory.md"), f"Agent {name}", "status", value)
-                        endpoint.write("memory.md", text)
+                        edit_shared(endpoint, f"Agent {name}", "status", value, retries)
                         status[name] = value
                     else:
-                        endpoint.write("memory.md",
-                                       set_line(endpoint.read("memory.md"), None, "lead", value))
+                        edit_shared(endpoint, None, "lead", value, retries)
                         with lock:
                             leads.add(value)
                     with lock:
@@ -836,6 +853,9 @@ def concurrent(ctx):
                 for worker in workers:
                     worker.join()
                 raise
+            if retries is not None:
+                rec.metric("shared_edits_retried", len(set(retries)), "edits")
+                rec.metric("stale_retries", len(retries), "retries")
             if failures:
                 stop.set()
                 raise failures[0]

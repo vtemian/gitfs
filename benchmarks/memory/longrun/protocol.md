@@ -6,6 +6,8 @@
 
 Every store receives the same file operations from the same task code. An agent saves by rewriting a whole file in place, as a file write tool does.
 
+By default a stale handle interrupts the case. In a separate experiment, `--retry-stale` lets concurrent agents reopen `memory.md` and reapply just their field after `ESTALE` on a read or write. They wait 25, 50 and 100 ms before up to three retries. Publication, journal appends and other errors never enter this loop. `shared_edits_retried` counts distinct edits and `stale_retries` counts extra attempts. The elapsed time includes the waits. Keep these results separate from the default runs.
+
 | Store | What happens on a save | Resident process |
 |---|---|---|
 | `markdown` | The file changes. Agents on one machine share the directory | None |

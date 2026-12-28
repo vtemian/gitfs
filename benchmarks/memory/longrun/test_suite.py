@@ -1,21 +1,23 @@
 """The harness itself: fixtures, scoring and the report. GitFS cases need TEST_GITFS."""
 import argparse
+import errno
 import os
 from pathlib import Path
 import shutil
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import report
-from scenarios import (END, FIELDS, SCENARIOS, Context, Doc, Transcript, history, set_line,
+from scenarios import (END, FIELDS, SCENARIOS, Context, Doc, Transcript, edit_shared, history, set_line,
                        shared_doc)
 from stores import GitfsEndpoint, World, isolate
 
 
 def options(**changes):
     values = dict(quiet=.4, fetch=1.0, gitfs=os.getenv("TEST_GITFS", "gitfs"), saves=2, ops=4,
-                  think=(.05, .2), fleets=[2], depths=[12], idle=.2, no_kill=False, keep=False)
+                  think=(.05, .2), fleets=[2], depths=[12], idle=.2, no_kill=False, keep=False,
+                  retry_stale=False)
     return argparse.Namespace(**{**values, **changes})
 
 
@@ -70,6 +72,36 @@ class TestFixtures(unittest.TestCase):
 
 
 class TestScoring(unittest.TestCase):
+    @patch("scenarios.time.sleep")
+    def test_retry_reapplies_the_edit_to_a_fresh_note(self, sleep):
+        endpoint = Mock()
+        endpoint.read.side_effect = [shared_doc(["a"]), shared_doc(["a"], lead="peer")]
+        endpoint.raw_write.side_effect = [OSError(errno.ESTALE, "stale"), None]
+        retries = []
+        edit_shared(endpoint, "Agent a", "status", "done", retries)
+        self.assertEqual(retries, ["done"])
+        sleep.assert_called_once_with(.025)
+        expected = shared_doc(["a"], lead="peer", status={"a": "done"})
+        self.assertEqual(endpoint.raw_write.call_args.args, ("memory.md", expected))
+        endpoint.publish.assert_called_once_with()
+
+    @patch("scenarios.time.sleep")
+    def test_retries_are_opt_in_bounded_and_only_for_stale_edits(self, sleep):
+        for error, retries, reads in [(errno.ESTALE, None, 1), (errno.EIO, [], 1),
+                                      (errno.ESTALE, [], 4)]:
+            endpoint = Mock()
+            endpoint.read.side_effect = OSError(error, "failure")
+            with self.assertRaises(OSError):
+                edit_shared(endpoint, None, "lead", "a", retries)
+            self.assertEqual(endpoint.read.call_count, reads)
+            endpoint.raw_write.assert_not_called()
+        endpoint = Mock()
+        endpoint.read.return_value = shared_doc(["a"])
+        endpoint.publish.side_effect = OSError(errno.ESTALE, "stale")
+        with self.assertRaises(OSError):
+            edit_shared(endpoint, None, "lead", "a", [])
+        self.assertEqual(endpoint.raw_write.call_count, 1)
+
     @patch("stores.subprocess.run")
     def test_only_successful_sync_notices_count_across_refreshes(self, run):
         endpoint = GitfsEndpoint(argparse.Namespace(root=Path("."), gitfs="gitfs"), "a")
