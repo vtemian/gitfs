@@ -157,14 +157,23 @@ fn notify(
 
 fn send_changes(mut stream: &TcpStream, paths: &[String]) -> io::Result<()> {
     let data = serde_json::to_vec(paths)?;
-    stream.write_all(&(data.len() as u32).to_be_bytes())?;
-    stream.write_all(&data)?;
-    let mut ack = [0];
-    stream.read_exact(&mut ack)?;
-    if ack != [1] {
-        return Err(io::Error::other("cache update rejected"));
+    // The kernel can decline a revoke while the vnode is busy. Only retry
+    // explicit rejections. An I/O error leaves the stream out of frame.
+    for delay in [0, 5, 25] {
+        if delay != 0 {
+            std::thread::sleep(Duration::from_millis(delay));
+        }
+        stream.write_all(&(data.len() as u32).to_be_bytes())?;
+        stream.write_all(&data)?;
+        let mut ack = [0];
+        stream.read_exact(&mut ack)?;
+        match ack {
+            [1] => return Ok(()),
+            [0] => log::debug!("FSKit declined a cache update"),
+            _ => return Err(io::Error::other("invalid cache update acknowledgement")),
+        }
     }
-    Ok(())
+    Err(io::Error::other("cache update rejected"))
 }
 
 // One outstanding request. A zero-length frame means orderly teardown.
@@ -230,22 +239,32 @@ mod tests {
         operations.read_exact(&mut proof).unwrap();
         endpoint.install_notifications(&mut f.fs, &connection);
         let notify = f.fs.invalidate.clone().unwrap();
-        let changes = CheckoutChanges {
+        let mut acknowledge = |ack| {
+            let mut length = [0; 4];
+            client.read_exact(&mut length).unwrap();
+            let mut frame = vec![0; u32::from_be_bytes(length) as usize];
+            client.read_exact(&mut frame).unwrap();
+            let paths: Vec<String> = serde_json::from_slice(&frame).unwrap();
+            assert_eq!(
+                paths,
+                ["/note", "/versions", "/versions/2026-12-20"].map(|p| STANDARD.encode(p))
+            );
+            client.write_all(&[ack]).unwrap();
+        };
+        let changes = || CheckoutChanges {
             current: [Path::new("note").to_owned()].into(),
             days: ["2026-12-20".to_owned()].into(),
         };
-        let worker = std::thread::spawn(move || notify(changes));
-        let mut length = [0; 4];
-        client.read_exact(&mut length).unwrap();
-        let mut frame = vec![0; u32::from_be_bytes(length) as usize];
-        client.read_exact(&mut frame).unwrap();
-        let paths: Vec<String> = serde_json::from_slice(&frame).unwrap();
-        assert_eq!(
-            paths,
-            ["/note", "/versions", "/versions/2026-12-20"].map(|p| STANDARD.encode(p))
-        );
+        let retry = notify.clone();
+        let worker = std::thread::spawn(move || retry(changes()));
+        acknowledge(0);
         assert!(!worker.is_finished());
-        client.write_all(&[0]).unwrap();
+        acknowledge(1);
+        assert!(worker.join().unwrap().unwrap());
+        let worker = std::thread::spawn(move || notify(changes()));
+        for _ in 0..3 {
+            acknowledge(0);
+        }
         assert!(worker.join().unwrap().is_err());
         assert_eq!(operations.read(&mut proof).unwrap(), 0);
         drop(connection);
