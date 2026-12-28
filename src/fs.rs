@@ -135,6 +135,7 @@ pub struct Filesystem {
     pub progress: crate::worker::Progress,
     pub last_change: Instant,
     pub last_access: Instant,
+    pub last_reader_close: Option<Instant>,
 }
 
 impl Filesystem {
@@ -184,6 +185,7 @@ impl Filesystem {
             progress: Default::default(),
             last_change: Instant::now(),
             last_access: Instant::now(),
+            last_reader_close: None,
         };
         state.update_submodules()?;
         Ok(state)
@@ -228,6 +230,10 @@ impl Filesystem {
 
     pub fn busy(&self) -> bool {
         self.writers().next().is_some()
+    }
+
+    pub fn reading_current(&self) -> bool {
+        self.handles.values().any(Handle::current_reader)
     }
 
     pub fn commit(&mut self) -> anyhow::Result<CheckoutChanges> {
@@ -854,11 +860,15 @@ impl Filesystem {
     }
 
     pub fn release(&mut self, id: u64) -> io::Result<()> {
+        let handle = self.handles.remove(&id).ok_or_else(|| errno(libc::EBADF))?;
+        if handle.current_reader() {
+            self.last_reader_close = Some(Instant::now());
+        }
         if let Handle::Working {
             path,
             dirty: Some(msg),
             ..
-        } = self.handles.remove(&id).ok_or_else(|| errno(libc::EBADF))?
+        } = handle
         {
             self.record(Some(&path), None, msg);
         }
@@ -1082,6 +1092,18 @@ impl Filesystem {
             UtimensatFlags::NoFollowSymlink,
         )?;
         Ok(())
+    }
+}
+
+impl Handle {
+    fn current_reader(&self) -> bool {
+        matches!(
+            self,
+            Self::Working {
+                writable: false,
+                ..
+            } | Self::Object(_, Some(_))
+        )
     }
 }
 

@@ -182,6 +182,26 @@ impl Backoff {
     }
 }
 
+// A read-modify-write often closes the reader just before opening a writer.
+// Applying a fetched tip in that gap makes a stale rewrite look like a
+// deliberate revert. Give the writer one short chance to open. Bound the
+// delay from fetch completion so a busy reader cannot starve the checkout.
+fn checkout_delay(fs: &Filesystem, tip: Fetched, fetched: Instant, now: Instant) -> Duration {
+    const WINDOW: Duration = Duration::from_millis(25);
+    let remaining = WINDOW.saturating_sub(now.duration_since(fetched));
+    if remaining.is_zero() || fs.config.read_only() {
+        return Duration::ZERO;
+    }
+    let reading = fs.reading_current()
+        || fs
+            .last_reader_close
+            .is_some_and(|at| now.duration_since(at) < WINDOW);
+    if reading && fs.repo.head().ok().and_then(|head| head.target()) != Some(tip.tip()) {
+        return remaining;
+    }
+    Duration::ZERO
+}
+
 // One outstanding request at most. Only this loop starts a fetch or a push.
 // Local commits can proceed during a slow fetch, even when origin is offline.
 fn schedule(
@@ -247,6 +267,14 @@ fn schedule(
             }
         }
         let ready = !busy && fs.batch.is_empty();
+        let pause = if ready
+            && waiting.is_empty()
+            && let Some(tip) = pending
+        {
+            checkout_delay(&fs, tip, last_fetch, Instant::now())
+        } else {
+            Duration::ZERO
+        };
         fs.progress.retry = commit_backoff.retry.into_iter().chain(backoff.retry).min();
         drop(fs);
         // A local commit changes virtual history directories without a
@@ -270,6 +298,8 @@ fn schedule(
                 refresh = false;
                 pending = None;
                 backoff.retry = None;
+            } else if !pause.is_zero() {
+                wait = wait.min(pause);
             } else if ready && let Some(tip) = pending.take() {
                 match apply(state, network, tip) {
                     Ok(true) => {
@@ -406,6 +436,32 @@ fn apply(state: &Shared, network: &Repository, upstream: Fetched) -> Result<bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_checkout_gives_readers_a_bounded_window_to_write() {
+        let mut f = crate::tests::fixture("");
+        let fs = &mut f.fs;
+        let path = std::path::Path::new("/current/file");
+        let head = Fetched::Origin(fs.repo.head().unwrap().target().unwrap());
+        let remote = Repository::open(&fs.config.remote).unwrap();
+        crate::tests::upstream(&remote, &[("file", Some(b"peer"))]);
+        let peer = Fetched::Origin(crate::repository::fetch(&fs.repo, &fs.config).unwrap());
+        let first = Instant::now();
+        assert!(checkout_delay(fs, peer, first, first).is_zero());
+        let reader = fs.open(path, libc::O_RDONLY, None).unwrap();
+        assert!(checkout_delay(fs, head, first, first).is_zero());
+        assert!(!checkout_delay(fs, peer, first, first).is_zero());
+        let later = first + Duration::from_secs(1);
+        assert!(checkout_delay(fs, peer, first, later).is_zero());
+        fs.release(reader).unwrap();
+        let closed = fs.last_reader_close.unwrap();
+        let grace = checkout_delay(fs, peer, closed, closed);
+        assert!(!grace.is_zero());
+        let writer = fs.open(path, libc::O_RDWR, None).unwrap();
+        assert!(fs.busy());
+        fs.release(writer).unwrap();
+        assert!(checkout_delay(fs, peer, closed, closed + grace).is_zero());
+    }
 
     #[test]
     fn local_commit_requires_a_newer_poll_before_push() {
