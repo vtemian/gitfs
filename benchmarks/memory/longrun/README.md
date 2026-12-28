@@ -1,5 +1,9 @@
 # Which store keeps a long-running agent's memory safe: plain files, Git or GitFS?
 
+**[Follow-up with eight agents editing the same note](conflicts.md)** · The development build kept all 40 final statuses per mode on Linux. On macOS three of ten runs stopped on stale handles. The follow-up also measures what happens when agents reopen the note.
+
+## Original study with GitFS 3.0.0
+
 **No store won everywhere.** Plain Markdown failed every recovery check. Git with a commit on every save passed every recovery check and lost nothing, at the highest CPU cost and with no retry of its own after an outage. GitFS published a save in about half the time of that Git workflow and used 15% to 23% of its CPU. It also dropped other agents' edits when two of them conflicted in one file, never told a writer about a conflict, and needed four manual steps after its process was killed.
 
 [5,995 Linux rows](results/linux-spark/results.csv) · [1,399 macOS FSKit rows](results/macos-fskit/results.csv) · [Tasks and scoring](scenarios.py) · [Git workflow](gitflow.py) · [Protocol and reproduction](protocol.md) · [Earlier runs](results/superseded/README.md)
@@ -43,7 +47,7 @@ All 160 remote `git fsck --strict` checks passed, and every restored state also 
 
 **Where batching loses.** Both batching stores keep one revision per quiet period. Twelve saves 250 ms apart left 1 of 12 versions recoverable, against 12 of 12 for the synchronous stores. A machine lost right after three quick saves took those 3 of 8 saves with it.
 
-**Where GitFS loses edits.** When Git cannot merge a file, GitFS keeps the entire local file. With eight agents, a conflict on one shared line reverted the status lines of a median of 5 of 8 agents (range 1 to 7) under `gitfs` and 4 of 8 (1 to 5) under `gitfs-sync`. The kept history of one run shows a merge taking one parent's whole note and returning another agent's status to its old value. The reverted values stay reachable in history, and nothing tells any agent to look. The Git checkpoint resolves only the conflicting lines and returns the file name to its caller. It kept all eight statuses in 5 of 5 runs and reported a median of 16 conflicted files per run. The watcher resolves conflicts the same way and has nobody to report to.
+**Where GitFS 3.0.0 lost edits.** When Git could not merge a file, that version kept the entire local file. With eight agents, a conflict on one shared line reverted the status lines of a median of 5 of 8 agents (range 1 to 7) under `gitfs` and 4 of 8 (1 to 5) under `gitfs-sync`. The kept history of one run shows a merge taking one parent's whole note and returning another agent's status to its old value. The reverted values stay reachable in history, and nothing tells any agent to look. The Git checkpoint resolves only the conflicting lines and returns the file name to its caller. It kept all eight statuses in 5 of 5 runs and reported a median of 16 conflicted files per run. The watcher resolves conflicts the same way and has nobody to report to.
 
 ## How long a save takes
 
