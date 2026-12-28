@@ -149,7 +149,7 @@ fn run(state: Shared, events: Sender<Event>, rx: Receiver<Event>) -> Result<()> 
     drop(fs);
     if local != remote {
         let tip = failover::fetch(&network, &cfg).context("final fetch")?;
-        apply(&state, &network, tip).context("final sync")?;
+        apply(&state, &network, tip, None).context("final sync")?;
     }
     Ok(())
 }
@@ -196,7 +196,14 @@ fn checkout_delay(fs: &Filesystem, tip: Fetched, fetched: Instant, now: Instant)
         || fs
             .last_reader_close
             .is_some_and(|at| now.duration_since(at) < WINDOW);
-    if reading && fs.repo.head().ok().and_then(|head| head.target()) != Some(tip.tip()) {
+    if reading
+        && let Some(head) = fs.repo.head().ok().and_then(|head| head.target())
+        && head != tip.tip()
+        && !fs
+            .repo
+            .graph_descendant_of(head, tip.tip())
+            .unwrap_or(false)
+    {
         return remaining;
     }
     Duration::ZERO
@@ -267,14 +274,6 @@ fn schedule(
             }
         }
         let ready = !busy && fs.batch.is_empty();
-        let pause = if ready
-            && waiting.is_empty()
-            && let Some(tip) = pending
-        {
-            checkout_delay(&fs, tip, last_fetch, Instant::now())
-        } else {
-            Duration::ZERO
-        };
         fs.progress.retry = commit_backoff.retry.into_iter().chain(backoff.retry).min();
         drop(fs);
         // A local commit changes virtual history directories without a
@@ -298,11 +297,10 @@ fn schedule(
                 refresh = false;
                 pending = None;
                 backoff.retry = None;
-            } else if !pause.is_zero() {
-                wait = wait.min(pause);
             } else if ready && let Some(tip) = pending.take() {
-                match apply(state, network, tip) {
-                    Ok(true) => {
+                let background = waiting.is_empty().then_some(last_fetch);
+                match apply(state, network, tip, background) {
+                    Ok(Apply::Done) => {
                         backoff = Backoff::default();
                         let notice = {
                             let mut fs = lock(state)?;
@@ -322,8 +320,16 @@ fn schedule(
                         } else {
                             respond(&mut waiting, "OK synchronized");
                         }
+                        continue;
                     }
-                    Ok(false) => pending = Some(tip),
+                    Ok(Apply::Busy) => {
+                        pending = Some(tip);
+                        continue;
+                    }
+                    Ok(Apply::Deferred(until)) => {
+                        pending = Some(tip);
+                        wait = wait.min(until.saturating_duration_since(Instant::now()));
+                    }
                     Err(err) if err.is::<crate::fs::InvalidationFailure>() => {
                         respond(
                             &mut waiting,
@@ -341,9 +347,9 @@ fn schedule(
                             &mut lock(state)?.progress,
                             &mut waiting,
                         );
+                        continue;
                     }
                 }
-                continue;
             } else {
                 wait = wait.min(delay);
             }
@@ -390,10 +396,30 @@ fn respond(waiting: &mut Vec<Reply>, message: &str) -> bool {
     sent
 }
 
-fn apply(state: &Shared, network: &Repository, upstream: Fetched) -> Result<bool> {
+enum Apply {
+    Done,
+    Busy,
+    Deferred(Instant),
+}
+
+fn apply(
+    state: &Shared,
+    network: &Repository,
+    upstream: Fetched,
+    background: Option<Instant>,
+) -> Result<Apply> {
     let mut fs = lock(state)?;
     if fs.busy() || !fs.batch.is_empty() {
-        return Ok(false);
+        return Ok(Apply::Busy);
+    }
+    // Check under the same lock as checkout so an open cannot slip between
+    // the reader check and the update. A push alone needs no reader grace.
+    if let Some(fetched) = background {
+        let now = Instant::now();
+        let delay = checkout_delay(&fs, upstream, fetched, now);
+        if !delay.is_zero() {
+            return Ok(Apply::Deferred(now + delay));
+        }
     }
     let invalidate = fs.invalidate.clone();
     let mut paths = crate::fs::CheckoutChanges::default();
@@ -430,12 +456,40 @@ fn apply(state: &Shared, network: &Repository, upstream: Fetched) -> Result<bool
         })?;
         fs.progress.last_push = Some((head, via));
     }
-    Ok(true)
+    Ok(Apply::Done)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_background_checkout_waits_for_an_open_reader() {
+        let mut f = crate::tests::fixture("");
+        let remote = Repository::open(&f.fs.config.remote).unwrap();
+        let base = Fetched::Origin(f.fs.repo.head().unwrap().target().unwrap());
+        crate::tests::upstream(&remote, &[("file", Some(b"peer"))]);
+        let tip = Fetched::Origin(crate::repository::fetch(&f.fs.repo, &f.fs.config).unwrap());
+        let network = Repository::open(&f.fs.root).unwrap();
+        let reader =
+            f.fs.open("/current/file".as_ref(), libc::O_RDONLY, None)
+                .unwrap();
+        let state = Arc::new(Mutex::new(f.fs));
+        // Keep the window open even if the test thread is descheduled.
+        let fetched = Instant::now() + Duration::from_secs(60);
+        assert!(matches!(
+            apply(&state, &network, tip, Some(fetched)).unwrap(),
+            Apply::Deferred(_)
+        ));
+        assert!(matches!(
+            apply(&state, &network, tip, None).unwrap(),
+            Apply::Done
+        ));
+        let mut fs = lock(&state).unwrap();
+        let now = Instant::now();
+        assert!(checkout_delay(&fs, base, now, now).is_zero());
+        fs.release(reader).unwrap();
+    }
 
     #[test]
     fn background_checkout_gives_readers_a_bounded_window_to_write() {
