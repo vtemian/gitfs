@@ -48,6 +48,8 @@ Recovery runs as a fixed sequence of shell commands, one per store family, throu
 
 A check is 1, 0 or blank when it does not apply. A case that raises an error records `completed` as 0 with the message and the remaining cases still run. Counts such as `saves_lost` and `manual_steps` are metrics. A manual step is one command an operator runs that the store did not run for itself.
 
+`writer-told-of-conflict` counts notices returned to a caller by a save or an explicit sync. `conflicts_reported` sums the file counts from those responses, including the first successful wait after a background merge. A batching mount can converge without a single explicit wait. In that case the caller receives no notice during the workload, even when the mount records a conflict in its status.
+
 ## What is not measured
 
 - No model takes part. Whether an agent notices a bad note, or chooses these commands, is outside the suite. The [ten-session study](https://github.com/vtemian/gitfs/pull/26) measured that for one guided repair.

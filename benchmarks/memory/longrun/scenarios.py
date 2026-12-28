@@ -406,10 +406,9 @@ def overlap(ctx):
         rec.check("one-value-won-cleanly", len(winner) == 1, final.splitlines()[2])
         kept = world.versions("memory.md") if world.versioned else {final}
         rec.check("losing-value-recoverable", set(options.values()) <= kept)
-        told = bool(a.conflicts or b.conflicts)
-        note = getattr(b, "last_sync", "") if world.family == "gitfs" else ""
-        rec.check("writer-told-of-conflict", told or "conflict" in note.lower(),
-                  "reported by the save call" if told else "nothing returned to the writer")
+        told = bool(a.reported_conflicts or b.reported_conflicts)
+        rec.check("writer-told-of-conflict", told,
+                  "reported by save or sync" if told else "nothing returned to the writer")
 
     with ctx.case("stale-rewrite", [{"memory.md": seed}]) as (world, rec):
         a, b = pair(world, rec)
@@ -737,9 +736,9 @@ def syncfail(ctx):
             kept = "\n".join(world.versions("memory.md"))
             rec.check("losing-value-recoverable",
                       "sb-from-a" in kept and "sb-from-b" in kept and "b-done" in kept)
-            told = bool(endpoint.conflicts)
+            told = bool(endpoint.reported_conflicts)
             rec.check("writer-told-of-conflict", told,
-                      "reported by the save call" if told else "nothing returned to the writer")
+                      "reported by save or sync" if told else "nothing returned to the writer")
             rec.check("remote-fsck", world.fsck())
 
     trees, doc, _ = history(ctx.rep, 8)
@@ -912,7 +911,7 @@ def concurrent(ctx):
                 log = git(world.remote, "rev-list", "--parents", "main").splitlines()
                 rec.metric("revisions", len(log) - base, "commits")
                 rec.metric("merge_commits", sum(len(line.split()) > 2 for line in log), "commits")
-                rec.metric("conflicts_reported", sum(len(e.conflicts) for e in endpoints), "files")
+                rec.metric("conflicts_reported", sum(e.reported_conflicts for e in endpoints), "files")
                 rec.check("remote-fsck", world.fsck())
             rec.metric("saves", len(ops), "saves")
             if sys.platform == "linux":

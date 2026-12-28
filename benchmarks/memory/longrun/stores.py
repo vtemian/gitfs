@@ -2,6 +2,7 @@
 import contextlib
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -209,7 +210,7 @@ class Endpoint:
     def __init__(self, world, name):
         self.world, self.name = world, name
         self.home = world.root / "endpoints" / name
-        self.conflicts = []
+        self.reported_conflicts = 0
 
     def read(self, path):
         return (self.cur / path).read_text()
@@ -291,7 +292,7 @@ class GitEndpoint(Endpoint):
         before = gitflow.cpu_ms()
         result = gitflow.checkpoint(self.cur, pull=pull, live=self.batch)
         self.spent += gitflow.cpu_ms() - before
-        self.conflicts += result["conflicts"]
+        self.reported_conflicts += len(result["conflicts"])
         return result["status"]
 
     def publish(self):
@@ -362,7 +363,11 @@ class GitfsEndpoint(Endpoint):
     def _sync(self):
         result = subprocess.run([self.world.gitfs, "sync", "--wait", str(self.view)],
                                 capture_output=True, text=True, timeout=120)
-        self.last_sync = (result.stdout + result.stderr).strip()
+        # A later clean refresh must not erase the notice from the first wait.
+        if result.returncode == 0:
+            notice = re.search(r"^Conflicts resolved: ([0-9]+)$", result.stdout, re.M)
+            if notice:
+                self.reported_conflicts += int(notice[1])
         return result.returncode == 0
 
     def publish(self):

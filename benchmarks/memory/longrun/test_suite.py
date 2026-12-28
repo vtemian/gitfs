@@ -5,11 +5,12 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import report
 from scenarios import (END, FIELDS, SCENARIOS, Context, Doc, Transcript, history, set_line,
                        shared_doc)
-from stores import World, isolate
+from stores import GitfsEndpoint, World, isolate
 
 
 def options(**changes):
@@ -69,6 +70,27 @@ class TestFixtures(unittest.TestCase):
 
 
 class TestScoring(unittest.TestCase):
+    @patch("stores.subprocess.run")
+    def test_only_successful_sync_notices_count_across_refreshes(self, run):
+        endpoint = GitfsEndpoint(argparse.Namespace(root=Path("."), gitfs="gitfs"), "a")
+        endpoint.view = Path("mnt")
+        run.return_value.returncode = 0
+        run.return_value.stdout = "synchronized\nConflicts resolved: 2\nLast conflicting merge: abc\n"
+        endpoint.flush()
+        run.return_value.returncode = 1
+        endpoint.flush()
+        run.return_value.returncode = 0
+        run.return_value.stdout = "synchronized\n"
+        endpoint.refresh()
+        self.assertEqual(endpoint.reported_conflicts, 2)
+
+    @unittest.skipUnless(os.getenv("TEST_GITFS"), "needs a GitFS executable and a mount")
+    def test_gitfs_reports_same_line_conflict(self):
+        checks, _ = play(self, "overlap", "gitfs-sync")
+        for name in ("completed", "writer-told-of-conflict", "losing-value-recoverable",
+                     "one-value-won-cleanly"):
+            self.assertEqual(checks["same-line", name], 1, name)
+
     def test_plain_files_lose_what_git_keeps(self):
         plain, _ = play(self, "overlap", "markdown")
         versioned, _ = play(self, "overlap", "git-save")
