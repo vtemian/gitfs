@@ -167,12 +167,16 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
     func attributes(_ request: FSItem.GetAttributesRequest, of item: FSItem) async throws -> FSItem.Attributes {
         try lock.withLock {
             let node = try item.node()
-            if node.detached {
-                guard let handle = node.handle else { throw POSIXError(.ESTALE) }
-                let stat: Metadata = try channel.call("stat", ["path": node.path, "handle": handle])
-                return stat.attributes(for: node)
+            if !node.detached {
+                let stat = try items.metadata(node.path)
+                if node.inode == 0 || node.inode == stat.inode {
+                    return stat.attributes(for: node)
+                }
             }
-            return try items.metadata(node.path).attributes(for: node)
+            // An existing reader can still have the previous file open.
+            guard let handle = node.handle else { throw POSIXError(.ESTALE) }
+            let stat: Metadata = try channel.call("stat", ["path": node.path, "handle": handle])
+            return stat.attributes(for: node)
         }
     }
 
@@ -183,7 +187,7 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
             guard !node.detached else { throw POSIXError(.ESTALE) }
             let path = node.path
             if request.isValid(.size), try items.metadata(path).kind == .file {
-                var args: [String: Any] = ["path": path, "size": request.size]
+                var args: [String: Any] = ["path": path, "size": request.size, "inode": node.inode]
                 if node.writing { args["handle"] = node.handle }
                 try channel.perform("truncate", args)
                 request.consumedAttributes.insert(.size)

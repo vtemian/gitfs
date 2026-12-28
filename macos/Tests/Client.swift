@@ -47,6 +47,43 @@ struct ClientTest {
         let folder = try items.root.child(FSFileName(string: "current"))
         let (current, stat) = try items.lookup(folder, in: items.root)
         precondition(stat.attributes(for: current).type == .directory)
+        // Simulate a checkout replacing a file between lookup and open.
+        // The kernel can still hold the old item's length until revocation.
+        let note = Data("/current/race.md".utf8)
+        let replacement = Data("/current/new.md".utf8)
+        for path in [note, replacement] {
+            try channel.perform("create", ["path": path, "mode": 420])
+        }
+        let reader = GitVolume(id: FSVolume.Identifier(uuid: UUID()), channel: channel, readOnly: false)
+        let (held, _) = try await reader.lookupItem(named: FSFileName(string: "race.md"), inDirectory: current)
+        try await reader.openItem(held, modes: [.read])
+        let (stale, _) = try items.lookup(note, in: current)
+        let (next, _) = try items.lookup(replacement, in: current)
+        let expected = Data("a longer replacement\n".utf8)
+        _ = try items.write(expected, to: next, at: 0)
+        try items.reclaim(next)
+        try channel.perform("rename", ["path": replacement, "destination": note])
+        let original = try await reader.attributes(FSItem.GetAttributesRequest(), of: held)
+        precondition(original.size == 0)
+        try await reader.closeItem(held, modes: [])
+        let shorten = FSItem.SetAttributesRequest()
+        shorten.size = 0
+        do {
+            _ = try await reader.setAttributes(shorten, on: held)
+            throw POSIXError(.EIO)
+        } catch POSIXError.ESTALE {}
+        try await reader.reclaimItem(held)
+        for writing in [false, true] {
+            do {
+                _ = try items.open(stale, writing: writing)
+                throw POSIXError(.EIO)
+            } catch POSIXError.ESTALE {}
+        }
+        let (fresh, _) = try items.lookup(note, in: current)
+        let actual = try items.read(fresh, at: 0, length: 512)
+        precondition(actual == expected && fresh !== stale)
+        try items.reclaim(fresh)
+        try channel.perform("unlink", ["path": note])
         let source = try current.child(FSFileName(string: "file"))
         let (node, _) = try items.lookup(source, in: current)
         let before = try items.read(node, at: 0, length: 10)
