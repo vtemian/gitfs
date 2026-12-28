@@ -1,5 +1,6 @@
 """Identical memory tasks for every store. Each case records timings and validated checks."""
 import contextlib
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -406,10 +407,9 @@ def overlap(ctx):
         rec.check("one-value-won-cleanly", len(winner) == 1, final.splitlines()[2])
         kept = world.versions("memory.md") if world.versioned else {final}
         rec.check("losing-value-recoverable", set(options.values()) <= kept)
-        told = bool(a.conflicts or b.conflicts)
-        note = getattr(b, "last_sync", "") if world.family == "gitfs" else ""
-        rec.check("writer-told-of-conflict", told or "conflict" in note.lower(),
-                  "reported by the save call" if told else "nothing returned to the writer")
+        told = bool(a.reported_conflicts or b.reported_conflicts)
+        rec.check("writer-told-of-conflict", told,
+                  "reported by save or sync" if told else "nothing returned to the writer")
 
     with ctx.case("stale-rewrite", [{"memory.md": seed}]) as (world, rec):
         a, b = pair(world, rec)
@@ -737,9 +737,9 @@ def syncfail(ctx):
             kept = "\n".join(world.versions("memory.md"))
             rec.check("losing-value-recoverable",
                       "sb-from-a" in kept and "sb-from-b" in kept and "b-done" in kept)
-            told = bool(endpoint.conflicts)
+            told = bool(endpoint.reported_conflicts)
             rec.check("writer-told-of-conflict", told,
-                      "reported by the save call" if told else "nothing returned to the writer")
+                      "reported by save or sync" if told else "nothing returned to the writer")
             rec.check("remote-fsck", world.fsck())
 
     trees, doc, _ = history(ctx.rep, 8)
@@ -769,6 +769,23 @@ def percentile(values, share):
     return ordered[min(len(ordered) - 1, int(len(ordered) * share))]
 
 
+def edit_shared(endpoint, heading, key, value, retries=None):
+    """Only repeat idempotent field assignments. Always read a fresh copy."""
+    delays = iter((.025, .05, .1))
+    while True:
+        try:
+            text = set_line(endpoint.read("memory.md"), heading, key, value)
+            endpoint.raw_write("memory.md", text)
+            break
+        except OSError as error:
+            delay = next(delays, None)
+            if error.errno != errno.ESTALE or retries is None or delay is None:
+                raise
+            retries.append(value)
+            time.sleep(delay)
+    endpoint.publish()
+
+
 def concurrent(ctx):
     """Several agents journal and update one shared note at a realistic pace."""
     for fleet in ctx.options.fleets:
@@ -780,6 +797,7 @@ def concurrent(ctx):
             base = len(world.commits()) if world.versioned else 0
             seen, stop = [], threading.Event()
             ops, journals, status, leads = [], {n: [] for n in names}, {}, {"none"}
+            retries = [] if ctx.options.retry_stale else None
             lock = threading.Lock()
             failures = []
 
@@ -810,12 +828,10 @@ def concurrent(ctx):
                         endpoint.write(path, endpoint.read(path) + f"- {value}\n")
                         journals[name].append((value, start))
                     elif roll < .85:
-                        text = set_line(endpoint.read("memory.md"), f"Agent {name}", "status", value)
-                        endpoint.write("memory.md", text)
+                        edit_shared(endpoint, f"Agent {name}", "status", value, retries)
                         status[name] = value
                     else:
-                        endpoint.write("memory.md",
-                                       set_line(endpoint.read("memory.md"), None, "lead", value))
+                        edit_shared(endpoint, None, "lead", value, retries)
                         with lock:
                             leads.add(value)
                     with lock:
@@ -837,6 +853,9 @@ def concurrent(ctx):
                 for worker in workers:
                     worker.join()
                 raise
+            if retries is not None:
+                rec.metric("shared_edits_retried", len(set(retries)), "edits")
+                rec.metric("stale_retries", len(retries), "retries")
             if failures:
                 stop.set()
                 raise failures[0]
@@ -912,7 +931,7 @@ def concurrent(ctx):
                 log = git(world.remote, "rev-list", "--parents", "main").splitlines()
                 rec.metric("revisions", len(log) - base, "commits")
                 rec.metric("merge_commits", sum(len(line.split()) > 2 for line in log), "commits")
-                rec.metric("conflicts_reported", sum(len(e.conflicts) for e in endpoints), "files")
+                rec.metric("conflicts_reported", sum(e.reported_conflicts for e in endpoints), "files")
                 rec.check("remote-fsck", world.fsck())
             rec.metric("saves", len(ops), "saves")
             if sys.platform == "linux":

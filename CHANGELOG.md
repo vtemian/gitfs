@@ -5,6 +5,11 @@ All notable changes to GitFS will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- Preserve independent edits when another passage in the same text file conflicts. [Check both parents](docs/synchronization.md#two-writers) using the merge ID reported by `gitfs sync --wait` and `gitfs status`.
+- On macOS 27 and later with FSKit cache notifications, retire old file identities before checkout. GitFS reschedules the update if the file is looked up again during invalidation. It still rejects stale handles before opening or truncating a replacement file.
+
 ## 3.1.0 - 2026-12-24
 
 - Show [startup progress](docs/arguments.md#startup-progress) on stderr when you mount from a terminal. GitFS reports fetching, checkout, history indexing and the moment the mount accepts requests. Scripted mounts stay quiet. Set `progress=true` or `progress=false` to override.

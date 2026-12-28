@@ -559,6 +559,29 @@ fn checkout_evicts_names_without_replacing_in_flight_listings() {
 }
 
 #[test]
+fn prepared_checkout_does_not_replace_a_new_local_commit() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    let before = fs.repo.head().unwrap().target().unwrap();
+    upstream(&f.remote, &[("file", Some(b"peer"))]);
+    let id = fetch(&fs.repo, &fs.config).unwrap();
+    let mut changed = crate::fs::CheckoutChanges::default();
+    let plan = fs.prepare_checkout(id, &mut changed, true).unwrap();
+    assert!(changed.current.contains(Path::new("file")));
+    assert!(changed.days.is_empty());
+    assert_eq!(fs.repo.head().unwrap().target(), Some(before));
+    assert_eq!(read(fs, Path::new("/current/file")), b"original");
+
+    write(fs, "/current/local", b"mine");
+    fs.commit().unwrap();
+    let newer = fs.repo.head().unwrap().target();
+    assert!(fs.install_checkout(plan, &mut changed, true).is_err());
+    assert_eq!(fs.repo.head().unwrap().target(), newer);
+    assert_eq!(read(fs, Path::new("/current/local")), b"mine");
+    assert_eq!(read(fs, Path::new("/current/file")), b"original");
+}
+
+#[test]
 fn remote_fast_forward_and_push() {
     let mut f = fixture("");
     let fs = &mut f.fs;
@@ -626,6 +649,46 @@ fn rejects_stale_push_and_preserves_both_parents() {
 }
 
 #[test]
+fn conflicting_line_keeps_independent_edits_in_the_same_note() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    let base = b"lead: none\n\n## A\nidle\n\n## B\nidle\n";
+    let local = b"lead: a\n\n## A\ndone-a\n\n## B\nidle\n";
+    let peer = b"lead: b\n\n## A\nidle\n\n## B\ndone-b\n";
+    let merged = b"lead: a\n\n## A\ndone-a\n\n## B\ndone-b\n";
+    upstream(
+        &f.remote,
+        &[
+            ("memory.md", Some(base)),
+            ("opaque", Some(base)),
+            (".gitattributes", Some(b"opaque -merge\n")),
+        ],
+    );
+    fs.integrate(fetch(&fs.repo, &fs.config).unwrap()).unwrap();
+    write(fs, "/current/memory.md", local);
+    write(fs, "/current/opaque", local);
+    fs.commit().unwrap();
+    let ours = fs.repo.head().unwrap().target().unwrap();
+    let theirs = upstream(
+        &f.remote,
+        &[("memory.md", Some(peer)), ("opaque", Some(peer))],
+    );
+    let id = fetch(&fs.repo, &fs.config).unwrap();
+    let mut changed = crate::fs::CheckoutChanges::default();
+    assert!(fs.checkout(id, Some(&mut changed)).unwrap());
+    assert_eq!(read(fs, Path::new("/current/memory.md")), merged);
+    assert_eq!(read(fs, Path::new("/current/opaque")), local);
+    assert!(changed.current.contains(Path::new("memory.md")));
+    assert!(!changed.current.contains(Path::new("opaque")));
+    push(&fs.repo, &fs.config).unwrap();
+    let head = f.remote.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.parent_ids().collect::<Vec<_>>(), [ours, theirs]);
+    assert_eq!(fs.progress.last_conflict, Some(head.id()));
+    assert_eq!(fs.progress.pending_conflicts, 2);
+    assert_eq!(content(&f.remote, "memory.md"), merged);
+}
+
+#[test]
 fn conflicting_remote_deletion_keeps_local_file() {
     let mut f = fixture("");
     write(&mut f.fs, "/current/file", b"kept");
@@ -661,8 +724,18 @@ fn worker_suspends_page_reuse_until_successful_invalidation() {
         state.lock().unwrap().invalidate = Some(Arc::new(move |paths| {
             let shared = weak.upgrade().unwrap();
             let fs = shared.lock().unwrap();
-            assert!(!fs.keep_pages);
             assert!(paths.current.contains(Path::new("file")));
+            #[cfg(target_os = "macos")]
+            if fs.checkout_lookups.is_some() {
+                // FSKit first revokes the old name before the checkout.
+                // The original descriptor must still read the old bytes.
+                assert!(fs.keep_pages);
+                let mut bytes = [0; 8];
+                assert_eq!(fs.read(id, &mut bytes, 0).unwrap(), bytes.len());
+                assert_eq!(&bytes, b"original");
+                return Ok(true);
+            }
+            assert!(!fs.keep_pages);
             let error = fs.read(id, &mut [0], 0).unwrap_err();
             assert_eq!(error.raw_os_error(), Some(libc::ESTALE));
             sent.send(()).unwrap();

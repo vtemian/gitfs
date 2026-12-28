@@ -49,7 +49,7 @@ enum Command {
     Sync {
         #[arg(default_value = ".")]
         mount: PathBuf,
-        /// Wait for the fetch, integration and any required push.
+        /// Wait for synchronization and report any automatically resolved conflicts.
         #[arg(long)]
         wait: bool,
     },
@@ -223,8 +223,8 @@ pub struct Reply {
 }
 
 impl Reply {
-    pub fn send(mut self, message: &str) {
-        let _ = self.client.write_all(message.as_bytes());
+    pub fn send(mut self, message: &str) -> bool {
+        self.client.write_all(message.as_bytes()).is_ok()
     }
 }
 
@@ -269,8 +269,11 @@ fn status(state: &Shared) -> Result<String> {
     let failure = progress
         .error
         .map_or_else(|| "none".into(), |issue| issue.to_string());
+    let conflict = progress.last_conflict.map_or_else(String::new, |head| {
+        format!("\nLast conflicting merge: {head}")
+    });
     Ok(format!(
-        "Branch: {branch}\nLocal: {local}\nOrigin: {remote} ({ahead} ahead, {behind} behind)\nPending paths: {}\nOpen writers: {}\nNetwork: {}\nRetry: {retry}\nLast push: {last_push}\nCheckout: {storage} ({})\nHistory: {history}\nLast error: {failure}",
+        "Branch: {branch}\nLocal: {local}\nOrigin: {remote} ({ahead} ahead, {behind} behind)\nPending paths: {}\nOpen writers: {}\nNetwork: {}\nRetry: {retry}\nLast push: {last_push}\nCheckout: {storage} ({})\nHistory: {history}\nLast error: {failure}{conflict}",
         fs.pending_paths(),
         fs.writers().count(),
         progress.network,

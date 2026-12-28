@@ -47,13 +47,58 @@ struct ClientTest {
         let folder = try items.root.child(FSFileName(string: "current"))
         let (current, stat) = try items.lookup(folder, in: items.root)
         precondition(stat.attributes(for: current).type == .directory)
+        // Simulate a checkout replacing a file between lookup and open.
+        // The kernel can still hold the old item's length until revocation.
+        let note = Data("/current/race.md".utf8)
+        let replacement = Data("/current/new.md".utf8)
+        for path in [note, replacement] {
+            try channel.perform("create", ["path": path, "mode": 420])
+        }
+        let reader = GitVolume(id: FSVolume.Identifier(uuid: UUID()), channel: channel, readOnly: false)
+        let (held, _) = try await reader.lookupItem(named: FSFileName(string: "race.md"), inDirectory: current)
+        try await reader.openItem(held, modes: [.read])
+        let (stale, _) = try items.lookup(note, in: current)
+        let (next, _) = try items.lookup(replacement, in: current)
+        let expected = Data("a longer replacement\n".utf8)
+        _ = try items.write(expected, to: next, at: 0)
+        try items.reclaim(next)
+        try channel.perform("rename", ["path": replacement, "destination": note])
+        let original = try await reader.attributes(FSItem.GetAttributesRequest(), of: held)
+        precondition(original.size == 0)
+        try await reader.closeItem(held, modes: [])
+        let shorten = FSItem.SetAttributesRequest()
+        shorten.size = 0
+        do {
+            _ = try await reader.setAttributes(shorten, on: held)
+            throw POSIXError(.EIO)
+        } catch POSIXError.ESTALE {}
+        try await reader.reclaimItem(held)
+        for writing in [false, true] {
+            do {
+                _ = try items.open(stale, writing: writing)
+                throw POSIXError(.EIO)
+            } catch POSIXError.ESTALE {}
+        }
+        let (fresh, _) = try items.lookup(note, in: current)
+        let actual = try items.read(fresh, at: 0, length: 512)
+        precondition(actual == expected && fresh !== stale)
+        try items.reclaim(fresh)
+        let (pinned, _) = try await reader.lookupItem(named: FSFileName(string: "race.md"), inDirectory: current)
+        try await reader.openItem(pinned, modes: [.read])
+        try channel.perform("unlink", ["path": note])
+        let removed = try await reader.attributes(FSItem.GetAttributesRequest(), of: pinned)
+        precondition(removed.size == expected.count && removed.linkCount == 0)
+        try await reader.closeItem(pinned, modes: [])
+        try await reader.reclaimItem(pinned)
         let source = try current.child(FSFileName(string: "file"))
         let (node, _) = try items.lookup(source, in: current)
         let before = try items.read(node, at: 0, length: 10)
         precondition(before == content)
+        precondition(node.readMetadata?.inode == node.inode)
         let payload = Data(repeating: 0x7f, count: 1024 * 1024 + 8)
         let written = try items.write(payload, to: node, at: 0)
         precondition(written == payload.count)
+        precondition(node.readMetadata == nil)
         let target = try current.child(FSFileName(string: "renamed"))
         try channel.perform("rename", ["path": source, "destination": target])
         items.move(source, to: target, parent: current)
@@ -82,6 +127,9 @@ struct ClientTest {
         precondition(result.size == 3 && truncate.consumedAttributes.contains(.size))
         try checkSearch("hello", [])
         try checkSearch("hel", ["notes.md"])
+        try await volume.closeItem(file, modes: [.read])
+        let downgraded = try file.node()
+        precondition(downgraded.readMetadata?.inode == downgraded.inode)
         try await volume.closeItem(file, modes: [])
         let moved = FSFileName(string: "memory.md")
         _ = try await volume.renameItem(file, inDirectory: dir, named: name, to: moved, inDirectory: dir, overItem: nil)

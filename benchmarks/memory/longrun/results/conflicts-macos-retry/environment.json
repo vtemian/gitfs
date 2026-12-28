@@ -1,0 +1,46 @@
+{
+  "label": "macOS, FSKit 3.0.0 extension, local bare remotes, bounded cache retries",
+  "revision": "342ac8bac81dcc37fdb98c267c65caf217c7e208",
+  "system": "Darwin",
+  "release": "27.0.0",
+  "machine": "arm64",
+  "cpus": 10,
+  "python": "3.9.6",
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "gitfs": "gitfs 3.1.0",
+  "started": "2026-12-28T13:46:08Z",
+  "load_at_start": 7.89404296875,
+  "options": {
+    "methods": [
+      "gitfs",
+      "gitfs-sync"
+    ],
+    "scenarios": [
+      "overlap",
+      "syncfail",
+      "concurrent"
+    ],
+    "reps": 3,
+    "quiet": 1.0,
+    "fetch": 2.0,
+    "saves": 15,
+    "ops": 24,
+    "think": [
+      0.4,
+      2.0
+    ],
+    "fleets": [
+      2,
+      4,
+      8
+    ],
+    "depths": [
+      40,
+      400
+    ],
+    "idle": 15.0,
+    "no_kill": true
+  },
+  "finished": "2026-12-28T14:03:05Z",
+  "load_at_finish": 6.48974609375
+}

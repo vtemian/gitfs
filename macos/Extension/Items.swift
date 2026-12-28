@@ -36,14 +36,17 @@ struct Metadata: Decodable {
 
 final class Node: FSItem {
     let number: FSItem.Identifier
+    let inode: UInt64
     var parent: FSItem.Identifier
     var path: Data
     var handle: UInt64?
+    var readMetadata: Metadata?
     var writing = false
     var detached = false
 
-    init(number: FSItem.Identifier, parent: FSItem.Identifier, path: Data) {
+    init(number: FSItem.Identifier, parent: FSItem.Identifier, path: Data, inode: UInt64 = 0) {
         self.number = number
+        self.inode = inode
         self.parent = parent
         self.path = path
     }
@@ -108,7 +111,7 @@ final class Items {
         if previous == nil { next += 1 }
         if stat.inode != 0 { inodes[stat.inode] = id }
         identifiers[path] = id
-        let node = Node(number: id, parent: parent.number, path: path)
+        let node = Node(number: id, parent: parent.number, path: path, inode: stat.inode)
         if retain { active[path] = node }
         return (node, stat)
     }
@@ -140,12 +143,23 @@ final class Items {
         if active[node.path] === node { active.removeValue(forKey: node.path) }
     }
 
-    func open(_ node: Node, writing: Bool) throws -> UInt64 {
+    func open(_ node: Node, writing: Bool, stat: Metadata? = nil) throws -> UInt64 {
         if let handle = node.handle, !writing || node.writing { return handle }
         guard !node.detached else { throw POSIXError(.ESTALE) }
-        let id: UInt64 = try channel.call("open", ["path": node.path, "writable": writing])
+        // Lazy reads and writer downgrades can bypass openItem. Preserve the
+        // logical LFS attributes for those readers as well.
+        var attributes: Metadata?
+        if !writing && node.inode != 0 {
+            attributes = try stat ?? metadata(node.path)
+        }
+        // A checkout can replace this path before the kernel retires the old
+        // item. Never serve replacement bytes through its cached file length.
+        let id: UInt64 = try channel.call("open", [
+            "path": node.path, "writable": writing, "inode": node.inode,
+        ])
         let old = node.handle
         node.handle = id
+        node.readMetadata = attributes
         node.writing = writing
         opened[id] = node
         if let old {
@@ -159,6 +173,7 @@ final class Items {
         guard let handle = node.handle else { return }
         opened.removeValue(forKey: handle)
         node.handle = nil
+        node.readMetadata = nil
         node.writing = false
         try channel.perform("close", ["handle": handle])
     }

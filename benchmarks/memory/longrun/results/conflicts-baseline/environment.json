@@ -1,0 +1,44 @@
+{
+  "label": "DGX Spark, 3.1.0 before conflict fix",
+  "revision": "8d992be63cfa7d642d813e2e5e3eb33aabba03c5",
+  "system": "Linux",
+  "release": "6.17.0-1029-nvidia",
+  "machine": "aarch64",
+  "cpus": 20,
+  "python": "3.12.3",
+  "git": "git version 2.43.0",
+  "gitfs": "gitfs 3.1.0",
+  "started": "2026-12-28T13:22:07Z",
+  "load_at_start": 21.30615234375,
+  "options": {
+    "methods": [
+      "gitfs",
+      "gitfs-sync"
+    ],
+    "scenarios": [
+      "overlap",
+      "concurrent"
+    ],
+    "reps": 1,
+    "quiet": 1.0,
+    "fetch": 2.0,
+    "saves": 15,
+    "ops": 24,
+    "think": [
+      0.4,
+      2.0
+    ],
+    "fleets": [
+      2,
+      8
+    ],
+    "depths": [
+      40,
+      400
+    ],
+    "idle": 15.0,
+    "no_kill": false
+  },
+  "finished": "2026-12-28T13:24:50Z",
+  "load_at_finish": 33.54638671875
+}

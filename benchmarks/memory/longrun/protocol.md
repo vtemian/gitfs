@@ -6,6 +6,8 @@
 
 Every store receives the same file operations from the same task code. An agent saves by rewriting a whole file in place, as a file write tool does.
 
+By default a stale handle interrupts the case. In a separate experiment, `--retry-stale` lets concurrent agents reopen `memory.md` and reapply just their field after `ESTALE` on a read or write. They wait 25, 50 and 100 ms before up to three retries. Publication, journal appends and other errors never enter this loop. `shared_edits_retried` counts distinct edits and `stale_retries` counts extra attempts. The elapsed time includes the waits. Keep these results separate from the default runs.
+
 | Store | What happens on a save | Resident process |
 |---|---|---|
 | `markdown` | The file changes. Agents on one machine share the directory | None |
@@ -47,6 +49,8 @@ History is seeded identically for every versioned store: the suite commits the r
 Recovery runs as a fixed sequence of shell commands, one per store family, through the interface an agent would have: `git log`, `git log -S` and `git show` in a checkout, `ls`, `grep` and `cp` under `history/` on a mount, and nothing for plain files. Edits replace one exact passage, as an edit tool does. The suite counts each command and edit as a call and adds the bytes sent to the bytes returned as `*_context_bytes`. These are bytes an agent must read and write. Tokens were not measured. Dividing by four gives a rough English-text estimate.
 
 A check is 1, 0 or blank when it does not apply. A case that raises an error records `completed` as 0 with the message and the remaining cases still run. Counts such as `saves_lost` and `manual_steps` are metrics. A manual step is one command an operator runs that the store did not run for itself.
+
+`writer-told-of-conflict` counts notices returned to a caller by a save or an explicit sync. `conflicts_reported` sums the file counts from those responses, including the first successful wait after a background merge. A batching mount can converge without a single explicit wait. In that case the caller receives no notice during the workload, even when the mount records a conflict in its status.
 
 ## What is not measured
 

@@ -167,12 +167,21 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
     func attributes(_ request: FSItem.GetAttributesRequest, of item: FSItem) async throws -> FSItem.Attributes {
         try lock.withLock {
             let node = try item.node()
-            if node.detached {
-                guard let handle = node.handle else { throw POSIXError(.ESTALE) }
-                let stat: Metadata = try channel.call("stat", ["path": node.path, "handle": handle])
-                return stat.attributes(for: node)
+            if let handle = node.handle, node.inode != 0 {
+                do {
+                    let stat: Metadata = try channel.call("stat", ["path": node.path, "handle": handle])
+                    return stat.attributes(for: node)
+                } catch POSIXError.ESTALE {
+                    // LFS readers hold an immutable object whose physical
+                    // permissions and inode must not leak into the mount.
+                    if let stat = node.readMetadata { return stat.attributes(for: node) }
+                    throw POSIXError(.ESTALE)
+                }
             }
-            return try items.metadata(node.path).attributes(for: node)
+            guard !node.detached else { throw POSIXError(.ESTALE) }
+            let stat = try items.metadata(node.path)
+            guard node.inode == 0 || node.inode == stat.inode else { throw POSIXError(.ESTALE) }
+            return stat.attributes(for: node)
         }
     }
 
@@ -183,7 +192,7 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
             guard !node.detached else { throw POSIXError(.ESTALE) }
             let path = node.path
             if request.isValid(.size), try items.metadata(path).kind == .file {
-                var args: [String: Any] = ["path": path, "size": request.size]
+                var args: [String: Any] = ["path": path, "size": request.size, "inode": node.inode]
                 if node.writing { args["handle"] = node.handle }
                 try channel.perform("truncate", args)
                 request.consumedAttributes.insert(.size)
@@ -252,8 +261,9 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
         try lock.withLock {
             let node = try item.node()
             if modes.contains(.write) { try requireWritable() }
-            if try items.metadata(node.path).kind == .file {
-                _ = try items.open(node, writing: modes.contains(.write))
+            let stat = try items.metadata(node.path)
+            if stat.kind == .file {
+                _ = try items.open(node, writing: modes.contains(.write), stat: stat)
             }
         }
     }

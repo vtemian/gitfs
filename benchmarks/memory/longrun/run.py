@@ -56,6 +56,8 @@ def main():
                      help="seconds between polls of the remote by the resident stores")
     cli.add_argument("--saves", type=count, default=15, help="sequential saves to time")
     cli.add_argument("--ops", type=count, default=24, help="saves per concurrent agent")
+    cli.add_argument("--retry-stale", action="store_true",
+                     help="retry concurrent shared line edits on ESTALE, re-reading the note")
     cli.add_argument("--think", type=seconds, nargs=2, default=(.4, 2.0),
                      help="shortest and longest pause between an agent's saves")
     cli.add_argument("--fleets", type=count, nargs="+", default=[2, 8])
