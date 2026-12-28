@@ -424,6 +424,9 @@ fn local_commit_refreshes_cached_history_day_before_sync_returns() {
     // Git timestamps have one-second precision. Cross a tick before the edit.
     m.until(|| chrono::Local::now().timestamp() > initial);
     fs::write(m.mount.join("current/seed"), "local").unwrap();
+    // FUSE can deliver RELEASE after close(2) returns. Wait for the worker
+    // to see the close before checking the cached day and requesting sync.
+    m.until(|| control(&project, &["status"], true).contains("Open writers: 0"));
     assert_eq!(held.metadata().unwrap().mtime(), initial);
     control(&project, &["sync", "--wait"], true);
     let timestamp = git(&project.remote, &["log", "-1", "--format=%ct", "main"])
