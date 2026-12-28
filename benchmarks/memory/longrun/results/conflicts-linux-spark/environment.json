@@ -1,0 +1,48 @@
+{
+  "label": "DGX Spark, local bare remotes, conflict resolution",
+  "revision": "41def4e94fab0c18b92b2a09be910af2699fde6d",
+  "system": "Linux",
+  "release": "6.17.0-1029-nvidia",
+  "machine": "aarch64",
+  "cpus": 20,
+  "python": "3.12.3",
+  "git": "git version 2.43.0",
+  "gitfs": "gitfs 3.1.0",
+  "started": "2026-12-28T13:27:27Z",
+  "load_at_start": 25.72607421875,
+  "options": {
+    "methods": [
+      "gitfs",
+      "gitfs-sync",
+      "git-save",
+      "git-batch",
+      "markdown"
+    ],
+    "scenarios": [
+      "overlap",
+      "syncfail",
+      "concurrent"
+    ],
+    "reps": 5,
+    "quiet": 1.0,
+    "fetch": 2.0,
+    "saves": 15,
+    "ops": 24,
+    "think": [
+      0.4,
+      2.0
+    ],
+    "fleets": [
+      2,
+      8
+    ],
+    "depths": [
+      40,
+      400
+    ],
+    "idle": 15.0,
+    "no_kill": false
+  },
+  "finished": "2026-12-28T14:08:21Z",
+  "load_at_finish": 42.81298828125
+}
