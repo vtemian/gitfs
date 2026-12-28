@@ -724,8 +724,18 @@ fn worker_suspends_page_reuse_until_successful_invalidation() {
         state.lock().unwrap().invalidate = Some(Arc::new(move |paths| {
             let shared = weak.upgrade().unwrap();
             let fs = shared.lock().unwrap();
-            assert!(!fs.keep_pages);
             assert!(paths.current.contains(Path::new("file")));
+            #[cfg(target_os = "macos")]
+            if fs.checkout_lookups.is_some() {
+                // FSKit first revokes the old name before the checkout.
+                // The original descriptor must still read the old bytes.
+                assert!(fs.keep_pages);
+                let mut bytes = [0; 8];
+                assert_eq!(fs.read(id, &mut bytes, 0).unwrap(), bytes.len());
+                assert_eq!(&bytes, b"original");
+                return Ok(true);
+            }
+            assert!(!fs.keep_pages);
             let error = fs.read(id, &mut [0], 0).unwrap_err();
             assert_eq!(error.raw_os_error(), Some(libc::ESTALE));
             sent.send(()).unwrap();
