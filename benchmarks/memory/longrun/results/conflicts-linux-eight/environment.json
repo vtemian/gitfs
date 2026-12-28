@@ -1,0 +1,43 @@
+{
+  "label": "DGX Spark, local bare remotes, checkout under lock",
+  "revision": "dc5acebfb3f2f3e3f9b48431e4c1a504468ffe90",
+  "system": "Linux",
+  "release": "6.17.0-1029-nvidia",
+  "machine": "aarch64",
+  "cpus": 20,
+  "python": "3.12.3",
+  "git": "git version 2.43.0",
+  "gitfs": "gitfs 3.1.0",
+  "started": "2026-12-28T14:19:07Z",
+  "load_at_start": 63.17529296875,
+  "options": {
+    "methods": [
+      "gitfs",
+      "gitfs-sync"
+    ],
+    "scenarios": [
+      "overlap",
+      "concurrent"
+    ],
+    "reps": 5,
+    "quiet": 1.0,
+    "fetch": 2.0,
+    "saves": 15,
+    "ops": 24,
+    "think": [
+      0.4,
+      2.0
+    ],
+    "fleets": [
+      8
+    ],
+    "depths": [
+      40,
+      400
+    ],
+    "idle": 15.0,
+    "no_kill": false
+  },
+  "finished": "2026-12-28T14:25:48Z",
+  "load_at_finish": 17.5
+}
