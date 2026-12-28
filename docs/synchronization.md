@@ -86,7 +86,9 @@ This requires two divergent commits. On writable mounts, a background checkout c
 
 An application can still read a file, receive a newer version and then overwrite it from the old copy. Git sees that as one ordinary edit. Reopen shared notes before saving and check `history/` if a line disappears. For longer tasks, give each agent its own journal and reserve the shared note for short updates.
 
-On macOS, the development app checks that a file still has the same identity between lookup and open. If a checkout replaces it in that interval, the operation can return `ESTALE` (stale file handle). Close the old handle, reopen the path and read the complete note again before reapplying your edit. Give the mount time to refresh between retries. This check needs both the updated extension and the updated CLI.
+On macOS 27 and later, the development build asks FSKit to retire cached file identities **before** replacing working files. If another lookup brings an old identity back into the cache, GitFS reschedules the checkout internally. A new local write also takes priority. This requires an extension built with FSKit cache notifications and a matching CLI. Continuous lookups of the same changing file can delay the update.
+
+GitFS still checks file identity when opening or truncating a file. A genuinely stale handle, for example after a separate rename, can return `ESTALE`. This prevents a read from combining the old length with the new contents. If that happens, reopen the path and check the current contents before editing.
 
 ## When the remote is unavailable
 
