@@ -463,11 +463,39 @@ fn text_conflict(repo: &Repository, conflict: &git2::IndexConflict) -> Result<bo
     ))
 }
 
+// FileFavor also affects recursive merges of multiple bases. Use the original
+// virtual ancestor for each conflicting text file so neither side looks
+// unchanged merely because it won the conflict while constructing that base.
+fn virtual_base<'a>(
+    repo: &'a Repository,
+    ours: &git2::Tree<'_>,
+    index: &git2::Index,
+) -> Result<git2::Tree<'a>> {
+    let mut ancestor = git2::Index::new()?;
+    ancestor.read_tree(ours)?;
+    for entry in index.conflicts()? {
+        let conflict = entry?;
+        if text_conflict(repo, &conflict)?
+            && let Some(mut base) = conflict.ancestor
+        {
+            base.flags &= !0x3000;
+            ancestor.add(&base)?;
+        }
+    }
+    Ok(repo.find_tree(ancestor.write_tree_to(repo)?)?)
+}
+
 fn merge_tree(
     repo: &Repository,
     local: &git2::Commit<'_>,
     remote: &git2::Commit<'_>,
 ) -> Result<(Oid, usize)> {
+    let bases = repo
+        .merge_bases(local.id(), remote.id())
+        .context(Issue::Failure(
+            "integration",
+            "no common ancestor, check for rewritten history or use a deeper clone",
+        ))?;
     let mut options = MergeOptions::new();
     options.find_renames(false);
     let mut index = repo.merge_commits(local, remote, Some(&options))?;
@@ -489,7 +517,13 @@ fn merge_tree(
         if text_conflict(repo, &c)? {
             if favored.is_none() {
                 options.file_favor(git2::FileFavor::Ours);
-                favored = Some(repo.merge_commits(local, remote, Some(&options))?);
+                favored = Some(if bases.len() == 1 {
+                    repo.merge_commits(local, remote, Some(&options))?
+                } else {
+                    let ours = local.tree()?;
+                    let tree = virtual_base(repo, &ours, &index)?;
+                    repo.merge_trees(&tree, &ours, &remote.tree()?, Some(&options))?
+                });
             }
             if let (Some(index), Some(ours)) = (&favored, &mut c.our)
                 && let Some(merged) = index.get_path(Path::new(OsStr::from_bytes(&ours.path)), 0)
@@ -572,11 +606,6 @@ pub fn integrate(
     let (target, conflicts) = if ahead == 0 {
         (upstream, 0)
     } else {
-        repo.merge_base(local.id(), upstream)
-            .context(Issue::Failure(
-                "integration",
-                "no common ancestor, check for rewritten history or use a deeper clone",
-            ))?;
         let (tree, count) = merge_tree(repo, &local, &remote)?;
         let tree = repo.find_tree(tree)?;
         let sig = Signature::now(&cfg.name, &cfg.email)?;
@@ -617,6 +646,37 @@ pub fn integrate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn criss_cross_merges_keep_the_local_resolution() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init_bare(dir.path()).unwrap();
+        let commit = |text: &[u8], time, parents: &[&git2::Commit<'_>]| {
+            let mut builder = repo.treebuilder(None).unwrap();
+            builder
+                .insert("note", repo.blob(text).unwrap(), 0o100644)
+                .unwrap();
+            let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+            let sig =
+                Signature::new("Writer", "a@example.test", &git2::Time::new(time, 0)).unwrap();
+            let id = repo
+                .commit(None, &sig, &sig, "edit", &tree, parents)
+                .unwrap();
+            repo.find_commit(id).unwrap()
+        };
+        let root = commit(b"owner pending\n\n## Tests\ntodo\n", 1, &[]);
+        let a = commit(b"owner A\n\n## Tests\ntodo\n", 2, &[&root]);
+        let b = commit(b"owner B\n\n## Tests\ntodo\n", 3, &[&root]);
+        // Both agents merged independently and resolved the same line differently.
+        let ab = commit(b"owner A\n\n## Tests\ntodo\n", 4, &[&a, &b]);
+        let ba = commit(b"owner B\n\n## Tests\ndone\n", 5, &[&b, &a]);
+        let combined = commit(b"owner A\n\n## Tests\ndone\n", 6, &[&ab, &ba]);
+        for (local, remote, want) in [(&ab, &ba, &combined), (&ba, &ab, &ba)] {
+            let (tree, conflicts) = merge_tree(&repo, local, remote).unwrap();
+            assert_eq!(conflicts, 1);
+            assert_eq!(tree, want.tree_id());
+        }
+    }
 
     #[test]
     fn clone_reservation_unlocks_with_an_inherited_descriptor() {
