@@ -559,6 +559,29 @@ fn checkout_evicts_names_without_replacing_in_flight_listings() {
 }
 
 #[test]
+fn prepared_checkout_does_not_replace_a_new_local_commit() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    let before = fs.repo.head().unwrap().target().unwrap();
+    upstream(&f.remote, &[("file", Some(b"peer"))]);
+    let id = fetch(&fs.repo, &fs.config).unwrap();
+    let mut changed = crate::fs::CheckoutChanges::default();
+    let plan = fs.prepare_checkout(id, &mut changed, true).unwrap();
+    assert!(changed.current.contains(Path::new("file")));
+    assert!(changed.days.is_empty());
+    assert_eq!(fs.repo.head().unwrap().target(), Some(before));
+    assert_eq!(read(fs, Path::new("/current/file")), b"original");
+
+    write(fs, "/current/local", b"mine");
+    fs.commit().unwrap();
+    let newer = fs.repo.head().unwrap().target();
+    assert!(fs.install_checkout(plan, &mut changed, true).is_err());
+    assert_eq!(fs.repo.head().unwrap().target(), newer);
+    assert_eq!(read(fs, Path::new("/current/local")), b"mine");
+    assert_eq!(read(fs, Path::new("/current/file")), b"original");
+}
+
+#[test]
 fn remote_fast_forward_and_push() {
     let mut f = fixture("");
     let fs = &mut f.fs;

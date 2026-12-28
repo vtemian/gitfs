@@ -122,7 +122,7 @@ impl Checkout {
             upstream == tracking || repo.graph_descendant_of(upstream, tracking)?,
             "upstream history was rewritten, use a fresh checkout"
         );
-        integrate(&repo, cfg, upstream, None)?;
+        prepare_integration(&repo, cfg, upstream, None)?.install(&repo, cfg)?;
         Ok((
             Self {
                 path,
@@ -569,19 +569,39 @@ fn merge_tree(
 }
 
 pub struct Integration {
+    previous: Oid,
     pub push: bool,
     pub head: Oid,
     pub conflicts: usize,
 }
 
-/// Fast-forward or create a two-parent commit. Never force-push over a race.
-pub fn integrate(
+impl Integration {
+    /// Only publish the prepared result if we're still on its starting tip.
+    pub fn install(&self, repo: &Repository, cfg: &Config) -> Result<()> {
+        if self.previous == self.head {
+            return Ok(());
+        }
+        let mut head = repo.head()?;
+        ensure!(
+            head.shorthand() == Some(&cfg.branch) && head.target() == Some(self.previous),
+            "checkout changed during sync"
+        );
+        let next = repo.find_commit(self.head)?;
+        repo.checkout_tree(next.as_object(), Some(CheckoutBuilder::new().safe()))?;
+        head.set_target(self.head, "gitfs sync")?;
+        log::info!("Updated checkout to {}", self.head);
+        Ok(())
+    }
+}
+
+/// Resolve the exact target and its diff without changing HEAD or working files.
+pub fn prepare_integration(
     repo: &Repository,
     cfg: &Config,
     upstream: Oid,
     changed: Option<&mut HashSet<PathBuf>>,
 ) -> Result<Integration> {
-    let mut head = repo.head()?;
+    let head = repo.head()?;
     ensure!(
         head.shorthand() == Some(&cfg.branch),
         "checkout changed branches"
@@ -598,6 +618,7 @@ pub fn integrate(
     );
     if behind == 0 {
         return Ok(Integration {
+            previous: local.id(),
             push: ahead > 0,
             head: local.id(),
             conflicts: 0,
@@ -616,10 +637,10 @@ pub fn integrate(
             count,
         )
     };
-    let next = repo.find_commit(target)?;
     // Compare the actual checkout target (including our merge resolution)
     // before touching disk. Even a failed checkout can modify some paths.
     if let Some(paths) = changed {
+        let next = repo.find_commit(target)?;
         let diff = repo.diff_tree_to_tree(Some(&local.tree()?), Some(&next.tree()?), None)?;
         for delta in diff.deltas() {
             for path in [delta.old_file().path(), delta.new_file().path()]
@@ -634,10 +655,8 @@ pub fn integrate(
             }
         }
     }
-    repo.checkout_tree(next.as_object(), Some(CheckoutBuilder::new().safe()))?;
-    head.set_target(target, "gitfs sync")?;
-    log::info!("Updated checkout to {target}");
     Ok(Integration {
+        previous: local.id(),
         push: ahead > 0,
         head: target,
         conflicts,

@@ -252,10 +252,35 @@ impl Filesystem {
         self.checkout(upstream, None)
     }
 
+    #[cfg(test)]
     pub fn checkout(
         &mut self,
         upstream: git2::Oid,
-        mut changed: Option<&mut CheckoutChanges>,
+        changed: Option<&mut CheckoutChanges>,
+    ) -> anyhow::Result<bool> {
+        let mut paths = CheckoutChanges::default();
+        let notify = changed.is_some();
+        let paths = changed.unwrap_or(&mut paths);
+        let plan = self.prepare_checkout(upstream, paths, notify)?;
+        self.install_checkout(plan, paths, notify)
+    }
+
+    pub fn prepare_checkout(
+        &self,
+        upstream: git2::Oid,
+        paths: &mut CheckoutChanges,
+        notify: bool,
+    ) -> anyhow::Result<repository::Integration> {
+        // Share the actual merge diff with the search index and OS notifier.
+        let changed = (notify || self.index.is_some()).then_some(&mut paths.current);
+        repository::prepare_integration(&self.repo, &self.config, upstream, changed)
+    }
+
+    pub fn install_checkout(
+        &mut self,
+        plan: repository::Integration,
+        paths: &mut CheckoutChanges,
+        notify: bool,
     ) -> anyhow::Result<bool> {
         #[cfg(target_os = "linux")]
         {
@@ -264,37 +289,29 @@ impl Filesystem {
                 probes.clear();
             }
         }
-        // A warm search index needs the checkout diff even when the OS has
-        // no kernel cache notifier. Share the path set when both need it.
-        let mut local = std::collections::HashSet::new();
-        let mut paths = changed
-            .as_deref_mut()
-            .map(|changes| &mut changes.current)
-            .or(self.index.as_ref().map(|_| &mut local));
-        let result =
-            repository::integrate(&self.repo, &self.config, upstream, paths.as_deref_mut());
+        let result = plan.install(&self.repo, &self.config);
         if let (Some(index), Some(dir)) = (&mut self.index, &self.config.search_index)
-            && (result.is_err() || paths.is_none_or(|paths| !index.invalidate(dir, paths)))
+            && (result.is_err() || !index.invalidate(dir, &paths.current))
         {
             self.index = None;
         }
         // A failed checkout may have modified the worktree too. Only evict
         // reusable names. Active scans still own their original enumeration.
         #[cfg(target_os = "linux")]
-        if let Some(paths) = changed.as_deref() {
+        if notify {
             self.directories.invalidate(&paths.current);
         } else {
             self.directories = DirectoryCache::default();
         }
-        let integration = result?;
-        if integration.conflicts > 0 {
-            self.progress.pending_conflicts += integration.conflicts;
-            self.progress.last_conflict = Some(integration.head);
+        result?;
+        if plan.conflicts > 0 {
+            self.progress.pending_conflicts += plan.conflicts;
+            self.progress.last_conflict = Some(plan.head);
         }
         self.history
-            .refresh(&self.repo, changed.map(|paths| &mut paths.days))?;
+            .refresh(&self.repo, notify.then_some(&mut paths.days))?;
         self.update_submodules()?;
-        Ok(integration.push)
+        Ok(plan.push)
     }
 
     fn view<'a>(&self, path: &'a Path) -> io::Result<View<'a>> {

@@ -423,7 +423,8 @@ fn apply(
     }
     let invalidate = fs.invalidate.clone();
     let mut paths = crate::fs::CheckoutChanges::default();
-    let result = fs.checkout(upstream.tip(), invalidate.as_ref().map(|_| &mut paths));
+    let plan = fs.prepare_checkout(upstream.tip(), &mut paths, invalidate.is_some())?;
+    let result = fs.install_checkout(plan, &mut paths, invalidate.is_some());
     if let Some(notify) = invalidate
         && !paths.is_empty()
     {
