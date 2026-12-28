@@ -136,6 +136,8 @@ pub struct Filesystem {
     pub last_change: Instant,
     pub last_access: Instant,
     pub last_reader_close: Option<Instant>,
+    #[cfg(target_os = "macos")]
+    pub checkout_lookups: Option<std::collections::HashSet<PathBuf>>,
 }
 
 impl Filesystem {
@@ -186,6 +188,8 @@ impl Filesystem {
             last_change: Instant::now(),
             last_access: Instant::now(),
             last_reader_close: None,
+            #[cfg(target_os = "macos")]
+            checkout_lookups: None,
         };
         state.update_submodules()?;
         Ok(state)
@@ -525,6 +529,9 @@ impl Filesystem {
                 let mut s = lstat(&full)?;
                 #[cfg(target_os = "macos")]
                 {
+                    if let Some(paths) = &mut self.checkout_lookups {
+                        paths.insert(p.to_owned());
+                    }
                     s.st_ino = self.lfs.item_inode(s.st_ino);
                 }
                 if self.config.lfs.enabled

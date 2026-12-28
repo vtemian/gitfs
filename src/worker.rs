@@ -424,6 +424,30 @@ fn apply(
     let invalidate = fs.invalidate.clone();
     let mut paths = crate::fs::CheckoutChanges::default();
     let plan = fs.prepare_checkout(upstream.tip(), &mut paths, invalidate.is_some())?;
+    // Retire cached lengths while the corresponding files are still on
+    // disk. FSKit can reenter during revoke, including to look up another
+    // copy of the old item. Only install under the lock after a clean pass.
+    #[cfg(target_os = "macos")]
+    if let Some(notify) = invalidate.as_ref()
+        && !plan.retiring.is_empty()
+    {
+        fs.checkout_lookups = Some(Default::default());
+        drop(fs);
+        let retired = notify(crate::fs::CheckoutChanges {
+            current: plan.retiring.clone(),
+            ..Default::default()
+        });
+        fs = lock(state)?;
+        let lookups = fs.checkout_lookups.take().expect("single sync worker");
+        retired?;
+        if fs.busy() || !fs.batch.is_empty() {
+            return Ok(Apply::Busy);
+        }
+        if !lookups.is_disjoint(&plan.retiring) {
+            // Yield to the scheduler so close, sync and stop can proceed.
+            return Ok(Apply::Deferred(Instant::now() + Duration::from_millis(1)));
+        }
+    }
     let result = fs.install_checkout(plan, &mut paths, invalidate.is_some());
     if let Some(notify) = invalidate
         && !paths.is_empty()
@@ -463,6 +487,95 @@ fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn fskit_rechecks_writes_before_replacing_a_cached_file() {
+        use std::path::Path;
+
+        for close in [false, true] {
+            let f = crate::tests::fixture("");
+            let remote = Repository::open(&f.fs.config.remote).unwrap();
+            crate::tests::upstream(&remote, &[("file", Some(b"longer replacement"))]);
+            let tip = Fetched::Origin(crate::repository::fetch(&f.fs.repo, &f.fs.config).unwrap());
+            let network = Repository::open(&f.fs.root).unwrap();
+            let state = Arc::new(Mutex::new(f.fs));
+            let weak = Arc::downgrade(&state);
+            let path = Path::new("/current/file");
+            let old = lock(&state).unwrap().stat(path).unwrap().st_ino;
+            lock(&state).unwrap().invalidate = Some(Arc::new(move |changes| {
+                assert!(changes.current.contains(Path::new("file")));
+                let state = weak.upgrade().unwrap();
+                let mut fs = state.try_lock().expect("unlocked during FSKit callback");
+                assert_eq!(fs.stat(path).unwrap().st_ino, old);
+                let writer = fs.open(path, libc::O_RDWR, None).unwrap();
+                if close {
+                    fs.write(writer, b"my draft", 0).unwrap();
+                    fs.release(writer).unwrap();
+                }
+                Ok(true)
+            }));
+            assert!(matches!(
+                apply(&state, &network, tip, None).unwrap(),
+                Apply::Busy
+            ));
+            let fs = lock(&state).unwrap();
+            assert_eq!(fs.busy(), !close);
+            assert_eq!(!fs.batch.is_empty(), close);
+            let expected = if close { b"my draft" } else { b"original" };
+            assert_eq!(std::fs::read(fs.root.join("file")).unwrap(), expected);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn fskit_retires_recached_items_but_unrelated_activity_does_not_block_sync() {
+        use std::path::Path;
+
+        let f = crate::tests::fixture("current_path=live");
+        let remote = Repository::open(&f.fs.config.remote).unwrap();
+        crate::tests::upstream(
+            &remote,
+            &[
+                ("file", Some(b"longer replacement")),
+                ("added", Some(b"new")),
+            ],
+        );
+        let tip = Fetched::Origin(crate::repository::fetch(&f.fs.repo, &f.fs.config).unwrap());
+        let network = Repository::open(&f.fs.root).unwrap();
+        let state = Arc::new(Mutex::new(f.fs));
+        let weak = Arc::downgrade(&state);
+        let observations = Arc::new(Mutex::new(Vec::new()));
+        let events = observations.clone();
+        lock(&state).unwrap().invalidate = Some(Arc::new(move |changes| {
+            let state = weak.upgrade().unwrap();
+            let mut sizes = events.lock().unwrap();
+            let mut fs = state.try_lock().expect("unlocked during FSKit callback");
+            sizes.push(std::fs::metadata(fs.root.join("file")).unwrap().len());
+            fs.stat(Path::new("/live/remove")).unwrap();
+            if sizes.len() <= 2 {
+                assert_eq!(changes.current.len(), 1);
+                assert!(changes.current.contains(Path::new("file")));
+                if sizes.len() == 1 {
+                    fs.stat(Path::new("/live/file")).unwrap();
+                }
+            } else {
+                assert!(changes.current.contains(Path::new("")));
+                assert!(changes.current.contains(Path::new("added")));
+                assert!(!changes.days.is_empty());
+            }
+            Ok(true)
+        }));
+        assert!(matches!(
+            apply(&state, &network, tip, None).unwrap(),
+            Apply::Deferred(_)
+        ));
+        assert!(matches!(
+            apply(&state, &network, tip, None).unwrap(),
+            Apply::Done
+        ));
+        assert_eq!(*observations.lock().unwrap(), [8, 8, 18]);
+    }
 
     #[test]
     fn only_a_background_checkout_waits_for_an_open_reader() {

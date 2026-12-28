@@ -570,6 +570,8 @@ fn merge_tree(
 
 pub struct Integration {
     previous: Oid,
+    #[cfg(target_os = "macos")]
+    pub retiring: HashSet<PathBuf>,
     pub push: bool,
     pub head: Oid,
     pub conflicts: usize,
@@ -619,6 +621,8 @@ pub fn prepare_integration(
     if behind == 0 {
         return Ok(Integration {
             previous: local.id(),
+            #[cfg(target_os = "macos")]
+            retiring: HashSet::new(),
             push: ahead > 0,
             head: local.id(),
             conflicts: 0,
@@ -637,12 +641,22 @@ pub fn prepare_integration(
             count,
         )
     };
+    #[cfg(target_os = "macos")]
+    let mut retiring = HashSet::new();
     // Compare the actual checkout target (including our merge resolution)
     // before touching disk. Even a failed checkout can modify some paths.
     if let Some(paths) = changed {
         let next = repo.find_commit(target)?;
         let diff = repo.diff_tree_to_tree(Some(&local.tree()?), Some(&next.tree()?), None)?;
         for delta in diff.deltas() {
+            // Only old entries can have a stale file ID. New names and
+            // parent directories still need notification after checkout.
+            #[cfg(target_os = "macos")]
+            if delta.old_file().exists()
+                && let Some(path) = delta.old_file().path()
+            {
+                retiring.insert(path.to_owned());
+            }
             for path in [delta.old_file().path(), delta.new_file().path()]
                 .into_iter()
                 .flatten()
@@ -657,6 +671,8 @@ pub fn prepare_integration(
     }
     Ok(Integration {
         previous: local.id(),
+        #[cfg(target_os = "macos")]
+        retiring,
         push: ahead > 0,
         head: target,
         conflicts,
