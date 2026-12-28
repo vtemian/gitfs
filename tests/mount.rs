@@ -51,6 +51,12 @@ impl Mounted {
         }
     }
 
+    // FUSE can deliver RELEASE after close(2) returns. Wait for the worker
+    // to observe the close before testing an explicit sync after a write.
+    fn wait_for_close(&mut self, project: &Project) {
+        self.until(|| control(project, &["status"], true).contains("Open writers: 0"));
+    }
+
     fn unmount(&self) -> std::io::Result<()> {
         #[cfg(target_os = "linux")]
         let mut command = Command::new("fusermount3");
@@ -373,6 +379,7 @@ fn writable_metadata_tracks_local_mutations_without_waiting_for_expiry() {
     fs::create_dir(&dst).unwrap();
     assert!(dst.is_dir());
     fs::write(dst.join("child"), "saved").unwrap();
+    m.wait_for_close(&project);
     control(&project, &["sync", "--wait"], true);
     assert_eq!(
         git(&project.remote, &["show", "main:target/child"]),
@@ -424,9 +431,7 @@ fn local_commit_refreshes_cached_history_day_before_sync_returns() {
     // Git timestamps have one-second precision. Cross a tick before the edit.
     m.until(|| chrono::Local::now().timestamp() > initial);
     fs::write(m.mount.join("current/seed"), "local").unwrap();
-    // FUSE can deliver RELEASE after close(2) returns. Wait for the worker
-    // to see the close before checking the cached day and requesting sync.
-    m.until(|| control(&project, &["status"], true).contains("Open writers: 0"));
+    m.wait_for_close(&project);
     assert_eq!(held.metadata().unwrap().mtime(), initial);
     control(&project, &["sync", "--wait"], true);
     let timestamp = git(&project.remote, &["log", "-1", "--format=%ct", "main"])
@@ -906,7 +911,7 @@ fn mounted_lfs_retries_a_disconnected_batch_endpoint() {
     git(checkout, &["config", "lfs.transfer.maxretries", "1"]);
     assert_eq!(fs::read(&path).unwrap(), b"from peer");
     fs::write(&path, b"from mount").unwrap();
-    m.until(|| control(&project, &["status"], true).contains("Open writers: 0"));
+    m.wait_for_close(&project);
     control(&project, &["sync", "--wait"], true);
     let status = control(&project, &["status"], true);
     assert!(status.contains("confirmed via fallback HTTPS"), "{status}");
@@ -1020,7 +1025,7 @@ fn status_observes_fetch_during_writes_and_sync_waits_for_push() {
     assert_eq!(fs::read(&seed).unwrap(), b"before");
     assert_eq!(git(&project.remote, &["rev-parse", "main"]), incoming);
     drop(file);
-    m.until(|| control(&project, &["status"], true).contains("Open writers: 0"));
+    m.wait_for_close(&project);
     assert_eq!(
         control(&project, &["sync", "--wait"], true).trim(),
         "synchronized"
@@ -1090,7 +1095,7 @@ fn explicit_sync_reports_failure_and_can_retry_offline_commit() {
     let backup = project.remote.with_extension("offline");
     fs::rename(&project.remote, &backup).unwrap();
     fs::write(&seed, b"saved offline").unwrap();
-    m.until(|| control(&project, &["status"], true).contains("Open writers: 0"));
+    m.wait_for_close(&project);
     let error = control(&project, &["sync", "--wait"], false);
     assert!(
         error.contains("fetch failed") && error.contains("retry in"),
@@ -1151,6 +1156,7 @@ fn shallow_mount_pushes_and_remounts_after_upstream_advances() {
     fs::write(current.join("local"), "saved").unwrap();
     fs::write(project.peer.join("seed"), "three").unwrap();
     project.publish("third");
+    m.wait_for_close(&project);
     control(&project, &["sync", "--wait"], true);
     assert_eq!(git(&project.remote, &["show", "main:local"]), "saved");
     assert_eq!(fs::read(current.join("seed")).unwrap(), b"three");
@@ -1309,6 +1315,7 @@ fn check_writable_search(options: &str) {
     assert!(search("replacement").is_empty());
     assert!(search("before").is_empty());
     assert_eq!(search("decision"), ["seed"]);
+    m.wait_for_close(&project);
     control(&project, &["sync", "--wait"], true);
     assert_eq!(search("decision"), ["seed"]);
     fs::remove_file(seed).unwrap();
@@ -1560,7 +1567,7 @@ fn mounted_fallback_reports_delivery_and_returns_to_origin() {
     );
     for (file, via) in [("first", "fallback HTTPS"), ("second", "origin")] {
         fs::write(current.join(file), file).unwrap();
-        m.until(|| control(&project, &["status"], true).contains("Open writers: 0"));
+        m.wait_for_close(&project);
         control(&project, &["sync", "--wait"], true);
         let status = control(&project, &["status"], true);
         let head = git(&project.remote, &["rev-parse", "main"]);
