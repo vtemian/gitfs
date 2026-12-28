@@ -40,14 +40,21 @@ The initial clone needs the primary URL. Each sync starts there too. If the conn
 
 ## Two writers
 
-To reproduce a conflict, finish the [local example](mounts.md#local-example) with the mount still running. Keep a file open for writing on descriptor 3 while the other clone changes the same line.
+The development build merges independent changes even when two writers disagree on another part of the same text file. To try it, finish the [local example](mounts.md#local-example) with the mount still running. Give both writers the same starting file.
+
+```sh
+printf 'Owner pending\n\n## Tests\nPending\n' > "$work/mount/current/hello.txt"
+git -C "$work/remote.git" show main:hello.txt
+```
+
+Repeat the second command until the remote shows `Owner pending`. Update the other clone, then keep descriptor 3 open while the clone changes the same first line and records a test result in a separate section.
 
 ```sh
 git -C "$work/peer" pull --ff-only origin main
 exec 3>"$work/mount/current/hello.txt"
-printf 'Local edit\n' >&3
-printf 'Remote edit\n' > "$work/peer/hello.txt"
-git -C "$work/peer" commit -am 'Change the greeting'
+printf 'Owner Alice\n\n## Tests\nPending\n' >&3
+printf 'Owner Bob\n\n## Tests\nPassed\n' > "$work/peer/hello.txt"
+git -C "$work/peer" commit -am 'Set owner and record test result'
 git -C "$work/peer" push origin main
 ```
 
@@ -57,7 +64,9 @@ Close the writer so GitFS can commit the local edit and merge the two versions.
 exec 3>&-
 ```
 
-Repeat the following check until the latest remote commit has two parent IDs.
+If you use the GitFS CLI, its first successful `sync --wait` after this conflict prints `Conflicts resolved: 1` and the merge ID. It exits successfully because the push succeeded. The count covers conflicting files across merges since the last notice on this mount, including background merges. Subsequent waits stay quiet about those conflicts. The `status` subcommand keeps the last conflicting merge ID until unmount.
+
+Repeat this check until the latest remote commit has two parent IDs.
 
 ```sh
 git -C "$work/remote.git" log -1 --format=%P main
@@ -71,7 +80,9 @@ git -C "$work/remote.git" show main^1:hello.txt
 git -C "$work/remote.git" show main^2:hello.txt
 ```
 
-The merge and its first parent contain `Local edit`. The second parent still contains `Remote edit`. When Git cannot merge cleanly, **the entire local file wins**, including a local deletion. You can [retrieve the other version](filesystem.md#restore-a-deleted-file) through its commit ID.
+The merged note contains `Owner Alice` and `Passed`. Its first parent shows Alice with tests pending. Its second parent shows Bob with tests passed. You can [retrieve either version](filesystem.md#restore-a-deleted-file) through its commit ID. Versions through 3.1.0 keep the whole local file in this conflict, leaving the tests pending.
+
+This requires two divergent commits. If you read a file, receive a newer version and then overwrite it from the old copy, Git can see that as one ordinary edit. Reopen shared notes before saving and check `history/` if a line disappears.
 
 ## When the remote is unavailable
 
