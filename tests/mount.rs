@@ -1043,6 +1043,36 @@ fn status_observes_fetch_during_writes_and_sync_waits_for_push() {
 
 #[test]
 #[ignore = "requires permission to mount GitFS"]
+fn sync_reports_a_background_conflict_once_and_status_keeps_the_merge_id() {
+    let project = seeded_project();
+    let mut m = Mounted::start_with_options(&project, &["-o", "merge_timeout=0.1"]);
+    let file = m.mount.join("current/seed");
+    m.until(|| file.is_file());
+    let mut writer = fs::File::create(&file).unwrap();
+    std::io::Write::write_all(&mut writer, b"local").unwrap();
+    fs::write(project.peer.join("seed"), b"peer").unwrap();
+    project.publish("change the same line");
+    drop(writer);
+    m.until(|| git(&project.remote, &["show", "main:seed"]) == "local");
+    let head = git(&project.remote, &["rev-parse", "main"]);
+    let marker = format!("Last conflicting merge: {head}");
+    assert!(control(&project, &["status"], true).contains(&marker));
+    let message = control(&project, &["sync", "--wait"], true);
+    assert_eq!(
+        message.trim(),
+        format!("synchronized\nConflicts resolved: 1\n{marker}")
+    );
+    assert_eq!(
+        control(&project, &["sync", "--wait"], true).trim(),
+        "synchronized"
+    );
+    assert!(control(&project, &["status"], true).contains(&marker));
+    assert_eq!(git(&project.remote, &["show", "main^2:seed"]), "peer");
+    m.finish();
+}
+
+#[test]
+#[ignore = "requires permission to mount GitFS"]
 fn explicit_sync_reports_failure_and_can_retry_offline_commit() {
     let project = seeded_project();
     let mut m = Mounted::start_with_options(

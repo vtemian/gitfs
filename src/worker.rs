@@ -57,6 +57,8 @@ pub struct Progress {
     pub network: &'static str,
     pub retry: Option<Instant>,
     pub last_push: Option<(Oid, &'static str)>,
+    pub last_conflict: Option<Oid>,
+    pub pending_conflicts: usize,
     pub error: Option<Issue>,
 }
 
@@ -66,6 +68,8 @@ impl Default for Progress {
             network: "idle",
             retry: None,
             last_push: None,
+            last_conflict: None,
+            pending_conflicts: 0,
             error: None,
         }
     }
@@ -270,12 +274,24 @@ fn schedule(
                 match apply(state, network, tip) {
                     Ok(true) => {
                         backoff = Backoff::default();
-                        {
+                        let notice = {
                             let mut fs = lock(state)?;
                             fs.progress.error = None;
                             fs.progress.retry = None;
+                            (fs.progress.pending_conflicts, fs.progress.last_conflict)
+                        };
+                        // Keep background and retried merges visible until a
+                        // waiting client actually receives the success reply.
+                        if let (count @ 1.., Some(head)) = notice {
+                            let message = format!(
+                                "OK synchronized\nConflicts resolved: {count}\nLast conflicting merge: {head}"
+                            );
+                            if respond(&mut waiting, &message) {
+                                lock(state)?.progress.pending_conflicts = 0;
+                            }
+                        } else {
+                            respond(&mut waiting, "OK synchronized");
                         }
-                        respond(&mut waiting, "OK synchronized");
                     }
                     Ok(false) => pending = Some(tip),
                     Err(err) if err.is::<crate::fs::InvalidationFailure>() => {
@@ -336,10 +352,12 @@ fn schedule(
     }
 }
 
-fn respond(waiting: &mut Vec<Reply>, message: &str) {
+fn respond(waiting: &mut Vec<Reply>, message: &str) -> bool {
+    let mut sent = false;
     for reply in waiting.drain(..) {
-        reply.send(message);
+        sent |= reply.send(message);
     }
+    sent
 }
 
 fn apply(state: &Shared, network: &Repository, upstream: Fetched) -> Result<bool> {

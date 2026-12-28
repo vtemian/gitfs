@@ -660,6 +660,8 @@ fn conflicting_line_keeps_independent_edits_in_the_same_note() {
     push(&fs.repo, &fs.config).unwrap();
     let head = f.remote.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(head.parent_ids().collect::<Vec<_>>(), [ours, theirs]);
+    assert_eq!(fs.progress.last_conflict, Some(head.id()));
+    assert_eq!(fs.progress.pending_conflicts, 2);
     assert_eq!(content(&f.remote, "memory.md"), merged);
 }
 

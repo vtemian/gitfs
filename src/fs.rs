@@ -279,11 +279,15 @@ impl Filesystem {
         } else {
             self.directories = DirectoryCache::default();
         }
-        let push = result?;
+        let integration = result?;
+        if integration.conflicts > 0 {
+            self.progress.pending_conflicts += integration.conflicts;
+            self.progress.last_conflict = Some(integration.head);
+        }
         self.history
             .refresh(&self.repo, changed.map(|paths| &mut paths.days))?;
         self.update_submodules()?;
-        Ok(push)
+        Ok(integration.push)
     }
 
     fn view<'a>(&self, path: &'a Path) -> io::Result<View<'a>> {

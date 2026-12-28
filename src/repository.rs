@@ -467,15 +467,16 @@ fn merge_tree(
     repo: &Repository,
     local: &git2::Commit<'_>,
     remote: &git2::Commit<'_>,
-) -> Result<Oid> {
+) -> Result<(Oid, usize)> {
     let mut options = MergeOptions::new();
     options.find_renames(false);
     let mut index = repo.merge_commits(local, remote, Some(&options))?;
     let conflicts = index.conflicts()?.collect::<Result<Vec<_>, _>>()?;
-    if !conflicts.is_empty() {
+    let count = conflicts.len();
+    if count > 0 {
         log::warn!(
             "Resolving {} conflicts in favor of local edits (local {}, upstream {})",
-            conflicts.len(),
+            count,
             local.id(),
             remote.id()
         );
@@ -529,7 +530,13 @@ fn merge_tree(
         }
     }
     ensure!(!index.has_conflicts(), "unresolved merge conflicts");
-    Ok(index.write_tree_to(repo)?)
+    Ok((index.write_tree_to(repo)?, count))
+}
+
+pub struct Integration {
+    pub push: bool,
+    pub head: Oid,
+    pub conflicts: usize,
 }
 
 /// Fast-forward or create a two-parent commit. Never force-push over a race.
@@ -538,37 +545,46 @@ pub fn integrate(
     cfg: &Config,
     upstream: Oid,
     changed: Option<&mut HashSet<PathBuf>>,
-) -> Result<bool> {
+) -> Result<Integration> {
     let mut head = repo.head()?;
     ensure!(
         head.shorthand() == Some(&cfg.branch),
         "checkout changed branches"
     );
     let local = head.peel_to_commit()?;
-    if upstream == local.id() {
-        return Ok(false);
-    }
-    let (ahead, behind) = repo.graph_ahead_behind(local.id(), upstream)?;
+    let (ahead, behind) = if local.id() == upstream {
+        (0, 0)
+    } else {
+        repo.graph_ahead_behind(local.id(), upstream)?
+    };
     log::debug!(
         "Syncing {} with {upstream}: {ahead} ahead, {behind} behind",
         local.id()
     );
     if behind == 0 {
-        return Ok(ahead > 0);
+        return Ok(Integration {
+            push: ahead > 0,
+            head: local.id(),
+            conflicts: 0,
+        });
     }
     let remote = repo.find_commit(upstream)?;
-    let target = if ahead == 0 {
-        upstream
+    let (target, conflicts) = if ahead == 0 {
+        (upstream, 0)
     } else {
         repo.merge_base(local.id(), upstream)
             .context(Issue::Failure(
                 "integration",
                 "no common ancestor, check for rewritten history or use a deeper clone",
             ))?;
-        let tree = repo.find_tree(merge_tree(repo, &local, &remote)?)?;
+        let (tree, count) = merge_tree(repo, &local, &remote)?;
+        let tree = repo.find_tree(tree)?;
         let sig = Signature::now(&cfg.name, &cfg.email)?;
         let msg = format!("Merge origin/{} into {}", cfg.branch, cfg.branch);
-        repo.commit(None, &sig, &sig, &msg, &tree, &[&local, &remote])?
+        (
+            repo.commit(None, &sig, &sig, &msg, &tree, &[&local, &remote])?,
+            count,
+        )
     };
     let next = repo.find_commit(target)?;
     // Compare the actual checkout target (including our merge resolution)
@@ -591,7 +607,11 @@ pub fn integrate(
     repo.checkout_tree(next.as_object(), Some(CheckoutBuilder::new().safe()))?;
     head.set_target(target, "gitfs sync")?;
     log::info!("Updated checkout to {target}");
-    Ok(ahead > 0)
+    Ok(Integration {
+        push: ahead > 0,
+        head: target,
+        conflicts,
+    })
 }
 
 #[cfg(test)]
