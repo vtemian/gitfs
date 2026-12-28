@@ -86,7 +86,9 @@ class TestScoring(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("TEST_GITFS"), "needs a GitFS executable and a mount")
     def test_gitfs_reports_same_line_conflict(self):
-        checks, _ = play(self, "overlap", "gitfs-sync")
+        # Both endpoints refresh explicitly. A background fetch between
+        # the writes would turn this conflict into a sequential overwrite.
+        checks, _ = play(self, "overlap", "gitfs-sync", fetch=60)
         for name in ("completed", "writer-told-of-conflict", "losing-value-recoverable",
                      "one-value-won-cleanly"):
             self.assertEqual(checks["same-line", name], 1, name)
