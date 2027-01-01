@@ -116,6 +116,24 @@ final class Items {
         return (node, stat)
     }
 
+    // A copy can create a file with mode 0444. Only the descriptor returned
+    // by O_CREAT can write the contents without changing those permissions.
+    func createWithHandle(_ path: Data, mode: UInt32, in parent: Node) throws -> Node {
+        let id: UInt64 = try channel.call("create", ["path": path, "mode": mode, "keep_open": true])
+        do {
+            let stat: Metadata = try channel.call("stat", ["path": path, "handle": id])
+            let (node, _) = try lookup(path, in: parent)
+            guard node.inode == stat.inode, node.handle == nil else { throw POSIXError(.ESTALE) }
+            node.handle = id
+            node.writing = true
+            opened[id] = node
+            return node
+        } catch {
+            try? channel.perform("close", ["handle": id])
+            throw error
+        }
+    }
+
     func forget(_ path: Data) {
         active.removeValue(forKey: path)?.detached = true
         identifiers.removeValue(forKey: path)

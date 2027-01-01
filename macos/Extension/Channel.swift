@@ -4,6 +4,7 @@ private struct Session: Decodable {
     let port: UInt16
     let key: Data
     let notifications: Data?
+    let createHandle: Bool?
 }
 
 private struct Response<T: Decodable>: Decodable {
@@ -14,6 +15,7 @@ private struct Response<T: Decodable>: Decodable {
 // The mount resource contains a single-use loopback endpoint. No Git URL,
 // credentials, or session key appear in the system mount table.
 final class Channel {
+    let supportsCreateHandle: Bool
     private let socket: FileHandle
     private let notifications: FileHandle?
     private let lock = NSLock()
@@ -22,6 +24,7 @@ final class Channel {
     init(directory: URL, watch: Bool = false) throws {
         let session = try JSONDecoder().decode(
             Session.self, from: Data(contentsOf: directory.appendingPathComponent("session")))
+        supportsCreateHandle = session.createHandle == true
         notifications = try watch ? session.notifications.map { try Self.connect(session.port, $0) } : nil
         socket = try Self.connect(session.port, session.key)
     }

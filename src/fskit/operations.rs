@@ -62,6 +62,8 @@ pub(super) enum Request {
     Create {
         path: Bytes,
         mode: u32,
+        #[serde(default)]
+        keep_open: bool,
     },
     Mkdir {
         path: Bytes,
@@ -198,8 +200,15 @@ impl Request {
                 offset,
                 data,
             } => return Ok(json!(fs.write(*handle, &data.0, *offset)?)),
-            Create { path, mode } => {
+            Create {
+                path,
+                mode,
+                keep_open,
+            } => {
                 let id = fs.open(path.path(), libc::O_RDWR, Some(*mode))?;
+                if *keep_open {
+                    return Ok(json!(id));
+                }
                 fs.release(id)?;
             }
             Mkdir { path, mode } => fs.mkdir(path.path(), *mode)?,

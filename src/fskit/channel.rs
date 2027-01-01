@@ -51,6 +51,7 @@ impl Endpoint {
         let session = json!({
             "port": listener.local_addr()?.port(), "key": STANDARD.encode(key),
             "notifications": STANDARD.encode(notification_key),
+            "createHandle": true,
         });
         file.write_all(session.to_string().as_bytes())?;
         Ok(Self {

@@ -236,18 +236,41 @@ struct ClientTest {
         let oldData: Data = try channel.call("read", ["handle": old, "offset": 0, "length": 1024])
         try channel.perform("close", ["handle": old])
         precondition(oldData == content)
+        // cp creates the missing destination with the read-only snapshot mode.
+        let snapshot: Metadata = try channel.call("stat", ["path": oldPath])
+        let copyAttrs = FSItem.SetAttributesRequest()
+        copyAttrs.mode = snapshot.mode & 0o777
+        precondition(copyAttrs.mode & 0o200 == 0)
         let (restored, _) = try await volume.createItem(
-            named: FSFileName(string: "file"), type: .file, inDirectory: dir, attributes: attrs)
+            named: FSFileName(string: "file"), type: .file, inDirectory: dir, attributes: copyAttrs)
+        // Creation may remove permissions under the daemon's umask.
+        let created = try await volume.attributes(FSItem.GetAttributesRequest(), of: restored)
+        precondition(created.mode & ~copyAttrs.mode == 0)
         try await volume.openItem(restored, modes: [.write])
         let copied = try await volume.write(contents: oldData, to: restored, at: 0)
         precondition(copied == content.count)
+        let infoAfterCopy = try await volume.attributes(FSItem.GetAttributesRequest(), of: restored)
+        precondition(infoAfterCopy.mode == created.mode)
+        // Closing the creator must also retire its write access.
+        try await volume.closeItem(restored, modes: [])
+        let writer = try restored.node()
+        precondition(writer.handle == nil)
+        if geteuid() != 0 {
+            do {
+                try await volume.openItem(restored, modes: [.write])
+                throw POSIXError(.EIO)
+            } catch POSIXError.EACCES {}
+        }
+        let writable = FSItem.SetAttributesRequest()
+        writable.mode = copyAttrs.mode | 0o200
+        _ = try await volume.setAttributes(writable, on: restored)
+        try await volume.openItem(restored, modes: [.write])
         let (scratch, _) = try await volume.createItem(
             named: name, type: .file, inDirectory: dir, attributes: attrs)
         try await volume.openItem(scratch, modes: [.write])
         try await volume.removeItem(scratch, named: name, fromDirectory: dir)
         // End the mount with two live writers. FSKit can send the final
         // reclaim after unmount, before deactivation and resource unload.
-        let writer = try restored.node()
         let unlinked = try scratch.node()
         precondition(writer.handle != nil && unlinked.handle != nil && unlinked.detached)
         await volume.unmount()
