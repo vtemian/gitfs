@@ -106,6 +106,11 @@ final class GitVolume: FSVolume, FSVolume.Operations, FSVolume.OpenCloseOperatio
                 throw POSIXError(.EPERM)
             }
             let mode = attributes.isValid(.mode) ? attributes.mode : (type == .file ? 0o644 : 0o755)
+            if type == .file && mode & 0o600 != 0o600 && channel.supportsCreateHandle {
+                let node = try items.createWithHandle(path, mode: mode, in: parent)
+                attributes.consumedAttributes.insert(.mode)
+                return (node, name)
+            }
             try channel.perform(type == .file ? "create" : "mkdir", ["path": path, "mode": mode])
             if attributes.isValid(.mode) { attributes.consumedAttributes.insert(.mode) }
             return (try items.lookup(path, in: parent).0, name)
