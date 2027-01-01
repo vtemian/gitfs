@@ -185,11 +185,14 @@ struct ClientTest {
         precondition(copyAttrs.mode & 0o200 == 0)
         let (restored, _) = try await volume.createItem(
             named: FSFileName(string: "file"), type: .file, inDirectory: dir, attributes: copyAttrs)
+        // Creation may remove permissions under the daemon's umask.
+        let created = try await volume.attributes(FSItem.GetAttributesRequest(), of: restored)
+        precondition(created.mode & ~copyAttrs.mode == 0)
         try await volume.openItem(restored, modes: [.write])
         let copied = try await volume.write(contents: oldData, to: restored, at: 0)
         precondition(copied == content.count)
         let infoAfterCopy = try await volume.attributes(FSItem.GetAttributesRequest(), of: restored)
-        precondition(infoAfterCopy.mode == copyAttrs.mode)
+        precondition(infoAfterCopy.mode == created.mode)
         // Closing the creator must also retire its write access.
         try await volume.closeItem(restored, modes: [])
         let writer = try restored.node()
