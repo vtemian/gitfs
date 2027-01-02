@@ -12,7 +12,7 @@ GitFS hides the checkout’s `.git/` directory and the `.keep` files it uses to 
 
 ## Several branches side by side
 
-By default a mount shows one branch. Build from `main` to mount several. The 3.0.0 release binaries lack this option. To work on several branches at once, list them in `branches`, separated by colons. Each branch gets its own directory at the top of the mount, with its own `current/` and `history/`.
+By default a mount shows one branch. To work on several branches at once, build from `main` and list the branch names in `branches`, separated by colons. Each branch gets its own directory at the top of the mount. The default layout puts `current/` and `history/` inside each directory.
 
 ```sh
 mount -t fuse.gitfs -o allow_root=false,branches=main:feature/login \
@@ -25,10 +25,11 @@ You should see `feature%2Flogin` and `main`. A slash in a branch name appears as
 - Editing `mount/main/current/app.py` leaves `mount/feature%2Flogin/current/app.py` untouched. GitFS commits and pushes each edit only to the branch whose directory contains it.
 - Each branch fetches, merges and retries on its own schedule. A failed push on one branch does not hold back the others. [Check each remote branch](synchronization.md#check-a-push) separately.
 - The branches share one Git object store and one Git LFS store. The first branch uses the checkout itself and each later branch is a linked worktree of it, so only the working files exist once per branch.
-- The top of the mount and the branch directories are read-only. A file cannot be renamed or hard-linked from one branch to another. Copy it instead.
-- `current_path`, `history_path` and `search_index` apply inside every branch directory.
+- You cannot rename or remove the branch directories or create files at the top of the mount. To move a file across branches, copy it. Renames and hard links across branches fail.
+- `current_path`, `history_path` and `search_index` apply inside every branch directory. With `current_path=/`, working files appear directly under the branch name. On writable mounts, you can create files there alongside `history/`.
+- A sync request covers every selected branch. A waiting client reports conflicts by branch. If the client times out after 120 seconds, the workers continue syncing. Check the status of each branch before retrying.
 
-The branches must already exist on the remote. `branches` replaces `branch`, needs a full clone (`depth=0`, the default) and accepts at most 16 names. A [persistent checkout](mounts.md#shallow-clones-and-persistent-checkouts) belongs to one selection of branches.
+The branches must already exist on the remote. Choose up to 16 names and omit `branch`. The mount needs a full clone, so omit `depth` or set `depth=0`. Keep the same first branch when reusing a [persistent checkout](mounts.md#shallow-clones-and-persistent-checkouts). GitFS checks for unpublished work even on branches you omit.
 
 ## Snapshots
 

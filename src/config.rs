@@ -625,6 +625,7 @@ mod tests {
         assert_eq!(c.branches, ["demo", "feature/login"]);
         assert_eq!(c.branch, "demo");
         assert_eq!(config("branches=main").unwrap().branches, ["main"]);
+        assert!(config("branches=main:demo,depth=0").is_ok());
         for options in [
             "branches=",
             "branches=main:",

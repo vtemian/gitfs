@@ -751,6 +751,7 @@ mod tests {
         let mut m = mount("current_path=/");
         let fs = &mut m.fs;
         assert_eq!(fs.list("/main".as_ref()).unwrap(), ["file", "history"]);
+        fs.access("/main".as_ref(), libc::W_OK).unwrap();
         assert_eq!(read(fs, "/feature%2Flogin/form"), b"fields");
         write(fs, "/feature%2Flogin/note", b"draft");
         assert_eq!(code(fs.stat("/main/note".as_ref())), Some(libc::ENOENT));
