@@ -1225,10 +1225,17 @@ impl Filesystem {
         }
         let (p, full) = self.writable(path)?;
         let mode = mode & 0o7777;
-        if !matches!(mode, 0o644 | 0o755) {
+        let metadata = full.symlink_metadata()?;
+        // A snapshot copy can finish with fchmod(0444), or 0400 under
+        // umask 077. Keep the owner able to read files for staging, and
+        // never grant shared write access or special permission bits.
+        if metadata.is_file() {
+            if mode & 0o400 == 0 || mode & !0o755 != 0 {
+                return Err(errno(libc::EINVAL));
+            }
+        } else if !matches!(mode, 0o644 | 0o755) {
             return Err(errno(libc::EINVAL));
         }
-        let metadata = full.symlink_metadata()?;
         if metadata.is_symlink() {
             return Err(errno(libc::ELOOP));
         }

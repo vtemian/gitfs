@@ -249,7 +249,10 @@ struct ClientTest {
         try await volume.openItem(restored, modes: [.write])
         let copied = try await volume.write(contents: oldData, to: restored, at: 0)
         precondition(copied == content.count)
-        let infoAfterCopy = try await volume.attributes(FSItem.GetAttributesRequest(), of: restored)
+        // cp reapplies the masked snapshot mode while the destination is open.
+        let preserve = FSItem.SetAttributesRequest()
+        preserve.mode = created.mode
+        let infoAfterCopy = try await volume.setAttributes(preserve, on: restored)
         precondition(infoAfterCopy.mode == created.mode)
         // Closing the creator must also retire its write access.
         try await volume.closeItem(restored, modes: [])
@@ -262,7 +265,7 @@ struct ClientTest {
             } catch POSIXError.EACCES {}
         }
         let writable = FSItem.SetAttributesRequest()
-        writable.mode = copyAttrs.mode | 0o200
+        writable.mode = created.mode | 0o200
         _ = try await volume.setAttributes(writable, on: restored)
         try await volume.openItem(restored, modes: [.write])
         let (scratch, _) = try await volume.createItem(

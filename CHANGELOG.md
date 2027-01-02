@@ -7,12 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 3.1.0 - 2027-01-02
+
+- Restore deleted files from `history/` with `cp` on macOS. GitFS now writes the full contents and accepts the final read-only mode, including under `umask 077`. Use `chmod u+w` to edit the restored copy.
 - Set [`branches`](docs/filesystem.md#several-branches-side-by-side) to mount several branches as sibling directories that share one Git object store. Each branch commits, fetches and pushes on its own. The single-branch layout stays the default.
 - Preserve independent edits when another passage in the same text file conflicts. [Check both parents](docs/synchronization.md#two-writers) using the merge ID reported by `gitfs sync --wait` and `gitfs status`.
 - On macOS 27 and later with FSKit cache notifications, retire old file identities before checkout. GitFS reschedules the update if the file is looked up again during invalidation. It still rejects stale handles before opening or truncating a replacement file.
-
-## 3.1.0 - 2026-12-24
-
 - Show [startup progress](docs/arguments.md#startup-progress) on stderr when you mount from a terminal. GitFS reports fetching, checkout, history indexing and the moment the mount accepts requests. Scripted mounts stay quiet. Set `progress=true` or `progress=false` to override.
 - Set [`fallback_url`](docs/synchronization.md#use-a-fallback-url) to retry sync over another transport when a connection fails. GitFS checks the remote tip before retrying an interrupted push.
 
