@@ -1742,7 +1742,14 @@ fn mounted_branches_are_independent_sibling_directories() {
     assert_eq!(fs::read(login.join("seed")).unwrap(), b"edited");
     let history = m.mount.join("feature%2Flogin/history");
     assert!(history.read_dir().unwrap().next().is_some());
-    m.until(|| !control(&project, &["status"], true).contains("Open writers: 1"));
+    m.until(|| {
+        control(&project, &["status"], true)
+            .lines()
+            .filter(|line| *line == "Open writers: 0")
+            .count()
+            == 2
+    });
+    assert_eq!(control(&project, &["sync"], true).trim(), "sync requested");
     control(&project, &["sync", "--wait"], true);
     let status = control(&project, &["status"], true);
     assert!(

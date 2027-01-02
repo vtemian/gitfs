@@ -198,11 +198,8 @@ impl Server {
                                         reply.send("ERR sync worker stopped");
                                     }
                                 }
-                            } else if events
-                                .iter()
-                                .all(|(_, tx)| tx.send(Event::Sync(None)).is_ok())
-                            {
-                                let _ = write!(client, "OK sync requested");
+                            } else {
+                                let _ = client.write_all(request_sync(&events).as_bytes());
                             }
                         }
                         _ => {}
@@ -225,6 +222,23 @@ impl Drop for Server {
             let _ = self.thread.take().unwrap().join();
         }
         let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn request_sync(events: &[(Option<String>, Sender<Event>)]) -> String {
+    let mut failures = Vec::new();
+    for (branch, tx) in events {
+        if tx.send(Event::Sync(None)).is_err() {
+            failures.push(match branch {
+                Some(name) => format!("{name}: sync worker stopped"),
+                None => "sync worker stopped".to_owned(),
+            });
+        }
+    }
+    if failures.is_empty() {
+        "OK sync requested".to_owned()
+    } else {
+        format!("ERR {}", failures.join("; "))
     }
 }
 
@@ -404,6 +418,18 @@ mod tests {
         let mut response = String::new();
         peer.read_to_string(&mut response).unwrap();
         response
+    }
+
+    #[test]
+    fn a_stopped_worker_does_not_prevent_later_sync_requests() {
+        let (live, rx) = std::sync::mpsc::channel();
+        let events = [
+            (Some("main".to_owned()), std::sync::mpsc::channel().0),
+            (Some("demo".to_owned()), live),
+        ];
+        assert_eq!(request_sync(&events), "ERR main: sync worker stopped");
+        assert!(matches!(rx.try_recv(), Ok(Event::Sync(None))));
+        assert_eq!(request_sync(&events[1..]), "OK sync requested");
     }
 
     #[test]
