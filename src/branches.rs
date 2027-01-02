@@ -320,7 +320,13 @@ impl Router {
             .ok_or_else(|| errno(libc::EINVAL))
     }
 
-    pub fn open(&self, path: &Path, flags: i32, create: Option<u32>) -> io::Result<u64> {
+    pub fn open(
+        &self,
+        path: &Path,
+        flags: i32,
+        create: Option<u32>,
+        inode: Option<u64>,
+    ) -> io::Result<u64> {
         let writable = flags & libc::O_ACCMODE != libc::O_RDONLY
             || create.is_some()
             || flags & (libc::O_TRUNC | libc::O_CREAT | libc::O_APPEND) != 0;
@@ -332,7 +338,9 @@ impl Router {
         let Some((index, rest)) = route else {
             return Err(errno(if writable { libc::EROFS } else { libc::EISDIR }));
         };
-        let id = self.branch(index)?.open(&rest, flags, create)?;
+        let id = self
+            .branch(index)?
+            .open_checked(&rest, flags, create, inode)?;
         Ok(((index as u64 + 1) << SHIFT) | id)
     }
 
@@ -366,7 +374,13 @@ impl Router {
         self.handle(id, |fs, id| fs.release(id))
     }
 
-    pub fn truncate(&self, path: &Path, size: u64, handle: Option<u64>) -> io::Result<()> {
+    pub fn truncate(
+        &self,
+        path: &Path,
+        size: u64,
+        handle: Option<u64>,
+        inode: Option<u64>,
+    ) -> io::Result<()> {
         let Some((index, rest)) = self.owned(path)? else {
             return read_only();
         };
@@ -374,7 +388,8 @@ impl Router {
             Some((owner, _)) if owner != index => return Err(errno(libc::EBADF)),
             handle => handle.map(|(_, id)| id),
         };
-        self.branch(index)?.truncate(&rest, size, handle)
+        self.branch(index)?
+            .truncate_checked(&rest, size, handle, inode)
     }
 
     pub fn mkdir(&self, path: &Path, mode: u32) -> io::Result<()> {
@@ -763,6 +778,30 @@ mod tests {
             code(plain.fs.search("/".as_ref(), uid, "fields")),
             Some(libc::ENOSYS)
         );
+    }
+
+    #[test]
+    fn stale_items_cannot_open_or_truncate_a_replacement_on_a_sibling_branch() {
+        let mut m = mount("");
+        let file = "/feature%2Flogin/current/file";
+        let path = Path::new(file);
+        let old = m.fs.stat(path).unwrap().st_ino;
+        m.fs.rename(path, "/feature%2Flogin/current/old".as_ref())
+            .unwrap();
+        write(&mut m.fs, file, b"replacement");
+        assert_ne!(m.fs.stat(path).unwrap().st_ino, old);
+        assert_eq!(
+            code(m.fs.open_checked(path, libc::O_RDWR, None, Some(old))),
+            Some(libc::ESTALE)
+        );
+        assert_eq!(
+            code(m.fs.truncate_checked(path, 0, None, Some(old))),
+            Some(libc::ESTALE)
+        );
+        assert_eq!(read(&mut m.fs, file), b"replacement");
+        let current = m.fs.stat(path).unwrap().st_ino;
+        m.fs.truncate_checked(path, 3, None, Some(current)).unwrap();
+        assert_eq!(read(&mut m.fs, file), b"rep");
     }
 
     #[test]

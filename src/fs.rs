@@ -675,9 +675,32 @@ impl Filesystem {
     }
 
     pub fn open(&mut self, path: &Path, flags: i32, create: Option<u32>) -> io::Result<u64> {
-        if let Some(router) = &self.branches {
-            return router.open(path, flags, create);
+        self.open_checked(path, flags, create, None)
+    }
+
+    // FSKit lookup and open are separate callbacks. Validate inside the
+    // owning checkout's lock, including when a request retries after LFS I/O.
+    fn check_inode(&mut self, path: &Path, inode: Option<u64>) -> io::Result<()> {
+        if let Some(expected) = inode
+            && expected != 0
+            && self.stat(path)?.st_ino != expected
+        {
+            return Err(errno(libc::ESTALE));
         }
+        Ok(())
+    }
+
+    pub fn open_checked(
+        &mut self,
+        path: &Path,
+        flags: i32,
+        create: Option<u32>,
+        inode: Option<u64>,
+    ) -> io::Result<u64> {
+        if let Some(router) = &self.branches {
+            return router.open(path, flags, create, inode);
+        }
+        self.check_inode(path, inode)?;
         let handle = self.open_handle(path, flags, create)?;
         Ok(self.insert_handle(handle))
     }
@@ -996,9 +1019,23 @@ impl Filesystem {
         }
     }
 
+    #[cfg(any(test, target_os = "linux"))]
     pub fn truncate(&mut self, path: &Path, size: u64, handle: Option<u64>) -> io::Result<()> {
+        self.truncate_checked(path, size, handle, None)
+    }
+
+    pub fn truncate_checked(
+        &mut self,
+        path: &Path,
+        size: u64,
+        handle: Option<u64>,
+        inode: Option<u64>,
+    ) -> io::Result<()> {
         if let Some(router) = &self.branches {
-            return router.truncate(path, size, handle);
+            return router.truncate(path, size, handle, inode);
+        }
+        if handle.is_none() {
+            self.check_inode(path, inode)?;
         }
         let (p, full) = self.writable(path)?;
         Self::check_size(&self.config, size)?;
