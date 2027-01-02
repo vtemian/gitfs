@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- List every mount option in `gitfs --help` with its value form and, where they apply, its default, unit and platform. `gitfs -h` stays brief. A value option without a value, such as a bare `depth`, now names the expected form.
+
 ## 3.1.0 - 2027-01-02
 
 - Restore deleted files from `history/` with `cp` on macOS. GitFS now writes the full contents and accepts the final read-only mode, including under `umask 077`. Use `chmod u+w` to edit the restored copy.

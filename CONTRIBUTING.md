@@ -13,6 +13,8 @@ make all
 
 The standard tests use disposable local repositories. They require no credentials or mount privileges. Add focused regression cases for changed behavior in the source module or `src/tests.rs`.
 
+A new mount option needs an entry in `src/options.rs`, which feeds `gitfs --help`, and a row in the [mount options reference](docs/arguments.md). The parser rejects unlisted names and the tests compare both lists.
+
 For mount changes run `make test-mount` on a host with FUSE 3 or the enabled FSKit extension. The tests in `tests/mount.rs` start the compiled executable in debug mode, verify both directions of synchronization, and check the final push on unmount. They need Git, Git LFS and either fusermount3 or umount. The LFS tests use a local bare remote, a separate Git LFS peer, historical reads, partial writes and a deliberate upload failure. A blocked mount is an unverified integration test.
 
 On macOS 26 or later with Xcode 26 or later, run `make test-protocol`. It connects a Swift FSKit volume to a Rust checkout, exercises file operations and checks the final push against a local bare repository. A separate test runs `gitfs search` and `gitfs search --stdin` against the real control socket with a simulated mount directory. Use `make test-mount` with the signed GitFS extension enabled to test an actual FSKit mount as well.

@@ -54,7 +54,7 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
 # No credentials in the Docker context or image. Pin host keys from GitHub's HTTPS API.
-COPYFILE_DISABLE=1 tar --format=ustar -cf - Dockerfile.test .dockerignore Makefile Cargo.toml Cargo.lock src tests/mount.rs tests/mount/github.rs |
+COPYFILE_DISABLE=1 tar --format=ustar -cf - Dockerfile.test .dockerignore Makefile Cargo.toml Cargo.lock src docs/arguments.md tests/mount.rs tests/mount/github.rs |
     runner "docker build -t '$tag' -f Dockerfile.test -"
 runner "cd '$dir' && mkdir ssh && ssh-keygen -q -t ed25519 -N '' -C '$tag' -f ssh/id_ed25519"
 gh api --hostname github.com meta --jq '.ssh_keys[] | "github.com " + .' |

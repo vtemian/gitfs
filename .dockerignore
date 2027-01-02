@@ -9,3 +9,6 @@ tests/*
 !tests/mount/
 !tests/mount/github.rs
 !Makefile
+!docs/
+docs/*
+!docs/arguments.md
