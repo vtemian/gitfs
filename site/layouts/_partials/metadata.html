@@ -1,0 +1,12 @@
+{{ $title := printf "%s · GitFS" .Title }}
+{{ if eq .Kind "section" }}{{ $title = .Title }}{{ end }}
+{{ if eq .Section "docs" }}
+  {{ $title = printf "%s · GitFS Docs" .Title }}
+  {{ if .IsSection }}{{ $title = "GitFS documentation" }}{{ end }}
+{{ end }}
+{{ $description := .Description | default (.Summary | plainify | truncate 155) }}
+{{ if .IsHome }}
+  {{ $title = "GitFS — Persistent memory for AI agents, backed by Git" }}
+  {{ $description = "Keep your AI agent’s project notes in memory.md across sessions. GitFS commits and pushes changes to Git so you can browse and compare earlier versions." }}
+{{ end }}
+{{ return (dict "title" $title "description" $description) }}

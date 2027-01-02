@@ -8,8 +8,18 @@ disableKinds = ["taxonomy", "term"]
 enableRobotsTXT = true
 
 [outputs]
-home = ["html"]
+home = ["html", "llms", "llm"]
 section = ["html"]
+
+[outputFormats.llms]
+mediaType = "text/plain"
+baseName = "llms"
+isPlainText = true
+
+[outputFormats.llm]
+mediaType = "text/plain"
+baseName = "llm"
+isPlainText = true
 
 [params]
 repo = "https://github.com/vtemian/gitfs"
