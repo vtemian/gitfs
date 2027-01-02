@@ -71,16 +71,22 @@ pub fn synced(primary: &Repository) -> Result<bool> {
 // lifetime and its volume, and never appear in the first branch's status.
 fn attach(primary: &Repository, cfg: &Config) -> Result<Repository> {
     let name = directory(&cfg.branch);
-    let path = primary.path().join(WORKTREES).join(&name);
-    if path.exists() {
+    let parent = primary.path().join(WORKTREES);
+    if !parent.try_exists()? {
+        std::fs::create_dir(&parent)?;
+    }
+    ensure!(
+        parent.symlink_metadata()?.is_dir(),
+        "expected a private branch worktree directory"
+    );
+    let path = parent.join(&name);
+    if path.try_exists()? {
+        ensure!(path.symlink_metadata()?.is_dir(), "invalid branch worktree");
         let repo = Repository::open(&path)?;
-        // Origin and credentials come from the shared configuration that
-        // reuse already checked. Never adopt a foreign repository placed here.
         ensure!(
-            path.symlink_metadata()?.is_dir()
-                && repo.is_worktree()
-                && repo.path().ancestors().nth(2) == Some(primary.path())
-                && repo.head()?.shorthand() == Some(&cfg.branch),
+            repo.is_worktree()
+                && repo.workdir() == Some(path.as_path())
+                && repo.path().ancestors().nth(2) == Some(primary.path()),
             "repo_path belongs to another branch or remote"
         );
         Checkout::resume(&repo, cfg)?;
@@ -96,7 +102,6 @@ fn attach(primary: &Repository, cfg: &Config) -> Result<Repository> {
         }
         Err(e) => return Err(e.into()),
     };
-    std::fs::create_dir_all(primary.path().join(WORKTREES))?;
     let reference = branch.into_reference();
     let mut options = WorktreeAddOptions::new();
     options.reference(Some(&reference));
@@ -954,6 +959,27 @@ mod tests {
                 .statuses(None)
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn refuse_redirected_worktrees_and_unexpected_remotes_before_fetching() {
+        let m = mount("");
+        let sibling = state(&m.fs, 1);
+        let fs = lock(&sibling).unwrap();
+        let mut cfg = Config::clone(&fs.config);
+        cfg.remote = "other.git".to_owned();
+        let error = Checkout::resume(&fs.repo, &cfg).unwrap_err();
+        assert!(error.to_string().contains("another branch or remote"));
+        let parent = m.fs.repo.path().join(WORKTREES);
+        let redirected = m.tmp.path().join("elsewhere");
+        std::fs::rename(&parent, &redirected).unwrap();
+        std::os::unix::fs::symlink(&redirected, &parent).unwrap();
+        let error = attach(&m.fs.repo, &fs.config).err().unwrap();
+        assert!(
+            error
+                .to_string()
+                .contains("private branch worktree directory")
         );
     }
 

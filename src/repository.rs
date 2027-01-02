@@ -99,9 +99,7 @@ impl Checkout {
         startup::phase(startup::UPDATE);
         let repo = Repository::open(&path)?;
         ensure!(
-            repo.workdir().context("bare checkout")?.canonicalize()? == path
-                && repo.find_remote("origin")?.url() == Some(&cfg.remote)
-                && repo.head()?.shorthand() == Some(&cfg.branch),
+            repo.workdir().context("bare checkout")?.canonicalize()? == path,
             "repo_path belongs to another branch or remote"
         );
         let depth = match repo.config()?.get_i32("gitfs.depth") {
@@ -130,6 +128,11 @@ impl Checkout {
 
     // Only a clean, published checkout may follow its upstream at mount.
     pub(crate) fn resume(repo: &Repository, cfg: &Config) -> Result<()> {
+        ensure!(
+            repo.find_remote("origin")?.url() == Some(&cfg.remote)
+                && repo.head()?.shorthand() == Some(&cfg.branch),
+            "repo_path belongs to another branch or remote"
+        );
         ensure!(
             Self::clean_and_synced(repo)?,
             "repo_path contains unsynchronized work, recover it before remounting"
