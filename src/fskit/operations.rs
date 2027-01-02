@@ -116,22 +116,6 @@ fn time([tv_sec, tv_nsec]: [i64; 2]) -> libc::timespec {
 impl Request {
     pub(super) fn run(&self, fs: &mut Filesystem) -> io::Result<Value> {
         use Request::*;
-        // Lookup and open are separate FSKit callbacks. Check the original
-        // inode under the same lock as open/truncate, including on LFS retry.
-        // Older extensions omit it and virtual snapshots have no inode.
-        if let Open { path, inode, .. }
-        | Truncate {
-            path,
-            inode,
-            handle: None,
-            ..
-        } = self
-            && let Some(expected) = *inode
-            && expected != 0
-            && fs.stat(path.path())?.st_ino != expected
-        {
-            return Err(errno(libc::ESTALE));
-        }
         match self {
             Stat { path, handle } => {
                 let s = if let Some(id) = handle {
@@ -185,16 +169,30 @@ impl Request {
             Open {
                 path,
                 writable: false,
-                ..
-            } => return Ok(json!(fs.open(path.path(), libc::O_RDONLY, None)?)),
+                inode,
+            } => {
+                return Ok(json!(fs.open_checked(
+                    path.path(),
+                    libc::O_RDONLY,
+                    None,
+                    *inode
+                )?));
+            }
             Close { handle } => fs.release(*handle)?,
             Flush { handle } => fs.flush(*handle, false, false)?,
             _ if fs.config.read_only() => return Err(errno(libc::EROFS)),
             Open {
                 path,
                 writable: true,
-                ..
-            } => return Ok(json!(fs.open(path.path(), libc::O_RDWR, None)?)),
+                inode,
+            } => {
+                return Ok(json!(fs.open_checked(
+                    path.path(),
+                    libc::O_RDWR,
+                    None,
+                    *inode
+                )?));
+            }
             Write {
                 handle,
                 offset,
@@ -225,8 +223,11 @@ impl Request {
                 modified,
             } => fs.utimens(path.path(), [time(*access), time(*modified)])?,
             Truncate {
-                path, size, handle, ..
-            } => fs.truncate(path.path(), *size, *handle)?,
+                path,
+                size,
+                handle,
+                inode,
+            } => fs.truncate_checked(path.path(), *size, *handle, *inode)?,
         }
         Ok(json!(true))
     }

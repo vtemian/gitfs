@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Set [`branches`](docs/filesystem.md#several-branches-side-by-side) to mount several branches as sibling directories that share one Git object store. Each branch commits, fetches and pushes on its own. The single-branch layout stays the default.
 - Preserve independent edits when another passage in the same text file conflicts. [Check both parents](docs/synchronization.md#two-writers) using the merge ID reported by `gitfs sync --wait` and `gitfs status`.
 - On macOS 27 and later with FSKit cache notifications, retire old file identities before checkout. GitFS reschedules the update if the file is looked up again during invalidation. It still rejects stale handles before opening or truncating a replacement file.
 

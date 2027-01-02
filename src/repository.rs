@@ -78,7 +78,7 @@ pub struct Checkout {
 }
 
 impl Checkout {
-    fn clean_and_synced(repo: &Repository) -> Result<bool> {
+    pub(crate) fn clean_and_synced(repo: &Repository) -> Result<bool> {
         let mut status = git2::StatusOptions::new();
         status.include_ignored(true).include_untracked(true);
         let head = repo.head()?;
@@ -99,9 +99,7 @@ impl Checkout {
         startup::phase(startup::UPDATE);
         let repo = Repository::open(&path)?;
         ensure!(
-            repo.workdir().context("bare checkout")?.canonicalize()? == path
-                && repo.find_remote("origin")?.url() == Some(&cfg.remote)
-                && repo.head()?.shorthand() == Some(&cfg.branch),
+            repo.workdir().context("bare checkout")?.canonicalize()? == path,
             "repo_path belongs to another branch or remote"
         );
         let depth = match repo.config()?.get_i32("gitfs.depth") {
@@ -112,17 +110,12 @@ impl Checkout {
             depth == cfg.depth,
             "repo_path was created with depth={depth}, use a separate checkout for a different depth"
         );
+        Self::resume(&repo, cfg)?;
+        // Branches from an earlier selection may still hold local work.
         ensure!(
-            Self::clean_and_synced(&repo)?,
-            "repo_path contains unsynchronized work, recover it before remounting"
+            crate::branches::synced(&repo)?,
+            "repo_path contains unsynchronized work on another branch, recover it before remounting"
         );
-        let tracking = repo.refname_to_id(&format!("refs/remotes/origin/{}", cfg.branch))?;
-        let upstream = crate::failover::fetch(&repo, cfg)?.tip();
-        ensure!(
-            upstream == tracking || repo.graph_descendant_of(upstream, tracking)?,
-            "upstream history was rewritten, use a fresh checkout"
-        );
-        prepare_integration(&repo, cfg, upstream, None)?.install(&repo, cfg)?;
         Ok((
             Self {
                 path,
@@ -131,6 +124,27 @@ impl Checkout {
             },
             repo,
         ))
+    }
+
+    // Only a clean, published checkout may follow its upstream at mount.
+    pub(crate) fn resume(repo: &Repository, cfg: &Config) -> Result<()> {
+        ensure!(
+            repo.find_remote("origin")?.url() == Some(&cfg.remote)
+                && repo.head()?.shorthand() == Some(&cfg.branch),
+            "repo_path belongs to another branch or remote"
+        );
+        ensure!(
+            Self::clean_and_synced(repo)?,
+            "repo_path contains unsynchronized work, recover it before remounting"
+        );
+        let tracking = repo.refname_to_id(&format!("refs/remotes/origin/{}", cfg.branch))?;
+        let upstream = crate::failover::fetch(repo, cfg)?.tip();
+        ensure!(
+            upstream == tracking || repo.graph_descendant_of(upstream, tracking)?,
+            "upstream history was rewritten, use a fresh checkout"
+        );
+        prepare_integration(repo, cfg, upstream, None)?.install(repo, cfg)?;
+        Ok(())
     }
 
     pub fn clone(cfg: &Config) -> Result<(Self, Repository)> {
@@ -205,7 +219,7 @@ impl Checkout {
         if self.temporary {
             let repo = Repository::open(&self.path)?;
             ensure!(
-                Self::clean_and_synced(&repo)?,
+                Self::clean_and_synced(&repo)? && crate::branches::synced(&repo)?,
                 "checkout retained at {} because there are unsynchronized changes",
                 self.path.display()
             );

@@ -50,6 +50,11 @@ pub fn checkout(cfg: &Config, root: Option<PathBuf>) -> Result<PathBuf> {
     hash.update(cfg.branch.as_bytes());
     hash.update([0]);
     hash.update(cfg.depth.to_be_bytes());
+    // Keep single-branch names stable. Each branch selection owns a checkout.
+    for branch in &cfg.branches {
+        hash.update([0]);
+        hash.update(branch.as_bytes());
+    }
     let path = root.join(format!("{:x}", hash.finalize()));
     private_directory(&path)?;
     Ok(path)
