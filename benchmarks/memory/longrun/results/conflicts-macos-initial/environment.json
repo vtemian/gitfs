@@ -1,0 +1,46 @@
+{
+  "label": "macOS, FSKit, local bare remotes, conflict resolution",
+  "revision": "41def4e94fab0c18b92b2a09be910af2699fde6d",
+  "system": "Darwin",
+  "release": "27.0.0",
+  "machine": "arm64",
+  "cpus": 10,
+  "python": "3.9.6",
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "gitfs": "gitfs 3.1.0",
+  "started": "2026-12-28T13:27:27Z",
+  "load_at_start": 6.923828125,
+  "options": {
+    "methods": [
+      "gitfs",
+      "gitfs-sync"
+    ],
+    "scenarios": [
+      "overlap",
+      "syncfail",
+      "concurrent"
+    ],
+    "reps": 3,
+    "quiet": 1.0,
+    "fetch": 2.0,
+    "saves": 15,
+    "ops": 24,
+    "think": [
+      0.4,
+      2.0
+    ],
+    "fleets": [
+      2,
+      4,
+      8
+    ],
+    "depths": [
+      40,
+      400
+    ],
+    "idle": 15.0,
+    "no_kill": true
+  },
+  "finished": "2026-12-28T13:43:13Z",
+  "load_at_finish": 8.95166015625
+}

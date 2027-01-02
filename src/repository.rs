@@ -15,6 +15,7 @@ use git2::{
 use crate::{
     config::{Config, Credentials},
     diagnostic::Issue,
+    startup,
 };
 
 impl Credentials {
@@ -95,6 +96,7 @@ impl Checkout {
             .context("repo_path must be empty or a clean gitfs checkout")?;
         lock.try_lock().context("repo_path already in use")?;
         let lock = Reservation(lock);
+        startup::phase(startup::UPDATE);
         let repo = Repository::open(&path)?;
         ensure!(
             repo.workdir().context("bare checkout")?.canonicalize()? == path
@@ -138,7 +140,7 @@ impl Checkout {
             upstream == tracking || repo.graph_descendant_of(upstream, tracking)?,
             "upstream history was rewritten, use a fresh checkout"
         );
-        integrate(repo, cfg, upstream, None)?;
+        prepare_integration(repo, cfg, upstream, None)?.install(repo, cfg)?;
         Ok(())
     }
 
@@ -229,11 +231,20 @@ fn clone_branch(cfg: &Config, path: &Path) -> Result<Repository> {
     if crate::shallow::needs_git(cfg) {
         return crate::shallow::clone(cfg, path);
     }
+    startup::phase(startup::FETCH);
+    let mut callbacks = cfg.credentials.callbacks();
+    callbacks.transfer_progress(|stats| {
+        startup::transfer(&stats);
+        true
+    });
     let mut opts = FetchOptions::new();
-    opts.remote_callbacks(cfg.credentials.callbacks());
+    opts.remote_callbacks(callbacks);
+    let mut checkout = CheckoutBuilder::new();
+    checkout.progress(|_, done, total| startup::checkout(done, total));
     RepoBuilder::new()
         .branch(&cfg.branch)
         .fetch_options(opts)
+        .with_checkout(checkout)
         .clone(&cfg.remote, path)
         .map_err(|e| Issue::git("clone", &e))
         .with_context(|| format!("could not clone branch {}", cfg.branch))
@@ -368,6 +379,7 @@ impl Batch {
         &mut self,
         repo: &Repository,
         cfg: &Config,
+        lfs: &mut crate::lfs::Cache,
         mut replaced: impl FnMut(&Path),
     ) -> Result<()> {
         if self.is_empty() {
@@ -409,7 +421,7 @@ impl Batch {
                 }),
             )?;
             for path in candidates {
-                if crate::lfs::clean(repo, &index, &path, cfg.lfs.threshold)? {
+                if crate::lfs::clean(repo, &index, &path, cfg.lfs.threshold, lfs)? {
                     replaced(&path);
                 }
             }
@@ -438,26 +450,101 @@ impl Batch {
     }
 }
 
-/// Resolve entire conflicting files from the local tree, including binary blobs,
-/// symlinks, modes and local deletions. Non-conflicting edits merge normally.
+// FileFavor overrides merge drivers. Only take its output for ordinary text
+// with a common ancestor, never for opaque blobs or structural conflicts.
+fn text_conflict(repo: &Repository, conflict: &git2::IndexConflict) -> Result<bool> {
+    let (Some(base), Some(ours), Some(theirs)) =
+        (&conflict.ancestor, &conflict.our, &conflict.their)
+    else {
+        return Ok(false);
+    };
+    for entry in [base, ours, theirs] {
+        if entry.path != ours.path || !matches!(entry.mode, 0o100644 | 0o100755) {
+            return Ok(false);
+        }
+        let blob = repo.find_blob(entry.id)?;
+        if blob.is_binary() || crate::lfs::Pointer::parse(blob.content()).is_some() {
+            return Ok(false);
+        }
+    }
+    let path = Path::new(OsStr::from_bytes(&ours.path));
+    let driver = repo.get_attr_bytes(path, "merge", git2::AttrCheckFlags::FILE_THEN_INDEX)?;
+    Ok(matches!(
+        git2::AttrValue::from_bytes(driver),
+        git2::AttrValue::Unspecified | git2::AttrValue::True | git2::AttrValue::String("text")
+    ))
+}
+
+// FileFavor also affects recursive merges of multiple bases. Use the original
+// virtual ancestor for each conflicting text file so neither side looks
+// unchanged merely because it won the conflict while constructing that base.
+fn virtual_base<'a>(
+    repo: &'a Repository,
+    ours: &git2::Tree<'_>,
+    index: &git2::Index,
+) -> Result<git2::Tree<'a>> {
+    let mut ancestor = git2::Index::new()?;
+    ancestor.read_tree(ours)?;
+    for entry in index.conflicts()? {
+        let conflict = entry?;
+        if text_conflict(repo, &conflict)?
+            && let Some(mut base) = conflict.ancestor
+        {
+            base.flags &= !0x3000;
+            ancestor.add(&base)?;
+        }
+    }
+    Ok(repo.find_tree(ancestor.write_tree_to(repo)?)?)
+}
+
 fn merge_tree(
     repo: &Repository,
     local: &git2::Commit<'_>,
     remote: &git2::Commit<'_>,
-) -> Result<Oid> {
+) -> Result<(Oid, usize)> {
+    let bases = repo
+        .merge_bases(local.id(), remote.id())
+        .context(Issue::Failure(
+            "integration",
+            "no common ancestor, check for rewritten history or use a deeper clone",
+        ))?;
     let mut options = MergeOptions::new();
     options.find_renames(false);
     let mut index = repo.merge_commits(local, remote, Some(&options))?;
     let conflicts = index.conflicts()?.collect::<Result<Vec<_>, _>>()?;
-    if !conflicts.is_empty() {
+    let count = conflicts.len();
+    if count > 0 {
         log::warn!(
-            "Resolving {} conflicts using local versions (local {}, upstream {})",
-            conflicts.len(),
+            "Resolving {} conflicts in favor of local edits (local {}, upstream {})",
+            count,
             local.id(),
             remote.id()
         );
     }
-    for c in conflicts {
+    // Keep the normal index for clean paths and conflict detection. Lazily
+    // compute one second index for the entire merge, like git merge -X ours.
+    let mut favored = None;
+    for mut c in conflicts {
+        let mut combined = false;
+        if text_conflict(repo, &c)? {
+            if favored.is_none() {
+                options.file_favor(git2::FileFavor::Ours);
+                favored = Some(if bases.len() == 1 {
+                    repo.merge_commits(local, remote, Some(&options))?
+                } else {
+                    let ours = local.tree()?;
+                    let tree = virtual_base(repo, &ours, &index)?;
+                    repo.merge_trees(&tree, &ours, &remote.tree()?, Some(&options))?
+                });
+            }
+            if let (Some(index), Some(ours)) = (&favored, &mut c.our)
+                && let Some(merged) = index.get_path(Path::new(OsStr::from_bytes(&ours.path)), 0)
+            {
+                combined = merged.id != ours.id;
+                ours.id = merged.id;
+                ours.file_size = merged.file_size;
+            }
+        }
         let entry = c
             .our
             .as_ref()
@@ -467,7 +554,9 @@ fn merge_tree(
         log::debug!(
             "Conflict at {:?}, {}",
             OsStr::from_bytes(&entry.path),
-            if c.our.is_some() {
+            if combined {
+                "keeping independent edits from both sides"
+            } else if c.our.is_some() {
                 "keeping local file"
             } else {
                 "omitting incoming file"
@@ -487,53 +576,98 @@ fn merge_tree(
         }
     }
     ensure!(!index.has_conflicts(), "unresolved merge conflicts");
-    Ok(index.write_tree_to(repo)?)
+    Ok((index.write_tree_to(repo)?, count))
 }
 
-/// Fast-forward or create a two-parent commit. Never force-push over a race.
-pub fn integrate(
+pub struct Integration {
+    previous: Oid,
+    #[cfg(target_os = "macos")]
+    pub retiring: HashSet<PathBuf>,
+    pub push: bool,
+    pub head: Oid,
+    pub conflicts: usize,
+}
+
+impl Integration {
+    /// Only publish the prepared result if we're still on its starting tip.
+    pub fn install(&self, repo: &Repository, cfg: &Config) -> Result<()> {
+        if self.previous == self.head {
+            return Ok(());
+        }
+        let mut head = repo.head()?;
+        ensure!(
+            head.shorthand() == Some(&cfg.branch) && head.target() == Some(self.previous),
+            "checkout changed during sync"
+        );
+        let next = repo.find_commit(self.head)?;
+        repo.checkout_tree(next.as_object(), Some(CheckoutBuilder::new().safe()))?;
+        head.set_target(self.head, "gitfs sync")?;
+        log::info!("Updated checkout to {}", self.head);
+        Ok(())
+    }
+}
+
+/// Resolve the exact target and its diff without changing HEAD or working files.
+pub fn prepare_integration(
     repo: &Repository,
     cfg: &Config,
     upstream: Oid,
     changed: Option<&mut HashSet<PathBuf>>,
-) -> Result<bool> {
-    let mut head = repo.head()?;
+) -> Result<Integration> {
+    let head = repo.head()?;
     ensure!(
         head.shorthand() == Some(&cfg.branch),
         "checkout changed branches"
     );
     let local = head.peel_to_commit()?;
-    if upstream == local.id() {
-        return Ok(false);
-    }
-    let (ahead, behind) = repo.graph_ahead_behind(local.id(), upstream)?;
+    let (ahead, behind) = if local.id() == upstream {
+        (0, 0)
+    } else {
+        repo.graph_ahead_behind(local.id(), upstream)?
+    };
     log::debug!(
         "Syncing {} with {upstream}: {ahead} ahead, {behind} behind",
         local.id()
     );
     if behind == 0 {
-        return Ok(ahead > 0);
+        return Ok(Integration {
+            previous: local.id(),
+            #[cfg(target_os = "macos")]
+            retiring: HashSet::new(),
+            push: ahead > 0,
+            head: local.id(),
+            conflicts: 0,
+        });
     }
     let remote = repo.find_commit(upstream)?;
-    let target = if ahead == 0 {
-        upstream
+    let (target, conflicts) = if ahead == 0 {
+        (upstream, 0)
     } else {
-        repo.merge_base(local.id(), upstream)
-            .context(Issue::Failure(
-                "integration",
-                "no common ancestor, check for rewritten history or use a deeper clone",
-            ))?;
-        let tree = repo.find_tree(merge_tree(repo, &local, &remote)?)?;
+        let (tree, count) = merge_tree(repo, &local, &remote)?;
+        let tree = repo.find_tree(tree)?;
         let sig = Signature::now(&cfg.name, &cfg.email)?;
         let msg = format!("Merge origin/{} into {}", cfg.branch, cfg.branch);
-        repo.commit(None, &sig, &sig, &msg, &tree, &[&local, &remote])?
+        (
+            repo.commit(None, &sig, &sig, &msg, &tree, &[&local, &remote])?,
+            count,
+        )
     };
-    let next = repo.find_commit(target)?;
+    #[cfg(target_os = "macos")]
+    let mut retiring = HashSet::new();
     // Compare the actual checkout target (including our merge resolution)
     // before touching disk. Even a failed checkout can modify some paths.
     if let Some(paths) = changed {
+        let next = repo.find_commit(target)?;
         let diff = repo.diff_tree_to_tree(Some(&local.tree()?), Some(&next.tree()?), None)?;
         for delta in diff.deltas() {
+            // Only old entries can have a stale file ID. New names and
+            // parent directories still need notification after checkout.
+            #[cfg(target_os = "macos")]
+            if delta.old_file().exists()
+                && let Some(path) = delta.old_file().path()
+            {
+                retiring.insert(path.to_owned());
+            }
             for path in [delta.old_file().path(), delta.new_file().path()]
                 .into_iter()
                 .flatten()
@@ -546,15 +680,50 @@ pub fn integrate(
             }
         }
     }
-    repo.checkout_tree(next.as_object(), Some(CheckoutBuilder::new().safe()))?;
-    head.set_target(target, "gitfs sync")?;
-    log::info!("Updated checkout to {target}");
-    Ok(ahead > 0)
+    Ok(Integration {
+        previous: local.id(),
+        #[cfg(target_os = "macos")]
+        retiring,
+        push: ahead > 0,
+        head: target,
+        conflicts,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn criss_cross_merges_keep_the_local_resolution() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init_bare(dir.path()).unwrap();
+        let commit = |text: &[u8], time, parents: &[&git2::Commit<'_>]| {
+            let mut builder = repo.treebuilder(None).unwrap();
+            builder
+                .insert("note", repo.blob(text).unwrap(), 0o100644)
+                .unwrap();
+            let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+            let sig =
+                Signature::new("Writer", "a@example.test", &git2::Time::new(time, 0)).unwrap();
+            let id = repo
+                .commit(None, &sig, &sig, "edit", &tree, parents)
+                .unwrap();
+            repo.find_commit(id).unwrap()
+        };
+        let root = commit(b"owner pending\n\n## Tests\ntodo\n", 1, &[]);
+        let a = commit(b"owner A\n\n## Tests\ntodo\n", 2, &[&root]);
+        let b = commit(b"owner B\n\n## Tests\ntodo\n", 3, &[&root]);
+        // Both agents merged independently and resolved the same line differently.
+        let ab = commit(b"owner A\n\n## Tests\ntodo\n", 4, &[&a, &b]);
+        let ba = commit(b"owner B\n\n## Tests\ndone\n", 5, &[&b, &a]);
+        let combined = commit(b"owner A\n\n## Tests\ndone\n", 6, &[&ab, &ba]);
+        for (local, remote, want) in [(&ab, &ba, &combined), (&ba, &ab, &ba)] {
+            let (tree, conflicts) = merge_tree(&repo, local, remote).unwrap();
+            assert_eq!(conflicts, 1);
+            assert_eq!(tree, want.tree_id());
+        }
+    }
 
     #[test]
     fn clone_reservation_unlocks_with_an_inherited_descriptor() {
@@ -601,7 +770,9 @@ mod tests {
                 let mut batch = Batch::default();
                 std::fs::write(path.join("file"), b"local").unwrap();
                 batch.change(Some(Path::new("file")), None, "local".into());
-                batch.commit(&repo, &cfg, |_| {}).unwrap();
+                batch
+                    .commit(&repo, &cfg, &mut Default::default(), |_| {})
+                    .unwrap();
             }
             drop(repo);
             assert_eq!(checkout.clean().is_ok(), case == "clean");

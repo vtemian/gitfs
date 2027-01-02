@@ -19,6 +19,7 @@ mod logging;
 mod repository;
 mod search;
 mod shallow;
+mod startup;
 mod worker;
 
 use anyhow::{Context, Result};
@@ -39,14 +40,17 @@ fn run() -> Result<()> {
     }
     cfg.prepare()?;
     logging::init(&cfg)?;
+    startup::init(&cfg);
     let cfg = Arc::new(cfg);
     let (checkout, repo) = Checkout::clone(&cfg)?;
+    startup::phase(startup::HISTORY);
     let fs: Filesystem = branches::open(repo, &cfg).with_context(|| {
         format!(
             "filesystem initialization failed, checkout retained at {}",
             checkout.path.display()
         )
     })?;
+    startup::phase(startup::FILESYSTEM);
     platform::mount(fs, &cfg).with_context(|| {
         format!(
             "mount stopped, checkout retained at {}",
@@ -58,6 +62,7 @@ fn run() -> Result<()> {
 
 fn main() -> std::process::ExitCode {
     let status = if let Err(e) = run() {
+        startup::finish();
         log::error!("{e:#}");
         eprintln!("gitfs: {e:#}");
         1u8

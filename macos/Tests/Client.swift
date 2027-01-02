@@ -29,6 +29,24 @@ struct ClientTest {
         return paths
     }
 
+    // Compare raw bytes. FSFileName(string:) keeps the precomposed scalar.
+    static func checkAccented(_ channel: Channel, _ parent: Data, _ name: FSFileName) throws {
+        // Snapshots are exact Git trees, including the directory placeholders.
+        let list = { (path: Data) throws -> [Data] in
+            let names: [Data] = try channel.call("list", ["path": path])
+            return names.filter { $0 != Data(".keep".utf8) }
+        }
+        let names = try list(parent)
+        precondition(names == [name.data, Data("plain".utf8)])
+        let folder = parent + Data([47]) + name.data
+        let files = try list(folder)
+        precondition(files == [Data("file.txt".utf8)])
+        let handle: UInt64 = try channel.call("open", ["path": folder + Data("/file.txt".utf8), "writable": false])
+        let text: Data = try channel.call("read", ["handle": handle, "offset": 0, "length": 64])
+        try channel.perform("close", ["handle": handle])
+        precondition(text == Data("accented".utf8))
+    }
+
     static func main() async throws {
         let channel = try Channel(directory: URL(fileURLWithPath: CommandLine.arguments[1]))
         let root: [Data] = try channel.call("list", ["path": Data("/".utf8)])
@@ -47,13 +65,58 @@ struct ClientTest {
         let folder = try items.root.child(FSFileName(string: "current"))
         let (current, stat) = try items.lookup(folder, in: items.root)
         precondition(stat.attributes(for: current).type == .directory)
+        // Simulate a checkout replacing a file between lookup and open.
+        // The kernel can still hold the old item's length until revocation.
+        let note = Data("/current/race.md".utf8)
+        let replacement = Data("/current/new.md".utf8)
+        for path in [note, replacement] {
+            try channel.perform("create", ["path": path, "mode": 420])
+        }
+        let reader = GitVolume(id: FSVolume.Identifier(uuid: UUID()), channel: channel, readOnly: false)
+        let (held, _) = try await reader.lookupItem(named: FSFileName(string: "race.md"), inDirectory: current)
+        try await reader.openItem(held, modes: [.read])
+        let (stale, _) = try items.lookup(note, in: current)
+        let (next, _) = try items.lookup(replacement, in: current)
+        let expected = Data("a longer replacement\n".utf8)
+        _ = try items.write(expected, to: next, at: 0)
+        try items.reclaim(next)
+        try channel.perform("rename", ["path": replacement, "destination": note])
+        let original = try await reader.attributes(FSItem.GetAttributesRequest(), of: held)
+        precondition(original.size == 0)
+        try await reader.closeItem(held, modes: [])
+        let shorten = FSItem.SetAttributesRequest()
+        shorten.size = 0
+        do {
+            _ = try await reader.setAttributes(shorten, on: held)
+            throw POSIXError(.EIO)
+        } catch POSIXError.ESTALE {}
+        try await reader.reclaimItem(held)
+        for writing in [false, true] {
+            do {
+                _ = try items.open(stale, writing: writing)
+                throw POSIXError(.EIO)
+            } catch POSIXError.ESTALE {}
+        }
+        let (fresh, _) = try items.lookup(note, in: current)
+        let actual = try items.read(fresh, at: 0, length: 512)
+        precondition(actual == expected && fresh !== stale)
+        try items.reclaim(fresh)
+        let (pinned, _) = try await reader.lookupItem(named: FSFileName(string: "race.md"), inDirectory: current)
+        try await reader.openItem(pinned, modes: [.read])
+        try channel.perform("unlink", ["path": note])
+        let removed = try await reader.attributes(FSItem.GetAttributesRequest(), of: pinned)
+        precondition(removed.size == expected.count && removed.linkCount == 0)
+        try await reader.closeItem(pinned, modes: [])
+        try await reader.reclaimItem(pinned)
         let source = try current.child(FSFileName(string: "file"))
         let (node, _) = try items.lookup(source, in: current)
         let before = try items.read(node, at: 0, length: 10)
         precondition(before == content)
+        precondition(node.readMetadata?.inode == node.inode)
         let payload = Data(repeating: 0x7f, count: 1024 * 1024 + 8)
         let written = try items.write(payload, to: node, at: 0)
         precondition(written == payload.count)
+        precondition(node.readMetadata == nil)
         let target = try current.child(FSFileName(string: "renamed"))
         try channel.perform("rename", ["path": source, "destination": target])
         items.move(source, to: target, parent: current)
@@ -82,6 +145,9 @@ struct ClientTest {
         precondition(result.size == 3 && truncate.consumedAttributes.contains(.size))
         try checkSearch("hello", [])
         try checkSearch("hel", ["notes.md"])
+        try await volume.closeItem(file, modes: [.read])
+        let downgraded = try file.node()
+        precondition(downgraded.readMetadata?.inode == downgraded.inode)
         try await volume.closeItem(file, modes: [])
         let moved = FSFileName(string: "memory.md")
         _ = try await volume.renameItem(file, inDirectory: dir, named: name, to: moved, inDirectory: dir, overItem: nil)
@@ -102,6 +168,34 @@ struct ClientTest {
         precondition(detached.size == 3 && detached.linkCount == 0)
         try await volume.closeItem(file, modes: [])
         try await volume.reclaimItem(file)
+        // presslabs/gitfs#185 failed to list a directory with an accented child.
+        let accented = FSFileName(string: "gh\u{ed}")
+        let spaced = FSFileName(string: "another gh\u{ed} folder")
+        precondition(accented.data == Data([0x67, 0x68, 0xc3, 0xad]))
+        let folders = FSItem.SetAttributesRequest()
+        folders.mode = 0o755
+        let (abc, _) = try await volume.createItem(
+            named: FSFileName(string: "abc"), type: .directory, inDirectory: dir, attributes: folders)
+        _ = try await volume.createItem(
+            named: FSFileName(string: "plain"), type: .directory, inDirectory: abc, attributes: folders)
+        let (nested, _) = try await volume.createItem(
+            named: accented, type: .directory, inDirectory: abc, attributes: folders)
+        let (text, _) = try await volume.createItem(
+            named: FSFileName(string: "file.txt"), type: .file, inDirectory: nested, attributes: attrs)
+        try await volume.openItem(text, modes: [.write])
+        _ = try await volume.write(contents: Data("accented".utf8), to: text, at: 0)
+        try await volume.closeItem(text, modes: [])
+        let parent = Data("/current/abc".utf8)
+        try checkAccented(channel, parent, accented)
+        _ = try await volume.renameItem(
+            nested, inDirectory: abc, named: accented, to: spaced, inDirectory: abc, overItem: nil)
+        let (again, _) = try await volume.lookupItem(named: spaced, inDirectory: abc)
+        precondition(again === nested)
+        do {
+            _ = try await volume.lookupItem(named: accented, inDirectory: abc)
+            throw POSIXError(.EIO)
+        } catch POSIXError.ENOENT {}
+        try checkAccented(channel, parent, spaced)
         let (history, _) = try await volume.lookupItem(named: FSFileName(string: "history"), inDirectory: volume.root)
         do {
             _ = try await volume.createItem(named: name, type: .file, inDirectory: history, attributes: attrs)
@@ -125,23 +219,58 @@ struct ClientTest {
             guard ContinuousClock.now < deadline else { throw POSIXError(.ETIMEDOUT) }
             try await Task.sleep(for: .milliseconds(50))
         }
+        // The renamed folder must also be listed from its committed snapshot.
+        var committed: Data?
+        while committed == nil {
+            guard ContinuousClock.now < deadline else { throw POSIXError(.ETIMEDOUT) }
+            for snapshot in try snapshots(channel).subtracting(initial) {
+                let folder = snapshot + Data("/abc".utf8)
+                let names: [Data]? = try? channel.call("list", ["path": folder])
+                if names?.contains(spaced.data) == true { committed = folder }
+            }
+            if committed == nil { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        try checkAccented(channel, committed!, spaced)
         let oldPath = initial.first! + Data("/file".utf8)
         let old: UInt64 = try channel.call("open", ["path": oldPath, "writable": false])
         let oldData: Data = try channel.call("read", ["handle": old, "offset": 0, "length": 1024])
         try channel.perform("close", ["handle": old])
         precondition(oldData == content)
+        // cp creates the missing destination with the read-only snapshot mode.
+        let snapshot: Metadata = try channel.call("stat", ["path": oldPath])
+        let copyAttrs = FSItem.SetAttributesRequest()
+        copyAttrs.mode = snapshot.mode & 0o777
+        precondition(copyAttrs.mode & 0o200 == 0)
         let (restored, _) = try await volume.createItem(
-            named: FSFileName(string: "file"), type: .file, inDirectory: dir, attributes: attrs)
+            named: FSFileName(string: "file"), type: .file, inDirectory: dir, attributes: copyAttrs)
+        // Creation may remove permissions under the daemon's umask.
+        let created = try await volume.attributes(FSItem.GetAttributesRequest(), of: restored)
+        precondition(created.mode & ~copyAttrs.mode == 0)
         try await volume.openItem(restored, modes: [.write])
         let copied = try await volume.write(contents: oldData, to: restored, at: 0)
         precondition(copied == content.count)
+        let infoAfterCopy = try await volume.attributes(FSItem.GetAttributesRequest(), of: restored)
+        precondition(infoAfterCopy.mode == created.mode)
+        // Closing the creator must also retire its write access.
+        try await volume.closeItem(restored, modes: [])
+        let writer = try restored.node()
+        precondition(writer.handle == nil)
+        if geteuid() != 0 {
+            do {
+                try await volume.openItem(restored, modes: [.write])
+                throw POSIXError(.EIO)
+            } catch POSIXError.EACCES {}
+        }
+        let writable = FSItem.SetAttributesRequest()
+        writable.mode = copyAttrs.mode | 0o200
+        _ = try await volume.setAttributes(writable, on: restored)
+        try await volume.openItem(restored, modes: [.write])
         let (scratch, _) = try await volume.createItem(
             named: name, type: .file, inDirectory: dir, attributes: attrs)
         try await volume.openItem(scratch, modes: [.write])
         try await volume.removeItem(scratch, named: name, fromDirectory: dir)
         // End the mount with two live writers. FSKit can send the final
         // reclaim after unmount, before deactivation and resource unload.
-        let writer = try restored.node()
         let unlinked = try scratch.node()
         precondition(writer.handle != nil && unlinked.handle != nil && unlinked.detached)
         await volume.unmount()

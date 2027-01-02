@@ -158,6 +158,9 @@ pub struct Filesystem {
     pub branches: Option<crate::branches::Router>,
     /// Branches share one object database. One network transfer at a time.
     pub network: Arc<std::sync::Mutex<()>>,
+    pub last_reader_close: Option<Instant>,
+    #[cfg(target_os = "macos")]
+    pub checkout_lookups: Option<std::collections::HashSet<PathBuf>>,
 }
 
 impl Filesystem {
@@ -224,6 +227,9 @@ impl Filesystem {
             last_access: Instant::now(),
             branches: None,
             network: Default::default(),
+            last_reader_close: None,
+            #[cfg(target_os = "macos")]
+            checkout_lookups: None,
         };
         state.update_submodules()?;
         Ok(state)
@@ -273,11 +279,16 @@ impl Filesystem {
         self.writers().next().is_some()
     }
 
+    pub fn reading_current(&self) -> bool {
+        self.handles.values().any(Handle::current_reader)
+    }
+
     pub fn commit(&mut self) -> anyhow::Result<CheckoutChanges> {
         let index = &mut self.index;
-        self.batch.commit(&self.repo, &self.config, |path| {
-            Self::index_change(index, &self.config, path);
-        })?;
+        self.batch
+            .commit(&self.repo, &self.config, &mut self.lfs, |path| {
+                Self::index_change(index, &self.config, path);
+            })?;
         let mut paths = CheckoutChanges::default();
         self.history.refresh(&self.repo, Some(&mut paths.days))?;
         Ok(paths)
@@ -288,10 +299,35 @@ impl Filesystem {
         self.checkout(upstream, None)
     }
 
+    #[cfg(test)]
     pub fn checkout(
         &mut self,
         upstream: git2::Oid,
-        mut changed: Option<&mut CheckoutChanges>,
+        changed: Option<&mut CheckoutChanges>,
+    ) -> anyhow::Result<bool> {
+        let mut paths = CheckoutChanges::default();
+        let notify = changed.is_some();
+        let paths = changed.unwrap_or(&mut paths);
+        let plan = self.prepare_checkout(upstream, paths, notify)?;
+        self.install_checkout(plan, paths, notify)
+    }
+
+    pub fn prepare_checkout(
+        &self,
+        upstream: git2::Oid,
+        paths: &mut CheckoutChanges,
+        notify: bool,
+    ) -> anyhow::Result<repository::Integration> {
+        // Share the actual merge diff with the search index and OS notifier.
+        let changed = (notify || self.index.is_some()).then_some(&mut paths.current);
+        repository::prepare_integration(&self.repo, &self.config, upstream, changed)
+    }
+
+    pub fn install_checkout(
+        &mut self,
+        plan: repository::Integration,
+        paths: &mut CheckoutChanges,
+        notify: bool,
     ) -> anyhow::Result<bool> {
         #[cfg(target_os = "linux")]
         {
@@ -300,33 +336,29 @@ impl Filesystem {
                 probes.clear();
             }
         }
-        // A warm search index needs the checkout diff even when the OS has
-        // no kernel cache notifier. Share the path set when both need it.
-        let mut local = std::collections::HashSet::new();
-        let mut paths = changed
-            .as_deref_mut()
-            .map(|changes| &mut changes.current)
-            .or(self.index.as_ref().map(|_| &mut local));
-        let result =
-            repository::integrate(&self.repo, &self.config, upstream, paths.as_deref_mut());
+        let result = plan.install(&self.repo, &self.config);
         if let (Some(index), Some(dir)) = (&mut self.index, &self.config.search_index)
-            && (result.is_err() || paths.is_none_or(|paths| !index.invalidate(dir, paths)))
+            && (result.is_err() || !index.invalidate(dir, &paths.current))
         {
             self.index = None;
         }
         // A failed checkout may have modified the worktree too. Only evict
         // reusable names. Active scans still own their original enumeration.
         #[cfg(target_os = "linux")]
-        if let Some(paths) = changed.as_deref() {
+        if notify {
             self.directories.invalidate(&paths.current);
         } else {
             self.directories = DirectoryCache::default();
         }
-        let push = result?;
+        result?;
+        if plan.conflicts > 0 {
+            self.progress.pending_conflicts += plan.conflicts;
+            self.progress.last_conflict = Some(plan.head);
+        }
         self.history
-            .refresh(&self.repo, changed.map(|paths| &mut paths.days))?;
+            .refresh(&self.repo, notify.then_some(&mut paths.days))?;
         self.update_submodules()?;
-        Ok(push)
+        Ok(plan.push)
     }
 
     fn view<'a>(&self, path: &'a Path) -> io::Result<View<'a>> {
@@ -553,6 +585,13 @@ impl Filesystem {
             View::Current(p) => {
                 let full = self.local(p)?;
                 let mut s = lstat(&full)?;
+                #[cfg(target_os = "macos")]
+                {
+                    if let Some(paths) = &mut self.checkout_lookups {
+                        paths.insert(p.to_owned());
+                    }
+                    s.st_ino = self.lfs.item_inode(s.st_ino);
+                }
                 if self.config.lfs.enabled
                     && s.st_mode & libc::S_IFMT == libc::S_IFREG
                     && Pointer::candidate(s.st_size as u64)
@@ -936,11 +975,15 @@ impl Filesystem {
         if let Some(router) = &mut self.branches {
             return router.release(id);
         }
+        let handle = self.handles.remove(&id).ok_or_else(|| errno(libc::EBADF))?;
+        if handle.current_reader() {
+            self.last_reader_close = Some(Instant::now());
+        }
         if let Handle::Working {
             path,
             dirty: Some(msg),
             ..
-        } = self.handles.remove(&id).ok_or_else(|| errno(libc::EBADF))?
+        } = handle
         {
             self.record(Some(&path), None, msg);
         }
@@ -1194,6 +1237,18 @@ impl Filesystem {
             UtimensatFlags::NoFollowSymlink,
         )?;
         Ok(())
+    }
+}
+
+impl Handle {
+    fn current_reader(&self) -> bool {
+        matches!(
+            self,
+            Self::Working {
+                writable: false,
+                ..
+            } | Self::Object(_, Some(_))
+        )
     }
 }
 

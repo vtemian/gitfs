@@ -49,7 +49,7 @@ enum Command {
     Sync {
         #[arg(default_value = ".")]
         mount: PathBuf,
-        /// Wait for the fetch, integration and any required push.
+        /// Wait for synchronization and report any automatically resolved conflicts.
         #[arg(long)]
         wait: bool,
     },
@@ -233,7 +233,7 @@ impl Drop for Server {
 struct Answer {
     client: UnixStream,
     waiting: usize,
-    success: String,
+    notices: Vec<(Shared, git2::Oid, String)>,
     failures: Vec<String>,
 }
 
@@ -250,7 +250,7 @@ impl Reply {
         let answer = Arc::new(std::sync::Mutex::new(Answer {
             client,
             waiting: events.len(),
-            success: String::new(),
+            notices: Vec::new(),
             failures: Vec::new(),
         }));
         let branches: Vec<_> = events.iter().map(|(branch, _)| branch.clone()).collect();
@@ -260,23 +260,61 @@ impl Reply {
         })
     }
 
+    pub fn synchronized(self, state: &Shared, notice: (usize, Option<git2::Oid>)) {
+        let notice = match notice {
+            (count @ 1.., Some(head)) => Some((state.clone(), head, count)),
+            _ => None,
+        };
+        self.finish(None, notice);
+    }
+
     pub fn send(self, message: &str) {
+        self.finish(message.strip_prefix("ERR "), None);
+    }
+
+    fn finish(self, failure: Option<&str>, notice: Option<(Shared, git2::Oid, usize)>) {
         let Ok(mut answer) = self.answer.lock() else {
             return;
         };
-        match (message.strip_prefix("ERR "), &self.branch) {
-            (Some(failure), Some(branch)) => answer.failures.push(format!("{branch}: {failure}")),
-            (Some(failure), None) => answer.failures.push(failure.to_owned()),
-            (None, _) => answer.success = message.to_owned(),
+        if let Some(failure) = failure {
+            answer.failures.push(match self.branch {
+                Some(branch) => format!("{branch}: {failure}"),
+                None => failure.to_owned(),
+            });
+        } else if let Some((state, head, count)) = notice {
+            let branch = self
+                .branch
+                .map_or(String::new(), |b| format!("\nBranch: {b}"));
+            let text =
+                format!("{branch}\nConflicts resolved: {count}\nLast conflicting merge: {head}");
+            answer.notices.push((state, head, text));
         }
         answer.waiting -= 1;
-        if answer.waiting == 0 {
-            let message = if answer.failures.is_empty() {
-                std::mem::take(&mut answer.success)
-            } else {
-                format!("ERR {}", answer.failures.join("; "))
-            };
+        if answer.waiting != 0 {
+            return;
+        }
+        if !answer.failures.is_empty() {
+            let message = format!("ERR {}", answer.failures.join("; "));
             let _ = answer.client.write_all(message.as_bytes());
+            return;
+        }
+        let mut message = String::from("OK synchronized");
+        for (_, _, text) in &answer.notices {
+            message.push_str(text);
+        }
+        if answer.client.write_all(message.as_bytes()).is_err() {
+            return;
+        }
+        // A faster branch may have merged again while waiting for the others.
+        // Never acknowledge a conflict that wasn't in this client's reply.
+        let notices = std::mem::take(&mut answer.notices);
+        drop(answer);
+        for (state, head, _) in notices {
+            if let Ok(mut fs) = lock(&state)
+                && fs.progress.last_conflict == Some(head)
+            {
+                fs.progress.pending_conflicts = 0;
+            }
         }
     }
 }
@@ -333,8 +371,11 @@ fn report(fs: &crate::fs::Filesystem) -> Result<String> {
     let failure = progress
         .error
         .map_or_else(|| "none".into(), |issue| issue.to_string());
+    let conflict = progress.last_conflict.map_or_else(String::new, |head| {
+        format!("\nLast conflicting merge: {head}")
+    });
     Ok(format!(
-        "Branch: {branch}\nLocal: {local}\nOrigin: {remote} ({ahead} ahead, {behind} behind)\nPending paths: {}\nOpen writers: {}\nNetwork: {}\nRetry: {retry}\nLast push: {last_push}\nCheckout: {storage} ({})\nHistory: {history}\nLast error: {failure}",
+        "Branch: {branch}\nLocal: {local}\nOrigin: {remote} ({ahead} ahead, {behind} behind)\nPending paths: {}\nOpen writers: {}\nNetwork: {}\nRetry: {retry}\nLast push: {last_push}\nCheckout: {storage} ({})\nHistory: {history}\nLast error: {failure}{conflict}",
         fs.pending_paths(),
         fs.writers().count(),
         progress.network,
@@ -363,6 +404,53 @@ mod tests {
         let mut response = String::new();
         peer.read_to_string(&mut response).unwrap();
         response
+    }
+
+    #[test]
+    fn acknowledge_conflicts_only_after_delivering_the_combined_reply() {
+        let a = crate::tests::fixture("");
+        let b = crate::tests::fixture("");
+        let states = [a.fs, b.fs].map(|fs| Arc::new(std::sync::Mutex::new(fs)));
+        let events =
+            ["main", "demo"].map(|name| (Some(name.to_owned()), std::sync::mpsc::channel().0));
+        let head = git2::Oid::from_bytes(&[1; 20]).unwrap();
+        let newer = git2::Oid::from_bytes(&[2; 20]).unwrap();
+        for state in &states {
+            let mut fs = lock(state).unwrap();
+            fs.progress.pending_conflicts = 1;
+            fs.progress.last_conflict = Some(head);
+        }
+        let replies = || {
+            let (client, peer) = UnixStream::pair().unwrap();
+            let mut replies = Reply::split(client, &events);
+            (replies.next().unwrap(), replies.next().unwrap(), peer)
+        };
+        let (first, last, peer) = replies();
+        first.synchronized(&states[0], (1, Some(head)));
+        last.send("ERR offline");
+        drop(peer);
+        assert_eq!(lock(&states[0]).unwrap().progress.pending_conflicts, 1);
+        let (first, last, peer) = replies();
+        drop(peer);
+        first.synchronized(&states[0], (1, Some(head)));
+        last.synchronized(&states[1], (1, Some(head)));
+        assert_eq!(lock(&states[0]).unwrap().progress.pending_conflicts, 1);
+        assert_eq!(lock(&states[1]).unwrap().progress.pending_conflicts, 1);
+
+        let (first, last, mut peer) = replies();
+        first.synchronized(&states[0], (1, Some(head)));
+        assert_eq!(lock(&states[0]).unwrap().progress.pending_conflicts, 1);
+        lock(&states[0]).unwrap().progress.last_conflict = Some(newer);
+        last.synchronized(&states[1], (1, Some(head)));
+        let mut response = String::new();
+        peer.read_to_string(&mut response).unwrap();
+        for branch in ["main", "demo"] {
+            assert!(response.contains(&format!(
+                "Branch: {branch}\nConflicts resolved: 1\nLast conflicting merge: {head}"
+            )));
+        }
+        assert_eq!(lock(&states[0]).unwrap().progress.pending_conflicts, 1);
+        assert_eq!(lock(&states[1]).unwrap().progress.pending_conflicts, 0);
     }
 
     #[test]

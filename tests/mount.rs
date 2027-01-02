@@ -51,6 +51,12 @@ impl Mounted {
         }
     }
 
+    // FUSE can deliver RELEASE after close(2) returns. Wait for the worker
+    // to observe the close before testing an explicit sync after a write.
+    fn wait_for_close(&mut self, project: &Project) {
+        self.until(|| control(project, &["status"], true).contains("Open writers: 0"));
+    }
+
     fn unmount(&self) -> std::io::Result<()> {
         #[cfg(target_os = "linux")]
         let mut command = Command::new("fusermount3");
@@ -373,6 +379,7 @@ fn writable_metadata_tracks_local_mutations_without_waiting_for_expiry() {
     fs::create_dir(&dst).unwrap();
     assert!(dst.is_dir());
     fs::write(dst.join("child"), "saved").unwrap();
+    m.wait_for_close(&project);
     control(&project, &["sync", "--wait"], true);
     assert_eq!(
         git(&project.remote, &["show", "main:target/child"]),
@@ -424,6 +431,7 @@ fn local_commit_refreshes_cached_history_day_before_sync_returns() {
     // Git timestamps have one-second precision. Cross a tick before the edit.
     m.until(|| chrono::Local::now().timestamp() > initial);
     fs::write(m.mount.join("current/seed"), "local").unwrap();
+    m.wait_for_close(&project);
     assert_eq!(held.metadata().unwrap().mtime(), initial);
     control(&project, &["sync", "--wait"], true);
     let timestamp = git(&project.remote, &["log", "-1", "--format=%ct", "main"])
@@ -661,6 +669,95 @@ fn checkout_invalidates_cached_attributes_before_sync_returns() {
         drop(parent);
         m.finish();
     }
+}
+
+// presslabs/gitfs#185 reported EFAULT while listing a directory whose child
+// had an accented name. Cover the kernel's directory encoding in both views.
+#[test]
+#[ignore = "requires permission to mount GitFS"]
+fn accented_directory_names_list_in_current_and_history() {
+    let project = seeded_project();
+    // Precomposed U+00ED, as most keyboards and Git hosts produce it.
+    let (accented, renamed) = ("gh\u{ed}", "another gh\u{ed} folder");
+    let seeded = project.peer.join("abc");
+    fs::create_dir_all(seeded.join(accented)).unwrap();
+    fs::create_dir(seeded.join("plain")).unwrap();
+    fs::write(seeded.join(accented).join("file.txt"), "accented").unwrap();
+    fs::write(seeded.join("plain/file.txt"), "plain").unwrap();
+    let initial = project.publish("accented directory");
+    let mut m = Mounted::start_with_options(
+        &project,
+        &[
+            "-o",
+            "merge_timeout=60,fetch_timeout=60,idle_fetch_timeout=60",
+        ],
+    );
+    let parent = m.mount.join("current/abc");
+    m.until(|| parent.is_dir());
+    // Compare exact names. A lossy or renormalized entry would not match.
+    let list = |dir: &std::path::Path| {
+        let mut names = dir
+            .read_dir()
+            .unwrap()
+            .map(|item| item.unwrap().file_name().into_string().unwrap())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    };
+    let check = |dir: &std::path::Path, name: &str| {
+        assert_eq!(list(dir), [name, "plain"]);
+        assert!(dir.join(name).is_dir());
+        assert_eq!(list(&dir.join(name)), ["file.txt"]);
+        assert_eq!(
+            fs::read(dir.join(name).join("file.txt")).unwrap(),
+            b"accented"
+        );
+        assert_eq!(fs::read(dir.join("plain/file.txt")).unwrap(), b"plain");
+    };
+    let snapshot = |id: &str| {
+        fs::read_dir(m.mount.join("history"))
+            .unwrap()
+            .flat_map(|day| fs::read_dir(day.unwrap().path()).unwrap())
+            .map(|entry| entry.unwrap().path())
+            .find(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .ends_with(&id[..10])
+            })
+            .map(|p| p.join("abc"))
+    };
+    check(&parent, accented);
+    let old = snapshot(&initial).unwrap();
+    check(&old, accented);
+
+    fs::rename(parent.join(accented), parent.join(renamed)).unwrap();
+    check(&parent, renamed);
+    assert!(!parent.join(accented).try_exists().unwrap());
+    control(&project, &["sync", "--wait"], true);
+    let head = git(&project.remote, &["rev-parse", "main"]);
+    assert_ne!(head, initial);
+    assert_eq!(
+        git(
+            &project.remote,
+            &[
+                "-c",
+                "core.quotePath=false",
+                "ls-tree",
+                "-r",
+                "--name-only",
+                "main",
+                "abc"
+            ],
+        ),
+        format!("abc/{renamed}/file.txt\nabc/plain/file.txt")
+    );
+    check(&parent, renamed);
+    let new = snapshot(&head).unwrap();
+    check(&new, renamed);
+    assert!(!new.join(accented).try_exists().unwrap());
+    check(&old, accented);
+    m.finish();
 }
 
 fn seeded_project() -> Project {
@@ -903,7 +1000,7 @@ fn mounted_lfs_retries_a_disconnected_batch_endpoint() {
     git(checkout, &["config", "lfs.transfer.maxretries", "1"]);
     assert_eq!(fs::read(&path).unwrap(), b"from peer");
     fs::write(&path, b"from mount").unwrap();
-    m.until(|| control(&project, &["status"], true).contains("Open writers: 0"));
+    m.wait_for_close(&project);
     control(&project, &["sync", "--wait"], true);
     let status = control(&project, &["status"], true);
     assert!(status.contains("confirmed via fallback HTTPS"), "{status}");
@@ -1017,7 +1114,7 @@ fn status_observes_fetch_during_writes_and_sync_waits_for_push() {
     assert_eq!(fs::read(&seed).unwrap(), b"before");
     assert_eq!(git(&project.remote, &["rev-parse", "main"]), incoming);
     drop(file);
-    m.until(|| control(&project, &["status"], true).contains("Open writers: 0"));
+    m.wait_for_close(&project);
     assert_eq!(
         control(&project, &["sync", "--wait"], true).trim(),
         "synchronized"
@@ -1043,6 +1140,36 @@ fn status_observes_fetch_during_writes_and_sync_waits_for_push() {
 
 #[test]
 #[ignore = "requires permission to mount GitFS"]
+fn sync_reports_a_background_conflict_once_and_status_keeps_the_merge_id() {
+    let project = seeded_project();
+    let mut m = Mounted::start_with_options(&project, &["-o", "merge_timeout=0.1"]);
+    let file = m.mount.join("current/seed");
+    m.until(|| file.is_file());
+    let mut writer = fs::File::create(&file).unwrap();
+    std::io::Write::write_all(&mut writer, b"local").unwrap();
+    fs::write(project.peer.join("seed"), b"peer").unwrap();
+    project.publish("change the same line");
+    drop(writer);
+    m.until(|| git(&project.remote, &["show", "main:seed"]) == "local");
+    let head = git(&project.remote, &["rev-parse", "main"]);
+    let marker = format!("Last conflicting merge: {head}");
+    assert!(control(&project, &["status"], true).contains(&marker));
+    let message = control(&project, &["sync", "--wait"], true);
+    assert_eq!(
+        message.trim(),
+        format!("synchronized\nConflicts resolved: 1\n{marker}")
+    );
+    assert_eq!(
+        control(&project, &["sync", "--wait"], true).trim(),
+        "synchronized"
+    );
+    assert!(control(&project, &["status"], true).contains(&marker));
+    assert_eq!(git(&project.remote, &["show", "main^2:seed"]), "peer");
+    m.finish();
+}
+
+#[test]
+#[ignore = "requires permission to mount GitFS"]
 fn explicit_sync_reports_failure_and_can_retry_offline_commit() {
     let project = seeded_project();
     let mut m = Mounted::start_with_options(
@@ -1057,7 +1184,7 @@ fn explicit_sync_reports_failure_and_can_retry_offline_commit() {
     let backup = project.remote.with_extension("offline");
     fs::rename(&project.remote, &backup).unwrap();
     fs::write(&seed, b"saved offline").unwrap();
-    m.until(|| control(&project, &["status"], true).contains("Open writers: 0"));
+    m.wait_for_close(&project);
     let error = control(&project, &["sync", "--wait"], false);
     assert!(
         error.contains("fetch failed") && error.contains("retry in"),
@@ -1118,6 +1245,7 @@ fn shallow_mount_pushes_and_remounts_after_upstream_advances() {
     fs::write(current.join("local"), "saved").unwrap();
     fs::write(project.peer.join("seed"), "three").unwrap();
     project.publish("third");
+    m.wait_for_close(&project);
     control(&project, &["sync", "--wait"], true);
     assert_eq!(git(&project.remote, &["show", "main:local"]), "saved");
     assert_eq!(fs::read(current.join("seed")).unwrap(), b"three");
@@ -1276,6 +1404,7 @@ fn check_writable_search(options: &str) {
     assert!(search("replacement").is_empty());
     assert!(search("before").is_empty());
     assert_eq!(search("decision"), ["seed"]);
+    m.wait_for_close(&project);
     control(&project, &["sync", "--wait"], true);
     assert_eq!(search("decision"), ["seed"]);
     fs::remove_file(seed).unwrap();
@@ -1527,7 +1656,7 @@ fn mounted_fallback_reports_delivery_and_returns_to_origin() {
     );
     for (file, via) in [("first", "fallback HTTPS"), ("second", "origin")] {
         fs::write(current.join(file), file).unwrap();
-        m.until(|| control(&project, &["status"], true).contains("Open writers: 0"));
+        m.wait_for_close(&project);
         control(&project, &["sync", "--wait"], true);
         let status = control(&project, &["status"], true);
         let head = git(&project.remote, &["rev-parse", "main"]);
@@ -1628,4 +1757,114 @@ fn mounted_branches_are_independent_sibling_directories() {
         git(&project.remote, &["show", "feature/login:final"]),
         "login shutdown"
     );
+}
+
+// An invalid ignore pattern stops startup after the clone, before any mount.
+fn failed_startup(options: &str) -> String {
+    let project = seeded_project();
+    let mut args = project.args();
+    args[0] = format!("file://{}", project.remote.display());
+    let out = Command::new(BIN)
+        .args(args)
+        .args(["-o", "hard_ignore=["])
+        .args(["-o", options])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(!stderr.contains("remote.git"), "{stderr}");
+    assert!(!stderr.contains("Mounted at"), "{stderr}");
+    let error = stderr.lines().last().unwrap();
+    assert!(
+        error.starts_with("gitfs: filesystem initialization failed"),
+        "{stderr}"
+    );
+    stderr
+}
+
+#[test]
+fn progress_reports_clone_phases_and_keeps_the_startup_error_visible() {
+    // Cover the libgit2 transfer and the shallow clone made by Git.
+    for options in ["progress=true", "progress=true,depth=1"] {
+        let stderr = failed_startup(options);
+        let lines: Vec<_> = stderr.lines().collect();
+        let position = |line: &str| {
+            lines
+                .iter()
+                .position(|l| *l == line)
+                .unwrap_or_else(|| panic!("missing {line:?} with {options}: {stderr}"))
+        };
+        let fetched = position("gitfs: Fetching objects 100% (3/3)");
+        let checked_out = position("gitfs: Checking out files 100% (1/1)");
+        let indexing = position("gitfs: Indexing history");
+        assert!(fetched < checked_out && checked_out < indexing, "{stderr}");
+        assert_eq!(indexing, lines.len() - 2, "{stderr}");
+    }
+}
+
+#[test]
+fn scripted_mounts_print_no_progress() {
+    // Without a terminal on stderr, only an explicit option enables progress.
+    for options in ["progress=auto", "progress=false", "depth=1"] {
+        let stderr = failed_startup(options);
+        assert_eq!(stderr.lines().count(), 1, "{options}: {stderr}");
+    }
+}
+
+#[test]
+#[ignore = "requires permission to mount GitFS"]
+fn progress_reports_readiness_only_for_a_usable_mount() {
+    use std::io::{BufRead, BufReader};
+    for options in ["progress=true", "progress=true,depth=1"] {
+        let project = seeded_project();
+        let mut child = Command::new(BIN)
+            .args(project.args())
+            .args(["-o", options])
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Read on another thread so a missing report fails instead of hanging.
+        let stderr = BufReader::new(child.stderr.take().unwrap());
+        let (tx, output) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            for line in stderr.lines().map_while(Result::ok) {
+                let _ = tx.send(line);
+            }
+        });
+        let m = Mounted {
+            child,
+            mount: project.mount.clone(),
+            unmounted: false,
+            timeout: Duration::from_secs(12),
+        };
+        let seed = m.mount.join("current/seed");
+        let ready = format!(
+            "gitfs: Mounted at {}",
+            m.mount.canonicalize().unwrap().display()
+        );
+        let mut seen = Vec::new();
+        while seen.last() != Some(&ready) {
+            let line = output
+                .recv_timeout(m.timeout)
+                .unwrap_or_else(|_| panic!("no readiness report with {options}: {seen:?}"));
+            if line == ready {
+                // No polling. The branch must be readable as soon as it is announced.
+                assert_eq!(fs::read(&seed).unwrap(), b"before");
+            } else {
+                assert!(!line.contains("Mounted at"), "{line}");
+            }
+            seen.push(line);
+        }
+        let position = |line: &str| {
+            seen.iter()
+                .position(|l| l == line)
+                .unwrap_or_else(|| panic!("missing {line:?} with {options}: {seen:?}"))
+        };
+        assert!(
+            position("gitfs: Checking out files 100% (1/1)")
+                < position("gitfs: Starting the filesystem")
+        );
+        assert_eq!(position(&ready), seen.len() - 1, "{seen:?}");
+        m.finish();
+    }
 }

@@ -52,7 +52,9 @@ If only the remote changed, GitFS advances the local branch to match. If both si
 
 ### Conflicting edits
 
-When Git cannot merge two edits to a file, **GitFS keeps the entire local version of that file**. A local deletion wins too. The warning lists both commit IDs. Both parent snapshots stay available in `history/` so you can recover the other version.
+In the development build, when two writers change the same passage in an existing text file, **the mount doing the merge keeps its local edit for that passage**. GitFS also incorporates changes Git can merge independently elsewhere in the file. The merge commit retains both parents. See [the two-writer example](synchronization.md#two-writers) for the notification and recovery steps.
+
+GitFS keeps the local version for unresolved binary, symlink, file type and delete/edit conflicts, and for conflicting additions without a common file. A local deletion still wins. The text fallback also skips Git LFS pointers and paths with a non-text merge driver. Versions through 3.1.0 keep the whole local file for unresolved text conflicts too.
 
 ### Unmounting
 

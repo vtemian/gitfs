@@ -41,6 +41,7 @@ pub(super) enum Request {
     Open {
         path: Bytes,
         writable: bool,
+        inode: Option<u64>,
     },
     Read {
         handle: u64,
@@ -61,6 +62,8 @@ pub(super) enum Request {
     Create {
         path: Bytes,
         mode: u32,
+        #[serde(default)]
+        keep_open: bool,
     },
     Mkdir {
         path: Bytes,
@@ -102,6 +105,7 @@ pub(super) enum Request {
         path: Bytes,
         size: u64,
         handle: Option<u64>,
+        inode: Option<u64>,
     },
 }
 
@@ -112,6 +116,22 @@ fn time([tv_sec, tv_nsec]: [i64; 2]) -> libc::timespec {
 impl Request {
     pub(super) fn run(&self, fs: &mut Filesystem) -> io::Result<Value> {
         use Request::*;
+        // Lookup and open are separate FSKit callbacks. Check the original
+        // inode under the same lock as open/truncate, including on LFS retry.
+        // Older extensions omit it and virtual snapshots have no inode.
+        if let Open { path, inode, .. }
+        | Truncate {
+            path,
+            inode,
+            handle: None,
+            ..
+        } = self
+            && let Some(expected) = *inode
+            && expected != 0
+            && fs.stat(path.path())?.st_ino != expected
+        {
+            return Err(errno(libc::ESTALE));
+        }
         match self {
             Stat { path, handle } => {
                 let s = if let Some(id) = handle {
@@ -165,6 +185,7 @@ impl Request {
             Open {
                 path,
                 writable: false,
+                ..
             } => return Ok(json!(fs.open(path.path(), libc::O_RDONLY, None)?)),
             Close { handle } => fs.release(*handle)?,
             Flush { handle } => fs.flush(*handle, false, false)?,
@@ -172,14 +193,22 @@ impl Request {
             Open {
                 path,
                 writable: true,
+                ..
             } => return Ok(json!(fs.open(path.path(), libc::O_RDWR, None)?)),
             Write {
                 handle,
                 offset,
                 data,
             } => return Ok(json!(fs.write(*handle, &data.0, *offset)?)),
-            Create { path, mode } => {
+            Create {
+                path,
+                mode,
+                keep_open,
+            } => {
                 let id = fs.open(path.path(), libc::O_RDWR, Some(*mode))?;
+                if *keep_open {
+                    return Ok(json!(id));
+                }
                 fs.release(id)?;
             }
             Mkdir { path, mode } => fs.mkdir(path.path(), *mode)?,
@@ -195,7 +224,9 @@ impl Request {
                 access,
                 modified,
             } => fs.utimens(path.path(), [time(*access), time(*modified)])?,
-            Truncate { path, size, handle } => fs.truncate(path.path(), *size, *handle)?,
+            Truncate {
+                path, size, handle, ..
+            } => fs.truncate(path.path(), *size, *handle)?,
         }
         Ok(json!(true))
     }
@@ -208,6 +239,78 @@ mod tests {
 
     fn run(fs: &mut Filesystem, request: Value) -> io::Result<Value> {
         serde_json::from_value::<Request>(request).unwrap().run(fs)
+    }
+
+    #[test]
+    fn checkout_between_lookup_and_open_requires_a_fresh_item() {
+        let mut f = fixture("");
+        let fs = &mut f.fs;
+        let path = STANDARD.encode("/current/file");
+        let stat = json!({"op":"stat","path":path});
+        let old = run(fs, stat.clone()).unwrap()["inode"].clone();
+        let remote = git2::Repository::open(&fs.config.remote).unwrap();
+        crate::tests::upstream(&remote, &[("file", Some(b"longer replacement\n"))]);
+        let tip = crate::repository::fetch(&fs.repo, &fs.config).unwrap();
+        fs.integrate(tip).unwrap();
+        for request in [
+            json!({"op":"open","path":path,"writable":false,"inode":old}),
+            json!({"op":"open","path":path,"writable":true,"inode":old}),
+            json!({"op":"truncate","path":path,"size":0,"inode":old}),
+        ] {
+            assert_eq!(
+                run(fs, request).unwrap_err().raw_os_error(),
+                Some(libc::ESTALE)
+            );
+        }
+        let new = run(fs, stat).unwrap();
+        assert_ne!(old, new["inode"]);
+        let h = run(
+            fs,
+            json!({"op":"open","path":path,"writable":false,"inode":new["inode"]}),
+        )
+        .unwrap();
+        let data = run(fs, json!({"op":"read","handle":h,"length":512,"offset":0})).unwrap();
+        assert_eq!(data, STANDARD.encode(b"longer replacement\n"));
+        run(fs, json!({"op":"close","handle":h})).unwrap();
+    }
+
+    #[test]
+    fn local_lfs_replacements_keep_the_same_fskit_item() {
+        let mut f = fixture("lfs_size_threshold=0");
+        let fs = &mut f.fs;
+        let path = STANDARD.encode("/current/file");
+        let stat = json!({"op":"stat","path":path});
+        let old = run(fs, stat.clone()).unwrap()["inode"].clone();
+        let attrs = Path::new("/current/.gitattributes");
+        let attr = fs.open(attrs, libc::O_RDWR, Some(0o644)).unwrap();
+        fs.write(attr, b"file filter=lfs -text\n", 0).unwrap();
+        fs.release(attr).unwrap();
+        let open = json!({"op":"open","path":path,"writable":true,"inode":old});
+        let h = run(fs, open.clone()).unwrap();
+        run(
+            fs,
+            json!({"op":"write","handle":h,"offset":0,"data":STANDARD.encode(b"X")}),
+        )
+        .unwrap();
+        run(fs, json!({"op":"close","handle":h})).unwrap();
+        fs.commit().unwrap();
+        assert_eq!(run(fs, stat.clone()).unwrap()["inode"], old);
+        let h = run(fs, open).unwrap();
+        run(fs, json!({"op":"close","handle":h})).unwrap();
+        assert_eq!(run(fs, stat.clone()).unwrap()["inode"], old);
+        fs.commit().unwrap();
+        run(
+            fs,
+            json!({"op":"truncate","path":path,"size":3,"inode":old}),
+        )
+        .unwrap();
+        fs.commit().unwrap();
+        assert_eq!(run(fs, stat).unwrap()["inode"], old);
+        let read = json!({"op":"open","path":path,"writable":false,"inode":old});
+        let h = run(fs, read).unwrap();
+        let data = run(fs, json!({"op":"read","handle":h,"length":512,"offset":0})).unwrap();
+        assert_eq!(data, STANDARD.encode(b"Xri"));
+        run(fs, json!({"op":"close","handle":h})).unwrap();
     }
 
     #[test]
