@@ -319,6 +319,12 @@ pub const SECTIONS: &[(&str, &[MountOption])] = &[
                 "Keep the mount in this terminal",
             ),
             opt(
+                &["progress"],
+                "auto|true|false",
+                "auto",
+                "Show startup progress on stderr. In auto mode, show it only on a terminal",
+            ),
+            opt(
                 &["allow_root"],
                 "BOOL",
                 "true",

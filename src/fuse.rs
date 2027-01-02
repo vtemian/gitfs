@@ -147,7 +147,16 @@ extern "C" fn init(_conn: Buffer, cfg: Buffer) -> Buffer {
             log::warn!("libfuse custom I/O unavailable, disabling writable metadata caching");
         }
     }
-    let _ = m.worker.set(Worker::start(m.state.clone()));
+    let target = m.state.lock().ok().map(|fs| fs.config.mount.clone());
+    let worker = Worker::start(m.state.clone());
+    // The kernel mount exists and requests are served from here on. This
+    // runs after daemonizing, so the report uses its own copy of stderr.
+    if worker.is_ok()
+        && let Some(target) = target
+    {
+        crate::startup::mounted(&target);
+    }
+    let _ = m.worker.set(worker);
     mount.cast()
 }
 

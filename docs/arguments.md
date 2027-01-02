@@ -59,7 +59,7 @@ See [Git LFS setup and recovery](mounts.md#git-lfs). Install the Git LFS client 
 | `fetch_timeout` | 30 | Active polling interval in seconds, including while a writer is open |
 | `min_idle_times` | 10 | Number of quiet periods without filesystem requests or open writers before idle polling |
 | `idle_fetch_timeout` | 1800 | Idle polling interval in seconds |
-| `fallback_url` | Unset | [Alternate HTTPS or SSH URL](synchronization.md#use-a-fallback-url) for the same repository when a sync connection fails. Available in source builds from `main`. The 3.0.0 release binaries lack this option |
+| `fallback_url` | Unset | [Alternate HTTPS or SSH URL](synchronization.md#use-a-fallback-url) for the same repository when a sync connection fails. Requires GitFS 3.1.0 or later. The macOS 3.0.0 package lacks this option |
 | `username` | URL user | Username for HTTP authentication with a password |
 | `password` | Empty | HTTP password or token. Prefer a Git credential helper to keep secrets out of process arguments |
 | `ssh_user` | URL user or git | SSH login |
@@ -75,12 +75,30 @@ On Linux, [`mount -t fuse.gitfs`](mounts.md#linux-mount) also accepts `exec`, `n
 | --- | --- | --- |
 | `user`, `group` | Effective user and group | Names used for the ownership displayed by GitFS. Process privileges stay unchanged |
 | `foreground` | false | Keep the mount in this terminal |
+| `progress` | auto | Show startup phases on stderr while the repository is cloned and mounted. `auto` enables them when stderr is a terminal. Use `true` or `false` to override |
 | `allow_root` | true | Linux only. Allow the mounting user and root |
 | `allow_other` | false | Linux only. Allow other users subject to kernel permissions. Takes precedence over allow_root |
 | `debug` | false | Enable debug logging. On Linux, also enable FUSE diagnostics and run in the foreground |
 | `log` | syslog | System log, a daily rotated file, or `-` for stdout in foreground mode |
 | `log_level` | warning | error, warning, info or debug |
 | `sentry_dsn` | `SENTRY_DSN` | Send fixed error categories and the GitFS version asynchronously. Detailed messages stay local. An empty value disables reporting |
+
+### Startup progress
+
+Since GitFS 3.1.0, when you start a mount from a terminal, GitFS shows the current startup phase on stderr:
+
+```text
+gitfs: Fetching objects 45% (5380/11956), 12.4 MiB
+gitfs: Resolving deltas 100% (7741/7741)
+gitfs: Checking out files 100% (1893/1893)
+gitfs: Indexing history
+gitfs: Starting the filesystem
+gitfs: Mounted at /mnt/data
+```
+
+Counts appear when fetching objects, resolving deltas or checking out files reports a total. Other phases show only their name. A local path cloned without a transfer and a reused `repo_path` report phases without counts. `Mounted at` is printed only after the mount accepts requests. If startup fails, the error follows the last phase.
+
+Progress lines contain fixed phase names, counters and the mount point. They never include the remote URL, credentials or messages from the server. Mounts started from scripts, `/etc/fstab` or a service stay quiet because stderr isn't a terminal. Set `-o progress=false` to silence an interactive mount, or `-o progress=true` to write progress to a pipe or file. There, rapid updates are combined into at most one line per second, plus the final count of each phase.
 
 ### FUSE and logging
 

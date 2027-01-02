@@ -1,0 +1,46 @@
+{
+  "label": "DGX Spark, Ubuntu 24.04, ext4 on NVMe",
+  "revision": "302bc8e947a5cc9679b691ea210fefc59903d85c",
+  "system": "Linux",
+  "release": "6.17.0-1029-nvidia",
+  "machine": "aarch64",
+  "cpus": 20,
+  "python": "3.12.3",
+  "git": "git version 2.43.0",
+  "gitfs": "gitfs 3.0.0",
+  "started": "2026-12-24T16:36:41Z",
+  "load_at_start": 34.1591796875,
+  "options": {
+    "methods": [
+      "markdown",
+      "git-save",
+      "git-batch",
+      "gitfs",
+      "gitfs-sync"
+    ],
+    "scenarios": [
+      "concurrent"
+    ],
+    "reps": 5,
+    "quiet": 1.0,
+    "fetch": 2.0,
+    "saves": 15,
+    "ops": 24,
+    "think": [
+      0.4,
+      2.0
+    ],
+    "fleets": [
+      2,
+      8
+    ],
+    "depths": [
+      40,
+      400
+    ],
+    "idle": 15.0,
+    "no_kill": false
+  },
+  "finished": "2026-12-24T17:07:53Z",
+  "load_at_finish": 46.80126953125
+}

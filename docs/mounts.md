@@ -143,4 +143,4 @@ git -C "$checkout" diff HEAD
 git -C "$checkout" log --oneline --branches --not --remotes
 ```
 
-Recover pending work before reusing a checkout. For [conflicts](how-it-works.md#synchronization), GitFS keeps the entire local version of the affected file, including local deletions. The merge commit retains both parents.
+Recover pending work before reusing a checkout. A merge commit retains both parents. See [conflicting edits](how-it-works.md#conflicting-edits) for which changes GitFS keeps and [how to compare the two versions](synchronization.md#two-writers).
