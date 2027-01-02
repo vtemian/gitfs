@@ -16,7 +16,7 @@ use std::{
         fs::{OpenOptionsExt, PermissionsExt},
     },
     path::Path,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -104,7 +104,11 @@ impl Endpoint {
         // Only the request loop owns the connection. The worker's final
         // sync after unmount must not depend on an unloaded extension.
         let active = Arc::downgrade(operations);
+        // All branch workers share one stream. Keep each batch together
+        // with its acknowledgement and any retries, outside the checkout lock.
+        let stream = Mutex::new(stream);
         fs.invalidate = Some(Arc::new(move |changes| {
+            let stream = stream.lock().map_err(|_| InvalidationFailure)?;
             if active.strong_count() == 0 {
                 return Ok(false);
             }
@@ -212,7 +216,6 @@ pub(super) fn serve(mut client: &TcpStream, state: &Shared) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::tests::fixture;
-    use std::sync::Mutex;
 
     fn connect(endpoint: &Endpoint, proof: &[u8]) -> TcpStream {
         // Unlike the mount supervisor, these tests call accept exactly once
@@ -241,7 +244,7 @@ mod tests {
         operations.read_exact(&mut proof).unwrap();
         endpoint.install_notifications(&mut f.fs, &connection);
         let notify = f.fs.invalidate.clone().unwrap();
-        let mut acknowledge = |ack| {
+        let read_batch = |mut client: &TcpStream| {
             let mut length = [0; 4];
             client.read_exact(&mut length).unwrap();
             let mut frame = vec![0; u32::from_be_bytes(length) as usize];
@@ -251,7 +254,6 @@ mod tests {
                 paths,
                 ["/note", "/versions", "/versions/2026-12-20"].map(|p| STANDARD.encode(p))
             );
-            client.write_all(&[ack]).unwrap();
         };
         let changes = || CheckoutChanges {
             current: [Path::new("note").to_owned()].into(),
@@ -260,13 +262,37 @@ mod tests {
         };
         let retry = notify.clone();
         let worker = std::thread::spawn(move || retry(changes()));
-        acknowledge(0);
+        read_batch(&client);
+        client.write_all(&[0]).unwrap();
         assert!(!worker.is_finished());
-        acknowledge(1);
+        read_batch(&client);
+        // A sibling branch cannot start its frame before this retry is acknowledged.
+        let other = notify.clone();
+        let (ready, started) = std::sync::mpsc::channel();
+        let sibling = std::thread::spawn(move || {
+            ready.send(()).unwrap();
+            other(changes())
+        });
+        started.recv().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        assert!(matches!(
+            client.peek(&mut [0]).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+        ));
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        client.write_all(&[1]).unwrap();
         assert!(worker.join().unwrap().unwrap());
+        read_batch(&client);
+        client.write_all(&[1]).unwrap();
+        assert!(sibling.join().unwrap().unwrap());
         let worker = std::thread::spawn(move || notify(changes()));
         for _ in 0..3 {
-            acknowledge(0);
+            read_batch(&client);
+            client.write_all(&[0]).unwrap();
         }
         assert!(worker.join().unwrap().is_err());
         assert_eq!(operations.read(&mut proof).unwrap(), 0);
