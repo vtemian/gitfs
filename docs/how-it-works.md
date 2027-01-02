@@ -27,7 +27,7 @@ Private checkout                      Remote
 2. GitFS waits until every writer on the mount has closed and five seconds have passed since the last change. It groups those edits into **one commit**. If the file tree is unchanged, it skips the commit.
 3. GitFS checks the remote for new commits, incorporates them and **pushes the result**. If the network is down, local commits stay in the checkout while GitFS retries.
 
-To check what reached GitHub, close any files open for writing and run [`gitfs sync --wait memory`](mounts.md#checking-and-requesting-sync). It skips the five-second delay and waits for a fresh sync.
+To [check what reached GitHub](mounts.md#checking-and-requesting-sync), open the branch on GitHub and look for the edit in `memory.md` at the repository root.
 
 ## Snapshots
 
@@ -46,13 +46,15 @@ The date and time use the mounting machine’s time zone. In this example the co
 
 GitFS checks the remote every 30 seconds while the mount is active and every 30 minutes when idle. You can [change these intervals](arguments.md#synchronization-and-identity).
 
-GitFS can fetch while your editor has a file open for writing. It waits for all writers to close and pending edits to settle before updating the checkout. That’s why `gitfs status` can show an incoming commit before the files change in `current/`.
+GitFS can fetch while your editor has a file open for writing. It waits for all writers to close and pending edits to settle before updating the checkout. Until then, `current/` can still show the older version.
 
 If only the remote changed, GitFS advances the local branch to match. If both sides changed, GitFS merges their work. It never force-pushes.
 
 ### Conflicting edits
 
-When Git cannot merge two edits to a file, **GitFS keeps the entire local version of that file**. A local deletion wins too. The warning lists both commit IDs. Both parent snapshots stay available in `history/` so you can recover the other version.
+In the development build, when two writers change the same passage in an existing text file, **the mount doing the merge keeps its local edit for that passage**. GitFS also incorporates changes Git can merge independently elsewhere in the file. The merge commit retains both parents. See [the two-writer example](synchronization.md#two-writers) for the notification and recovery steps.
+
+GitFS keeps the local version for unresolved binary, symlink, file type and delete/edit conflicts, and for conflicting additions without a common file. A local deletion still wins. The text fallback also skips Git LFS pointers and paths with a non-text merge driver. Versions through 3.1.0 keep the whole local file for unresolved text conflicts too.
 
 ### Unmounting
 
@@ -60,7 +62,7 @@ GitFS attempts a final sync on shutdown. If it fails, GitFS retains the checkout
 
 ## Request handling
 
-Linux sends requests through [FUSE 3](../src/fuse.rs). On macOS, the CLI invokes `mount -F -t gitfs` with a private session directory. The [FSKit extension](../macos/Extension/FileSystem.swift) reads the one-time connection details and sends file operations to the [Rust process](../src/fskit.rs) over loopback. Git credentials and the checkout stay with the CLI.
+Linux sends requests through [FUSE 3](../src/fuse.rs). On macOS, the helper bundled with GitFS.app creates a private session directory. The [FSKit extension](../macos/Extension/FileSystem.swift) reads the one-time connection details and sends file operations to the [Rust process](../src/fskit.rs) over loopback. Git credentials and the checkout stay with that process.
 
 On both platforms, the [filesystem](../src/fs.rs) routes paths to the local checkout or the [snapshot reader](../src/history.rs). It hides Git metadata, applies ignore rules and represents each empty directory with a hidden `.keep` file.
 

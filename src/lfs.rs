@@ -10,7 +10,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use crate::{config::Config, diagnostic::Issue};
+use crate::{config::Config, diagnostic::Issue, failover, repository::Endpoint};
 
 #[derive(Clone)]
 pub struct Options {
@@ -119,7 +119,7 @@ fn digest(mut input: &File, mut output: impl Write) -> io::Result<Pointer> {
     Ok(Pointer { oid, size })
 }
 
-fn client(root: &Path, cfg: &Config) -> Command {
+fn client(root: &Path, endpoint: &Endpoint, branch: &str) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(root)
         .env_remove("GIT_DIR")
@@ -132,12 +132,22 @@ fn client(root: &Path, cfg: &Config) -> Command {
             "lfs.storage=lfs",
             "-c",
             "lfs.allowincompletepush=false",
-            "lfs",
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if let Some(key) = &cfg.credentials.ssh_key {
+    if let Some(url) = endpoint.alternate {
+        // Smudge has no remote argument. Its branch setting takes precedence
+        // over remote.lfsdefault. Scope both to this invocation.
+        cmd.arg("-c")
+            .arg(format!("remote.gitfs-fallback.url={url}"))
+            .args(["-c", "remote.lfsdefault=gitfs-fallback"])
+            .args(["-c", "lfs.remote.autodetect=false"])
+            .arg("-c")
+            .arg(format!("branch.{branch}.remote=gitfs-fallback"));
+    }
+    cmd.arg("lfs");
+    if let Some(key) = &endpoint.credentials.ssh_key {
         cmd.env("GITFS_LFS_KEY", key).env(
             "GIT_SSH_COMMAND",
             r#"ssh -o BatchMode=yes -o IdentitiesOnly=yes -i "$GITFS_LFS_KEY""#,
@@ -155,10 +165,10 @@ fn transfer(cmd: &mut Command, input: Option<&str>) -> Result<()> {
     } else {
         "Git LFS upload"
     };
-    let mut child = cmd
-        .stderr(Stdio::piped())
-        .spawn()
-        .context(Issue(action, "check that git and git-lfs are installed"))?;
+    let mut child = cmd.stderr(Stdio::piped()).spawn().context(Issue::Failure(
+        action,
+        "check that git and git-lfs are installed",
+    ))?;
     let wrote = if let Some(data) = input {
         child.stdin.take().unwrap().write_all(data.as_bytes())
     } else {
@@ -172,10 +182,19 @@ fn transfer(cmd: &mut Command, input: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-pub fn push(repo: &Repository, cfg: &Config) -> Result<()> {
+pub fn push(repo: &Repository, cfg: &Config, endpoint: &Endpoint) -> Result<()> {
     if cfg.lfs.enabled && cfg.lfs.auto_push && repo.path().join("lfs/objects").is_dir() {
-        let mut cmd = client(repo.workdir().context("missing checkout")?, cfg);
-        transfer(cmd.args(["push", "origin", "HEAD"]), None)?;
+        let mut cmd = client(
+            repo.workdir().context("missing checkout")?,
+            endpoint,
+            &cfg.branch,
+        );
+        let remote = if endpoint.alternate.is_some() {
+            "gitfs-fallback"
+        } else {
+            "origin"
+        };
+        transfer(cmd.args(["push", remote, "HEAD"]), None)?;
     }
     Ok(())
 }
@@ -192,8 +211,21 @@ impl std::error::Error for Missing {}
 
 impl Missing {
     pub fn fetch(&self, root: &Path, cfg: &Config) -> Result<()> {
-        let mut cmd = client(root, cfg);
-        transfer(cmd.arg("smudge"), Some(&self.0.encode()))?;
+        let pointer = self.0.encode();
+        let download = |endpoint: &Endpoint| {
+            let mut cmd = client(root, endpoint, &cfg.branch);
+            transfer(cmd.arg("smudge"), Some(&pointer))
+        };
+        if let Err(err) = download(&Endpoint::new(cfg, None)) {
+            if !failover::unavailable(cfg, &err) {
+                return Err(err);
+            }
+            download(&failover::alternate(cfg)?)?;
+            log::info!(
+                "Downloaded Git LFS object via {}",
+                failover::fallback_name(cfg)
+            );
+        }
         ensure!(
             self.0.path(&root.join(".git")).is_file(),
             "Git LFS did not download {}",
@@ -249,6 +281,8 @@ struct Stamp {
 #[derive(Default)]
 pub struct Cache {
     verified: indexmap::IndexMap<String, Stamp>,
+    #[cfg(target_os = "macos")]
+    items: std::collections::HashMap<u64, u64>,
 }
 
 impl Cache {
@@ -296,22 +330,42 @@ impl Cache {
         src.rewind()?;
         let mut tmp = tempfile::NamedTempFile::new_in(repo.path())?;
         io::copy(&mut src, &mut tmp)?;
-        replace(tmp, path)
+        self.replace(tmp, path)
     }
-}
 
-fn replace(tmp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
-    tmp.as_file()
-        .set_permissions(path.symlink_metadata()?.permissions())?;
-    tmp.as_file().sync_all()?;
-    tmp.persist(path)?;
-    Ok(())
+    // The local pointer and hydrated payload are two representations of
+    // one FSKit item. A peer checkout does not go through this substitution.
+    #[cfg(target_os = "macos")]
+    pub fn item_inode(&self, inode: u64) -> u64 {
+        self.items.get(&inode).copied().unwrap_or(inode)
+    }
+
+    fn replace(&mut self, tmp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
+        let old = path.symlink_metadata()?;
+        tmp.as_file().set_permissions(old.permissions())?;
+        tmp.as_file().sync_all()?;
+        #[cfg(target_os = "macos")]
+        let new = tmp.as_file().metadata()?.ino();
+        tmp.persist(path)?;
+        #[cfg(target_os = "macos")]
+        if old.nlink() == 1 {
+            let item = self.items.remove(&old.ino()).unwrap_or(old.ino());
+            self.items.insert(new, item);
+        }
+        Ok(())
+    }
 }
 
 // Cache bytes durably before substituting the Git pointer. A failed transfer
 // leaves a recoverable local commit and the worker retries before Git push.
 // Report the replacement immediately, even if a later commit step fails.
-pub fn clean(repo: &Repository, index: &git2::Index, path: &Path, threshold: u64) -> Result<bool> {
+pub fn clean(
+    repo: &Repository,
+    index: &git2::Index,
+    path: &Path,
+    threshold: u64,
+    cache: &mut Cache,
+) -> Result<bool> {
     // Enumeration includes deleted entries. Do not follow a replacement
     // symlink through an ancestor of an old index path.
     let mut full = repo.workdir().context("missing checkout")?.to_owned();
@@ -362,7 +416,7 @@ pub fn clean(repo: &Repository, index: &git2::Index, path: &Path, threshold: u64
     tmp.persist(&dest)?;
     let mut text = tempfile::NamedTempFile::new_in(repo.path())?;
     text.write_all(pointer.encode().as_bytes())?;
-    replace(text, &full)?;
+    cache.replace(text, &full)?;
     Ok(true)
 }
 

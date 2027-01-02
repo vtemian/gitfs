@@ -1,8 +1,8 @@
 use crate::{
     control::{Reply, Server},
     diagnostic::Issue,
+    failover::{self, Fetched},
     fs::{Filesystem, errno},
-    repository,
 };
 use anyhow::{Context, Result, anyhow};
 use git2::{Oid, Repository};
@@ -56,7 +56,9 @@ pub fn request<T>(
 pub struct Progress {
     pub network: &'static str,
     pub retry: Option<Instant>,
-    pub last_push: Option<Oid>,
+    pub last_push: Option<(Oid, &'static str)>,
+    pub last_conflict: Option<Oid>,
+    pub pending_conflicts: usize,
     pub error: Option<Issue>,
 }
 
@@ -66,6 +68,8 @@ impl Default for Progress {
             network: "idle",
             retry: None,
             last_push: None,
+            last_conflict: None,
+            pending_conflicts: 0,
             error: None,
         }
     }
@@ -73,7 +77,7 @@ impl Default for Progress {
 
 pub(super) enum Event {
     Sync(Option<Reply>),
-    Fetched(Result<Oid>),
+    Fetched(Result<Fetched>),
     Stop,
 }
 
@@ -124,7 +128,7 @@ fn run(state: Shared, events: Sender<Event>, rx: Receiver<Event>) -> Result<()> 
             .name("gitfs-fetch".into())
             .spawn_scoped(scope, move || {
                 while requests.recv().is_ok() {
-                    let result = repository::fetch(&downloader, &cfg);
+                    let result = failover::fetch(&downloader, &cfg);
                     if events.send(Event::Fetched(result)).is_err() {
                         break;
                     }
@@ -144,8 +148,8 @@ fn run(state: Shared, events: Sender<Event>, rx: Receiver<Event>) -> Result<()> 
         .refname_to_id(&format!("refs/remotes/origin/{}", cfg.branch))?;
     drop(fs);
     if local != remote {
-        let tip = repository::fetch(&network, &cfg).context("final fetch")?;
-        apply(&state, &network, tip).context("final sync")?;
+        let tip = failover::fetch(&network, &cfg).context("final fetch")?;
+        apply(&state, &network, tip, None).context("final sync")?;
     }
     Ok(())
 }
@@ -176,6 +180,33 @@ impl Backoff {
             &format!("ERR {issue} (retry in {}s)", delay.as_secs()),
         );
     }
+}
+
+// A read-modify-write often closes the reader just before opening a writer.
+// Applying a fetched tip in that gap makes a stale rewrite look like a
+// deliberate revert. Give the writer one short chance to open. Bound the
+// delay from fetch completion so a busy reader cannot starve the checkout.
+fn checkout_delay(fs: &Filesystem, tip: Fetched, fetched: Instant, now: Instant) -> Duration {
+    const WINDOW: Duration = Duration::from_millis(25);
+    let remaining = WINDOW.saturating_sub(now.duration_since(fetched));
+    if remaining.is_zero() || fs.config.read_only() {
+        return Duration::ZERO;
+    }
+    let reading = fs.reading_current()
+        || fs
+            .last_reader_close
+            .is_some_and(|at| now.duration_since(at) < WINDOW);
+    if reading
+        && let Some(head) = fs.repo.head().ok().and_then(|head| head.target())
+        && head != tip.tip()
+        && !fs
+            .repo
+            .graph_descendant_of(head, tip.tip())
+            .unwrap_or(false)
+    {
+        return remaining;
+    }
+    Duration::ZERO
 }
 
 // One outstanding request at most. Only this loop starts a fetch or a push.
@@ -228,7 +259,7 @@ fn schedule(
                     Err(err) => {
                         commit_backoff.failed(
                             err,
-                            Issue(
+                            Issue::Failure(
                                 "local commit",
                                 "check disk space, permissions and unrelated staged changes",
                             ),
@@ -267,17 +298,38 @@ fn schedule(
                 pending = None;
                 backoff.retry = None;
             } else if ready && let Some(tip) = pending.take() {
-                match apply(state, network, tip) {
-                    Ok(true) => {
+                let background = waiting.is_empty().then_some(last_fetch);
+                match apply(state, network, tip, background) {
+                    Ok(Apply::Done) => {
                         backoff = Backoff::default();
-                        {
+                        let notice = {
                             let mut fs = lock(state)?;
                             fs.progress.error = None;
                             fs.progress.retry = None;
+                            (fs.progress.pending_conflicts, fs.progress.last_conflict)
+                        };
+                        // Keep background and retried merges visible until a
+                        // waiting client actually receives the success reply.
+                        if let (count @ 1.., Some(head)) = notice {
+                            let message = format!(
+                                "OK synchronized\nConflicts resolved: {count}\nLast conflicting merge: {head}"
+                            );
+                            if respond(&mut waiting, &message) {
+                                lock(state)?.progress.pending_conflicts = 0;
+                            }
+                        } else {
+                            respond(&mut waiting, "OK synchronized");
                         }
-                        respond(&mut waiting, "OK synchronized");
+                        continue;
                     }
-                    Ok(false) => pending = Some(tip),
+                    Ok(Apply::Busy) => {
+                        pending = Some(tip);
+                        continue;
+                    }
+                    Ok(Apply::Deferred(until)) => {
+                        pending = Some(tip);
+                        wait = wait.min(until.saturating_duration_since(Instant::now()));
+                    }
                     Err(err) if err.is::<crate::fs::InvalidationFailure>() => {
                         respond(
                             &mut waiting,
@@ -288,16 +340,16 @@ fn schedule(
                     Err(err) => {
                         backoff.failed(
                             err,
-                            Issue(
+                            Issue::Failure(
                                 "integration",
                                 "check the checkout for conflicts or unrelated local edits",
                             ),
                             &mut lock(state)?.progress,
                             &mut waiting,
                         );
+                        continue;
                     }
                 }
-                continue;
             } else {
                 wait = wait.min(delay);
             }
@@ -324,7 +376,7 @@ fn schedule(
                     Err(err) => {
                         backoff.failed(
                             err,
-                            Issue("fetch", "check the remote, branch and network access"),
+                            Issue::Failure("fetch", "check the remote, branch and network access"),
                             &mut lock(state)?.progress,
                             &mut waiting,
                         );
@@ -336,20 +388,67 @@ fn schedule(
     }
 }
 
-fn respond(waiting: &mut Vec<Reply>, message: &str) {
+fn respond(waiting: &mut Vec<Reply>, message: &str) -> bool {
+    let mut sent = false;
     for reply in waiting.drain(..) {
-        reply.send(message);
+        sent |= reply.send(message);
     }
+    sent
 }
 
-fn apply(state: &Shared, network: &Repository, upstream: Oid) -> Result<bool> {
+enum Apply {
+    Done,
+    Busy,
+    Deferred(Instant),
+}
+
+fn apply(
+    state: &Shared,
+    network: &Repository,
+    upstream: Fetched,
+    background: Option<Instant>,
+) -> Result<Apply> {
     let mut fs = lock(state)?;
     if fs.busy() || !fs.batch.is_empty() {
-        return Ok(false);
+        return Ok(Apply::Busy);
+    }
+    // Check under the same lock as checkout so an open cannot slip between
+    // the reader check and the update. A push alone needs no reader grace.
+    if let Some(fetched) = background {
+        let now = Instant::now();
+        let delay = checkout_delay(&fs, upstream, fetched, now);
+        if !delay.is_zero() {
+            return Ok(Apply::Deferred(now + delay));
+        }
     }
     let invalidate = fs.invalidate.clone();
     let mut paths = crate::fs::CheckoutChanges::default();
-    let result = fs.checkout(upstream, invalidate.as_ref().map(|_| &mut paths));
+    let plan = fs.prepare_checkout(upstream.tip(), &mut paths, invalidate.is_some())?;
+    // Retire cached lengths while the corresponding files are still on
+    // disk. FSKit can reenter during revoke, including to look up another
+    // copy of the old item. Only install under the lock after a clean pass.
+    #[cfg(target_os = "macos")]
+    if let Some(notify) = invalidate.as_ref()
+        && !plan.retiring.is_empty()
+    {
+        fs.checkout_lookups = Some(Default::default());
+        drop(fs);
+        let retired = notify(crate::fs::CheckoutChanges {
+            current: plan.retiring.clone(),
+            ..Default::default()
+        });
+        fs = lock(state)?;
+        let lookups = fs.checkout_lookups.take().expect("single sync worker");
+        retired?;
+        if fs.busy() || !fs.batch.is_empty() {
+            return Ok(Apply::Busy);
+        }
+        if !lookups.is_disjoint(&plan.retiring) {
+            // Yield to the scheduler so close, sync and stop can proceed.
+            return Ok(Apply::Deferred(Instant::now() + Duration::from_millis(1)));
+        }
+    }
+    let result = fs.install_checkout(plan, &mut paths, invalidate.is_some());
     if let Some(notify) = invalidate
         && !paths.is_empty()
     {
@@ -371,23 +470,166 @@ fn apply(state: &Shared, network: &Repository, upstream: Oid) -> Result<bool> {
         let head = fs.repo.head()?.peel_to_commit()?.id();
         fs.progress.network = "pushing";
         drop(fs);
-        let result = repository::push(network, &cfg);
+        let result = failover::push(network, &cfg, upstream, head);
         let mut fs = lock(state)?;
         fs.progress.network = "idle";
-        result.map_err(|err| {
+        let via = result.map_err(|err| {
             Issue::sync(
                 &err,
-                Issue("push", "check write access and branch protection"),
+                Issue::Failure("push", "check write access and branch protection"),
             )
         })?;
-        fs.progress.last_push = Some(head);
+        fs.progress.last_push = Some((head, via));
     }
-    Ok(true)
+    Ok(Apply::Done)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn fskit_rechecks_writes_before_replacing_a_cached_file() {
+        use std::path::Path;
+
+        for close in [false, true] {
+            let f = crate::tests::fixture("");
+            let remote = Repository::open(&f.fs.config.remote).unwrap();
+            crate::tests::upstream(&remote, &[("file", Some(b"longer replacement"))]);
+            let tip = Fetched::Origin(crate::repository::fetch(&f.fs.repo, &f.fs.config).unwrap());
+            let network = Repository::open(&f.fs.root).unwrap();
+            let state = Arc::new(Mutex::new(f.fs));
+            let weak = Arc::downgrade(&state);
+            let path = Path::new("/current/file");
+            let old = lock(&state).unwrap().stat(path).unwrap().st_ino;
+            lock(&state).unwrap().invalidate = Some(Arc::new(move |changes| {
+                assert!(changes.current.contains(Path::new("file")));
+                let state = weak.upgrade().unwrap();
+                let mut fs = state.try_lock().expect("unlocked during FSKit callback");
+                assert_eq!(fs.stat(path).unwrap().st_ino, old);
+                let writer = fs.open(path, libc::O_RDWR, None).unwrap();
+                if close {
+                    fs.write(writer, b"my draft", 0).unwrap();
+                    fs.release(writer).unwrap();
+                }
+                Ok(true)
+            }));
+            assert!(matches!(
+                apply(&state, &network, tip, None).unwrap(),
+                Apply::Busy
+            ));
+            let fs = lock(&state).unwrap();
+            assert_eq!(fs.busy(), !close);
+            assert_eq!(!fs.batch.is_empty(), close);
+            let expected = if close { b"my draft" } else { b"original" };
+            assert_eq!(std::fs::read(fs.root.join("file")).unwrap(), expected);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn fskit_retires_recached_items_but_unrelated_activity_does_not_block_sync() {
+        use std::path::Path;
+
+        let f = crate::tests::fixture("current_path=live");
+        let remote = Repository::open(&f.fs.config.remote).unwrap();
+        crate::tests::upstream(
+            &remote,
+            &[
+                ("file", Some(b"longer replacement")),
+                ("added", Some(b"new")),
+            ],
+        );
+        let tip = Fetched::Origin(crate::repository::fetch(&f.fs.repo, &f.fs.config).unwrap());
+        let network = Repository::open(&f.fs.root).unwrap();
+        let state = Arc::new(Mutex::new(f.fs));
+        let weak = Arc::downgrade(&state);
+        let observations = Arc::new(Mutex::new(Vec::new()));
+        let events = observations.clone();
+        lock(&state).unwrap().invalidate = Some(Arc::new(move |changes| {
+            let state = weak.upgrade().unwrap();
+            let mut sizes = events.lock().unwrap();
+            let mut fs = state.try_lock().expect("unlocked during FSKit callback");
+            sizes.push(std::fs::metadata(fs.root.join("file")).unwrap().len());
+            fs.stat(Path::new("/live/remove")).unwrap();
+            if sizes.len() <= 2 {
+                assert_eq!(changes.current.len(), 1);
+                assert!(changes.current.contains(Path::new("file")));
+                if sizes.len() == 1 {
+                    fs.stat(Path::new("/live/file")).unwrap();
+                }
+            } else {
+                assert!(changes.current.contains(Path::new("")));
+                assert!(changes.current.contains(Path::new("added")));
+                assert!(!changes.days.is_empty());
+            }
+            Ok(true)
+        }));
+        assert!(matches!(
+            apply(&state, &network, tip, None).unwrap(),
+            Apply::Deferred(_)
+        ));
+        assert!(matches!(
+            apply(&state, &network, tip, None).unwrap(),
+            Apply::Done
+        ));
+        assert_eq!(*observations.lock().unwrap(), [8, 8, 18]);
+    }
+
+    #[test]
+    fn only_a_background_checkout_waits_for_an_open_reader() {
+        let mut f = crate::tests::fixture("");
+        let remote = Repository::open(&f.fs.config.remote).unwrap();
+        let base = Fetched::Origin(f.fs.repo.head().unwrap().target().unwrap());
+        crate::tests::upstream(&remote, &[("file", Some(b"peer"))]);
+        let tip = Fetched::Origin(crate::repository::fetch(&f.fs.repo, &f.fs.config).unwrap());
+        let network = Repository::open(&f.fs.root).unwrap();
+        let reader =
+            f.fs.open("/current/file".as_ref(), libc::O_RDONLY, None)
+                .unwrap();
+        let state = Arc::new(Mutex::new(f.fs));
+        // Keep the window open even if the test thread is descheduled.
+        let fetched = Instant::now() + Duration::from_secs(60);
+        assert!(matches!(
+            apply(&state, &network, tip, Some(fetched)).unwrap(),
+            Apply::Deferred(_)
+        ));
+        assert!(matches!(
+            apply(&state, &network, tip, None).unwrap(),
+            Apply::Done
+        ));
+        let mut fs = lock(&state).unwrap();
+        let now = Instant::now();
+        assert!(checkout_delay(&fs, base, now, now).is_zero());
+        fs.release(reader).unwrap();
+    }
+
+    #[test]
+    fn background_checkout_gives_readers_a_bounded_window_to_write() {
+        let mut f = crate::tests::fixture("");
+        let fs = &mut f.fs;
+        let path = std::path::Path::new("/current/file");
+        let head = Fetched::Origin(fs.repo.head().unwrap().target().unwrap());
+        let remote = Repository::open(&fs.config.remote).unwrap();
+        crate::tests::upstream(&remote, &[("file", Some(b"peer"))]);
+        let peer = Fetched::Origin(crate::repository::fetch(&fs.repo, &fs.config).unwrap());
+        let first = Instant::now();
+        assert!(checkout_delay(fs, peer, first, first).is_zero());
+        let reader = fs.open(path, libc::O_RDONLY, None).unwrap();
+        assert!(checkout_delay(fs, head, first, first).is_zero());
+        assert!(!checkout_delay(fs, peer, first, first).is_zero());
+        let later = first + Duration::from_secs(1);
+        assert!(checkout_delay(fs, peer, first, later).is_zero());
+        fs.release(reader).unwrap();
+        let closed = fs.last_reader_close.unwrap();
+        let grace = checkout_delay(fs, peer, closed, closed);
+        assert!(!grace.is_zero());
+        let writer = fs.open(path, libc::O_RDWR, None).unwrap();
+        assert!(fs.busy());
+        fs.release(writer).unwrap();
+        assert!(checkout_delay(fs, peer, closed, closed + grace).is_zero());
+    }
 
     #[test]
     fn local_commit_requires_a_newer_poll_before_push() {
@@ -424,7 +666,9 @@ mod tests {
             }
             // Complete the pre-commit fetch. A push using this stale result
             // would advance origin/main before the next request.
-            events.send(Event::Fetched(Ok(base))).unwrap();
+            events
+                .send(Event::Fetched(Ok(Fetched::Origin(base))))
+                .unwrap();
             requests.recv_timeout(timeout).unwrap();
             assert_eq!(
                 lock(&state)

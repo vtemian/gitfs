@@ -22,6 +22,7 @@ class Page(HTMLParser):
         self.stylesheets = []
         self.meta = {}
         self.title = ""
+        self.text = []
         self.in_title = False
         self.headings = 0
         self.in_schema = False
@@ -34,6 +35,8 @@ class Page(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         data = dict(attrs)
+        if tag in ("p", "pre", "code", "div"):
+            self.text.append("\n")
         if tag == "script":
             self.in_schema = data.get("type") == "application/ld+json"
         if tag == "title":
@@ -59,6 +62,7 @@ class Page(HTMLParser):
                 self.trials[value] = [json.loads(dict(attrs)[f"data-{name}"]) for name in ("python", "rust")]
 
     def handle_data(self, data):
+        self.text.append(data)
         if self.in_schema:
             self.schema += data
         if self.in_title:
@@ -67,12 +71,29 @@ class Page(HTMLParser):
             self.timings[self.metric].append(data.strip())
 
     def handle_endtag(self, tag):
+        if tag in ("p", "pre", "code", "div"):
+            self.text.append("\n")
         if tag == "script":
             self.in_schema = False
         if tag == "title":
             self.in_title = False
         if tag == "tr":
             self.metric = None
+
+
+def check_examples(pages):
+    # Join syntax highlighting spans before checking commands and inline prose.
+    # Look for commands at shell boundaries, including inside inline code.
+    # In prose, match subcommands, flags or a repository and mount point.
+    command = re.compile(
+        r"(?:^|[;&|(])[ \t]*(?:\$ )?(?:sudo )?(?:\S*/)?gitfs[ \t]+\S+"
+        r"|(?<![\w./])gitfs[ \t]+(?:status\b|sync\b|search\b|-\S+|\S+[ \t]+\S+)",
+        re.MULTILINE,
+    )
+    for path, page in pages.items():
+        if path.startswith(("/docs/", "/guides/", "/templates/memory-md/")):
+            if match := command.search("".join(page.text)):
+                raise ValueError(f"GitFS command on {path}: {match.group()}")
 
 
 def check_search(root, pages):
@@ -203,6 +224,7 @@ with TemporaryDirectory() as output:
     if "/" not in pages or "/docs/" not in pages:
         raise ValueError("Missing home page or documentation")
     check_search(root, pages)
+    check_examples(pages)
     template = "/templates/memory-md/"
     for path in (template, "/guides/codex-memory/", "/guides/claude-code-memory/"):
         if path not in pages["/guides/"].anchors or path not in pages["/docs/agent-memory/"].anchors:
@@ -220,7 +242,8 @@ with TemporaryDirectory() as output:
     for chapter, fragments in {
         "": "chapters",
         "usage/": "sharing-notes",
-        "arguments/": "fuse-and-logging",
+        "arguments/": "fuse-and-logging agent-search",
+        "mounts/": "linux-mount local-example checking-and-requesting-sync shutdown-and-recovery",
         "how-it-works/": "checkout-and-cache-invalidation",
         "examples/": "wordpress linux-kernel git-lfs search-a-shared-notebook",
         "filesystem/": "working-files snapshots restore-a-deleted-file permissions-and-limits",
@@ -240,6 +263,21 @@ with TemporaryDirectory() as output:
     archives = re.findall(r"\((https://github.com/vtemian/gitfs/releases/download/[^)]+\.tar\.gz)\)", readme)
     if not archives or not set(archives).issubset(guide.links):
         raise ValueError("Installation guide is missing release downloads from the README")
+    # macOS installers ship separately from the Linux release in Cargo.toml.
+    installer = re.compile(
+        r"https://github\.com/vtemian/gitfs/releases/download/macos-v(?P<version>\d+\.\d+\.\d+)/"
+        r"GitFS-(?P=version)-macos-arm64\.pkg"
+    )
+    package = next((url for url in guide.anchors if installer.fullmatch(url)), None)
+    if not package or f"({package})" not in readme or package + ".sha256" not in guide.anchors:
+        raise ValueError("Missing or inconsistent macOS installer and checksum links")
+    brew = "brew install --cask vtemian/tap/gitfs"
+    if brew not in readme or brew not in "".join(guide.text):
+        raise ValueError("Missing Homebrew install command in the README or installation guide")
+    for path in ("/", "/docs/"):
+        page = pages[path]
+        if brew not in "".join(page.text) or not {package, "/docs/usage/#macos"}.issubset(page.anchors):
+            raise ValueError(f"Missing macOS guide, cask or installer on {path}")
     results = "/docs/benchmarks/"
     if results not in pages or results not in pages["/"].links:
         raise ValueError("Missing benchmark report or home page link")

@@ -10,17 +10,15 @@ Save the clue in a file the agent reads at the start of each session. GitFS keep
 
 ## Mount a private repository
 
-For this walkthrough, use Linux with [GitFS installed](usage.md#installation) and a private GitHub repository you can push to over SSH. Start with a README on the `main` branch. Use a separate test directory and replace `OWNER/agent` with your repository.
+For this walkthrough, use Linux with [GitFS installed](usage.md#installation) and a private GitHub repository you can push to over SSH. Start with a README on the `main` branch. In a separate test directory, replace `OWNER/agent` with your repository. Mount as your own user so GitFS has access to your SSH credentials. Leave out `sudo` and `allow_other` to keep the notes private.
 
 ```sh
 mkdir memory
-gitfs git@github.com:OWNER/agent.git memory \
-  -o foreground=true,allow_root=false
+mount -t fuse.gitfs -o allow_root=false git@github.com:OWNER/agent.git memory
+ls memory/
 ```
 
-For a different key, see [SSH options](arguments.md#synchronization-and-identity). You can also [use a local Git remote](mounts.md#local-example) and substitute its mount path for `memory` below.
-
-Leave this terminal open. In a second terminal in the same directory, run `ls memory/`. You should see `current/` and `history/`.
+Look for `current/` and `history/`. For a different key, see [SSH options](arguments.md#synchronization-and-identity). You can also [use a local Git remote](mounts.md#local-example) and substitute its mount path for `memory` below.
 
 ## Give the next session a useful clue
 
@@ -38,14 +36,13 @@ Reproduce the checkout timeout with a gift card before changing retries.
 
 Change “gift card” to another example of your choice. Keep that detail out of the next prompt. That gives you a way to check whether the next session actually consulted the file.
 
-Close the editor and run these commands from the directory containing `memory/`.
+Close the editor and read back the local file from the directory containing `memory/`.
 
 ```sh
 cat memory/current/memory.md
-gitfs sync --wait memory
 ```
 
-Wait for `synchronized`. Open the repository on GitHub and check `memory.md` on `main`. GitFS maps `current/` to the branch root, so the file appears at the top level.
+GitFS groups nearby edits before pushing. Open `memory.md` on GitHub’s `main` branch and look for the detail you chose. GitFS maps `current/` to the branch root, so the file appears at the top level. If the change is missing, [check the push](synchronization.md#check-a-push) before continuing.
 
 ## Try it in a fresh session
 
@@ -63,7 +60,7 @@ Look for your chosen payment method and the exact sentence from the file. Check 
 
 ## Recover a decision you want back
 
-Once you have made a second edit and synced it, list the saved versions.
+Make a second edit, close the file and verify the change on GitHub. Then list the saved versions.
 
 ```sh
 find memory/history -name memory.md -print
@@ -80,7 +77,8 @@ If you want the entire old note back, copy it over the current file. To preserve
 
 ```sh
 cp "$old" memory/current/memory.md
-gitfs sync --wait memory
 ```
 
-Check GitHub again. The restoration appears as a new commit, and the previous versions remain in the history. When you finish, close the files, leave the mounted directory and press Ctrl-C in the terminal running GitFS.
+Keep the mount open while GitFS commits and pushes. Refresh the branch on GitHub until you see a new commit with the restored text. If the old text persists, [check the push](synchronization.md#check-a-push). The previous versions remain in the history.
+
+Once you’ve confirmed the restoration, close the files, leave the mounted directory and run `umount memory`.

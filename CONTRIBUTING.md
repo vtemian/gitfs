@@ -1,8 +1,8 @@
 # Contributing to GitFS
 
-Use current stable Rust, rustfmt, Clippy, Git and the [platform dependencies](docs/usage.md#installation). Work on a branch and keep Cargo.lock in sync with Cargo.toml.
+Work on a branch. For site or documentation changes, run the [website checks](site/README.md) from the repository root. A pull request limited to the site, documentation or published benchmark data skips the Linux and macOS builds.
 
-Run these checks before opening a pull request.
+For code changes, use current stable Rust, rustfmt, Clippy, Git and the [platform dependencies](docs/usage.md#installation). Keep Cargo.lock in sync with Cargo.toml. Run these checks before opening a pull request.
 
 ```sh
 make format

@@ -30,9 +30,18 @@ test('mount animations and programmatic edits do not count as demo input', () =>
   assert.ok(!controls.has('#editor'));
 });
 
+test('only trusted clicks on the macOS links signal installation intent', () => {
+  const { events, controls } = fixture('/');
+  const link = controls.get('.mac-install a');
+  assert.equal(link.type, 'click');
+  link.handler({ isTrusted: false });
+  link.handler({ isTrusted: true, target: { href: 'https://example.org/GitFS.pkg' } });
+  assert.deepEqual(events, [['home_install']]);
+});
+
 test('each setup action emits only its fixed name, including edited downloads', () => {
   for (const [path, names] of [
-    ['/', ['open_memory_guide', 'home_install', 'demo_history']],
+    ['/', ['open_memory_guide', 'home_install', 'home_install', 'demo_history']],
     ['/docs/agent-memory/', ['guide_install', 'guide_template']],
     ['/templates/memory-md/', ['template_download']],
     ['/blog/', []],

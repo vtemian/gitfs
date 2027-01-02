@@ -13,38 +13,50 @@ On Ubuntu 22.04, 24.04 or 26.04 for x86-64, use the [GitFS PPA](https://launchpa
 sudo add-apt-repository ppa:vladtemian/gitfs
 sudo apt-get update
 sudo apt-get install gitfs
-gitfs --version
 ```
 
 If `add-apt-repository` is missing, install `software-properties-common` first. For ARM64, download the [Ubuntu packages](https://github.com/vtemian/gitfs-builder/releases/latest).
 
 ### macOS
 
-On Apple silicon with macOS 26 or later, install GitFS.app and the `gitfs` command with Homebrew. GitFS uses [Apple FSKit](https://developer.apple.com/documentation/fskit) and runs in user space.
+On **Apple silicon with macOS 26 or later**, install with Homebrew or [download GitFS 3.0.0 (.pkg)](https://github.com/vtemian/gitfs/releases/download/macos-v3.0.0/GitFS-3.0.0-macos-arm64.pkg).
+
+#### Homebrew
 
 ```sh
 brew install --cask vtemian/tap/gitfs
-open -a GitFS
-gitfs --version
 ```
 
-Enable **GitFS** in **System Settings → General → Login Items & Extensions → File System Extensions**. Try the [local example](mounts.md#local-example) or [mount your GitHub repository](#agent-memory). To unmount, close open files and run `umount` with your mount point. Use `umount "$work/mount"` for the local example or `umount memory` for the GitHub guide.
+Enter your Mac administrator password when prompted. Homebrew installs `/Applications/GitFS.app` and adds `gitfs` to your path.
 
-**Receiving changes from another clone.** Keep the default `current/` layout. GitFS uses FSKit cache notifications on macOS 27 or later when built with Swift 6.4 or later. If an app still shows an old version after `gitfs sync --wait memory`, close and reopen the affected file or directory.
+Already installed 3.0.0 with the old ZIP cask? Unmount your GitFS volumes, then run `brew update` and `brew reinstall --cask vtemian/tap/gitfs`. The version stays at 3.0.0.
 
-On macOS 27.0.1 with `current_path=/`, looking up a missing top-level name can keep it inaccessible after a peer adds it. Remount to clear that lookup. GitFS also blocks creation of the volume’s `.fseventsd` directory and its `fseventsd-uuid` file to keep the system event log out of Git.
+#### Install without Homebrew
 
-#### Install from the ZIP
-
-Download the [signed and notarized ZIP](https://github.com/vtemian/gitfs/releases/download/macos-v2.5.0/GitFS-2.5.0-macos-arm64.zip) and its [SHA-256 checksum](https://github.com/vtemian/gitfs/releases/download/macos-v2.5.0/GitFS-2.5.0-macos-arm64.zip.sha256). In the download directory, run `shasum -a 256 -c GitFS-2.5.0-macos-arm64.zip.sha256`. After the check passes, unzip the archive and move GitFS.app to Applications.
+Save the [SHA-256 checksum](https://github.com/vtemian/gitfs/releases/download/macos-v3.0.0/GitFS-3.0.0-macos-arm64.pkg.sha256) alongside the signed and notarized package. Run this in the download directory to open Installer if the checksum matches.
 
 ```sh
-open /Applications/GitFS.app
-export PATH="/Applications/GitFS.app/Contents/Helpers:$PATH"
-gitfs --version
+shasum -a 256 -c GitFS-3.0.0-macos-arm64.pkg.sha256 &&
+  open -W ./GitFS-3.0.0-macos-arm64.pkg
 ```
 
-Enable the extension as described above. To use `gitfs` in new terminals, add the `export` line to your shell profile.
+Follow the installer prompts. Add the bundled helper to your path in this terminal and put the same line in your shell profile (for example, `~/.zshrc`) for future sessions.
+
+```sh
+export PATH="/Applications/GitFS.app/Contents/Helpers:$PATH"
+```
+
+#### Before the first mount
+
+Enable **GitFS** in **System Settings → General → Login Items & Extensions → File System Extensions**. To check the extension and see the mount command, run `open /Applications/GitFS.app`.
+
+The macOS helper starts a private [FSKit](https://developer.apple.com/documentation/fskit) session. For a [local test](mounts.md#local-example), follow the setup through `mkdir "$work/mount"`, then use the [macOS mount example](https://github.com/vtemian/homebrew-tap#gitfs). The `mount -t fuse.gitfs` commands in this guide are for Linux.
+
+Once mounted, the same file operations work on both platforms. To unmount, close open files and leave the directory. Use `umount "$work/mount"` for the local example or `umount memory` for [your GitHub repository](#agent-memory).
+
+**Receiving changes from another clone.** Keep the default `current/` layout. GitFS uses FSKit cache notifications on macOS 27 or later when built with Swift 6.4 or later. If an app still shows an old version after the mount has picked up a change, close and reopen the affected file or directory.
+
+On macOS 27.0.1 with `current_path=/`, looking up a missing top-level name can keep it inaccessible after a peer adds it. Remount to clear that lookup. GitFS also blocks creation of the volume’s `.fseventsd` directory and its `fseventsd-uuid` file to keep the system event log out of Git.
 
 #### Build the macOS app from source
 
@@ -57,24 +69,22 @@ app="$PWD/target/macos/Build/Products/Release/GitFS.app"
 open "$app"
 ```
 
-In **System Settings → General → Login Items & Extensions → File System Extensions**, enable **GitFS**. Keep the app in place and use its CLI in the same terminal.
+Enable the extension as described above and keep the app in place. In the same terminal, add its helper to your path.
 
 ```sh
 export PATH="$app/Contents/Helpers:$PATH"
-gitfs --version
 ```
 
 **Testing without a signing team.** Run `make test-protocol` from the checkout. It exercises the Swift volume and Rust sync engine against a local Git repository without mounting a directory in macOS.
 
 ### Linux
 
-Install FUSE 3 and OpenSSL 3. Download GitFS 3.0.0 for [x86-64](https://github.com/vtemian/gitfs/releases/download/v3.0.0/gitfs-3.0.0-x86_64-unknown-linux-gnu.tar.gz) or [ARM64](https://github.com/vtemian/gitfs/releases/download/v3.0.0/gitfs-3.0.0-aarch64-unknown-linux-gnu.tar.gz).
+Install FUSE 3 and OpenSSL 3. Download GitFS 3.1.0 for [x86-64](https://github.com/vtemian/gitfs/releases/download/v3.1.0/gitfs-3.1.0-x86_64-unknown-linux-gnu.tar.gz) or [ARM64](https://github.com/vtemian/gitfs/releases/download/v3.1.0/gitfs-3.1.0-aarch64-unknown-linux-gnu.tar.gz).
 
-Verify the archive against [SHA256SUMS](https://github.com/vtemian/gitfs/releases/download/v3.0.0/SHA256SUMS), extract it and run these commands from the extracted folder.
+Verify the archive against [SHA256SUMS](https://github.com/vtemian/gitfs/releases/download/v3.1.0/SHA256SUMS), extract it and install the executable from the extracted folder.
 
 ```sh
 sudo install -m 755 gitfs /usr/local/bin/
-gitfs --version
 ```
 
 ### Build from source
@@ -84,11 +94,12 @@ For the FSKit build, follow the [macOS instructions](#macos). On Linux, use Rust
 - **Ubuntu or Debian** — `sudo apt-get install build-essential pkg-config libssl-dev fuse3 git`
 
 ```sh
-git clone --branch v3.0.0 https://github.com/vtemian/gitfs.git
+git clone --branch v3.1.0 https://github.com/vtemian/gitfs.git
 cd gitfs
 cargo install --locked --path .
-gitfs --version
 ```
+
+Make sure Cargo’s bin directory is on your `PATH` for [user mounts](mounts.md#local-example). For a [system mount](mounts.md#linux-mount), install the executable on the system path too.
 
 ## Agent memory
 
@@ -99,8 +110,8 @@ Follow [Keep a coding agent’s memory across sessions](agent-memory.md) to moun
 - `memory/current/` contains the files on your branch. Edit them with any editor.
 - `memory/history/` contains a read-only copy of each commit, grouped by date. You can [compare two versions](_index.md#browse-snapshots) or copy an old file back into `current/`.
 
-For a foreground mount, leave the mounted directory and press Ctrl-C in the terminal running GitFS. To try GitFS without GitHub credentials, use the [local example](mounts.md#local-example).
+Close open files and run `umount memory` from the directory above the mount. To try GitFS without GitHub credentials, use the [local example](mounts.md#local-example).
 
 ## Sharing notes
 
-To pick up a note from a different checkout, [sync the writer](synchronization.md#check-a-push) before syncing the reader. Try the [shared notebook](examples.md#search-a-shared-notebook) or watch the [recorded sessions](recordings.md).
+To share a note, close it and [verify the push](synchronization.md#check-a-push). The other mount picks up the change on a later fetch. Reopen the note there and check the new text. Try the [shared notebook](examples.md#search-a-shared-notebook) or watch the [recorded sessions](recordings.md).

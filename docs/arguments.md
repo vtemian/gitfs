@@ -3,12 +3,14 @@ title: Mount options
 description: Configure the branch, checkout, sync interval, authentication, permissions and logging for a GitFS mount.
 ---
 
-Pass options with `-o`. For example, mount only the latest commit of a public GitHub repository and keep it read-only.
+On Linux, pass options to `mount` with `-o`. This example mounts only the latest commit of a public repository. The `allow_other` option lets other local users read the files.
 
 ```sh
 mkdir demo
-gitfs https://github.com/vtemian/gitfs.git demo \
-  -o ro,depth=1,allow_root=false
+sudo mount -t fuse.gitfs -o ro,allow_other,depth=1 \
+  https://github.com/vtemian/gitfs.git demo
+ls demo/current
+sudo umount demo
 ```
 
 Separate options with commas or repeat `-o`. Later values override earlier ones. Values can contain equals signs. Use `true` or `false` for booleans. GitFS rejects unknown options and invalid values.
@@ -57,6 +59,7 @@ See [Git LFS setup and recovery](mounts.md#git-lfs). Install the Git LFS client 
 | `fetch_timeout` | 30 | Active polling interval in seconds, including while a writer is open |
 | `min_idle_times` | 10 | Number of quiet periods without filesystem requests or open writers before idle polling |
 | `idle_fetch_timeout` | 1800 | Idle polling interval in seconds |
+| `fallback_url` | Unset | [Alternate HTTPS or SSH URL](synchronization.md#use-a-fallback-url) for the same repository when a sync connection fails. Requires GitFS 3.1.0 or later. The macOS 3.0.0 package lacks this option |
 | `username` | URL user | Username for HTTP authentication with a password |
 | `password` | Empty | HTTP password or token. Prefer a Git credential helper to keep secrets out of process arguments |
 | `ssh_user` | URL user or git | SSH login |
@@ -72,12 +75,30 @@ On Linux, [`mount -t fuse.gitfs`](mounts.md#linux-mount) also accepts `exec`, `n
 | --- | --- | --- |
 | `user`, `group` | Effective user and group | Names used for the ownership displayed by GitFS. Process privileges stay unchanged |
 | `foreground` | false | Keep the mount in this terminal |
+| `progress` | auto | Show startup phases on stderr while the repository is cloned and mounted. `auto` enables them when stderr is a terminal. Use `true` or `false` to override |
 | `allow_root` | true | Linux only. Allow the mounting user and root |
 | `allow_other` | false | Linux only. Allow other users subject to kernel permissions. Takes precedence over allow_root |
 | `debug` | false | Enable debug logging. On Linux, also enable FUSE diagnostics and run in the foreground |
 | `log` | syslog | System log, a daily rotated file, or `-` for stdout in foreground mode |
 | `log_level` | warning | error, warning, info or debug |
 | `sentry_dsn` | `SENTRY_DSN` | Send fixed error categories and the GitFS version asynchronously. Detailed messages stay local. An empty value disables reporting |
+
+### Startup progress
+
+Since GitFS 3.1.0, when you start a mount from a terminal, GitFS shows the current startup phase on stderr:
+
+```text
+gitfs: Fetching objects 45% (5380/11956), 12.4 MiB
+gitfs: Resolving deltas 100% (7741/7741)
+gitfs: Checking out files 100% (1893/1893)
+gitfs: Indexing history
+gitfs: Starting the filesystem
+gitfs: Mounted at /mnt/data
+```
+
+Counts appear when fetching objects, resolving deltas or checking out files reports a total. Other phases show only their name. A local path cloned without a transfer and a reused `repo_path` report phases without counts. `Mounted at` is printed only after the mount accepts requests. If startup fails, the error follows the last phase.
+
+Progress lines contain fixed phase names, counters and the mount point. They never include the remote URL, credentials or messages from the server. Mounts started from scripts, `/etc/fstab` or a service stay quiet because stderr isn't a terminal. Set `-o progress=false` to silence an interactive mount, or `-o progress=true` to write progress to a pipe or file. There, rapid updates are combined into at most one line per second, plus the final count of each phase.
 
 ### FUSE and logging
 
@@ -95,7 +116,7 @@ On Linux, set `-o metadata_timeout=0` to disable kernel caching. This setting is
 
 Linux accepts fractional seconds, up to 30 seconds for `ro` mounts and one second for writable mounts. Edit files through `current/`. Changes in the private checkout bypass cache invalidation.
 
-On Linux, checkout invalidates changed paths, their parents and affected history dates before `gitfs sync --wait` succeeds. Writable mounts skip attribute caching for files with multiple hard links. A local commit also invalidates the affected history date.
+On Linux, GitFS invalidates changed paths, their parents and affected history dates as part of checkout. Writable mounts skip attribute caching for files with multiple hard links. A local commit also invalidates the affected history date.
 
 On read-only mounts, [entry expiry](../benchmarks/memory/entries.md) requires FUSE protocol 7.38 or newer and libfuse notification support. Linux can cache existing names and, on little-endian systems, [file pages across opens](../benchmarks/memory/pages.md). Missing names stay uncached. A failed name expiry delays sync until the timeout.
 
@@ -105,49 +126,28 @@ If a read returns `ESTALE`, reopen the file. A failed inode notification disable
 
 ## Agent search
 
-GitFS 3.0.0 supports indexed search on writable mounts. On Linux, [GitFS 2.5.0](https://github.com/vtemian/gitfs/blob/v2.5.0/docs/arguments.md#agent-search) requires a read-only mount for indexing. See [what happens to a search after a write](https://gitfs.md/blog/search-agent-memory-after-a-write/).
-
-On Linux and macOS, set `search_index` to one directory relative to `current/`. Use `.` for the root of the working tree. This example gives an agent a writable mount and indexes text files directly under `memory/archive` in a local repository. Add `ro` for a read-only mount.
+To find a phrase in a folder of Markdown notes, use `grep`. For example, suppose the `main` branch of a local repository has notes in `memory/archive/`.
 
 ```sh
 mkdir notes
-gitfs /srv/memory.git notes \
-  -o allow_root=false,search_index=memory/archive
-gitfs search notes/current/memory/archive "escalate to payments"
+mount -t fuse.gitfs -o ro,allow_root=false /srv/memory.git notes
+grep -Fl -e 'escalate to payments' notes/current/memory/archive/*.md
+umount notes
 ```
 
-The result is a sorted JSON array of matching filenames, or `[]`. Matches are literal and case-sensitive. Read the files through the mount. A write or checkout can change a file between search and read.
+`-F` treats the phrase literally and `-l` prints each matching path once. The search is case-sensitive. Try the [shared notebook](examples.md#search-a-shared-notebook) to create and search your own notes.
 
-Write through `current/`. The next query sees writes that have reached GitFS, even while the file is open and before GitFS commits or pushes. For a note that should appear all at once, write a temporary file outside the indexed directory on the same mount and rename it into place.
+### Optional index
 
-Use `--` before a query beginning with a dash. For repeated searches send one UTF-8 query per line. The client flushes each answer and stops on an invalid query. Close the client before unmounting or replacing the indexed directory.
+`grep` reads the files directly. The optional GitFS index serves applications that use a separate query interface. There is no POSIX file operation for querying it.
 
-```sh
-printf '%s\n' 'escalate to payments' 'close after retry' |
-  gitfs search --stdin notes/current/memory/archive
-```
+In [GitFS 2.5.0](https://github.com/vtemian/gitfs/blob/v2.5.0/docs/arguments.md#agent-search) the index requires a read-only Linux mount. GitFS 3.0.0 also supports writable mounts and macOS. Set `search_index=memory/archive` at mount time to index files directly in that directory. The path is relative to `current/`. Use `.` for the working tree root.
 
-On macOS, run `gitfs search` as the user who mounted the repository. The CLI uses that user's private socket, just like `gitfs status` and `gitfs sync`. The mounting user must also own the mounted files. Only a mount started by root is exempt from this ownership check.
+An indexed query returns a sorted JSON array of matching filenames, or `[]`. Matches are literal and case-sensitive. A write or checkout can change a file between search and read. The next query sees writes that have reached GitFS, even while the file is open and before GitFS commits or pushes. To publish a complete note locally, write a temporary file outside the indexed directory on the same mount and rename it into place. See [what happens to a search after a write](https://gitfs.md/blog/search-agent-memory-after-a-write/).
 
-On Linux, `gitfs search` and `gitfs search --stdin` detect the transport automatically. Writable mounts with `search_index` default to `ioctl` to [avoid repeated kernel requests on writes](https://gitfs.md/blog/fuse-security-capability/). If a large answer changes between pages, retry the query. Read-only mounts use `xattr`.
+On Linux, writable indexed mounts default to `ioctl` to [avoid repeated kernel requests on writes](https://gitfs.md/blog/fuse-security-capability/). If a large answer changes between pages, retry the query. Read-only mounts use `xattr`. For older clients or a sandbox that blocks directory ioctls, set `search_transport=xattr` on a writable mount. This makes the JSON available through a directory extended attribute, even through a bind mount.
 
-For Python `os.getxattr`, older GitFS clients or a sandbox that blocks directory ioctls, set `search_transport=xattr` when creating the writable mount. Use this alternative to the mount command above.
-
-```sh
-gitfs /srv/memory.git notes \
-  -o allow_root=false,search_index=memory/archive,search_transport=xattr
-```
-
-With `xattr`, a process can read the same JSON through a directory extended attribute, even through a bind mount.
-
-```python
-import json
-import os
-
-query = "escalate to payments"
-names = json.loads(os.getxattr("notes/current/memory/archive", "user.gitfs.search." + query))
-```
-
+- **macOS access** uses the mounting user’s private socket. The mounting user must also own the mounted files unless root started the mount.
 - **Linux access** is limited to root and the UID that owns the mounted files. `allow_other` can expose ordinary files to other local users. Queries may appear in traces.
 - **Files** must be regular, owner-readable UTF-8 text with UTF-8 names. Subdirectories, symlinks, NUL-containing files, GitFS metadata and active LFS pointers are excluded.
 - **Limits** are 1–237 bytes per query, 64 KiB per answer, 4,096 directory entries including skipped items, and 8 MiB of file contents including binary data. Excess input or output fails the query.

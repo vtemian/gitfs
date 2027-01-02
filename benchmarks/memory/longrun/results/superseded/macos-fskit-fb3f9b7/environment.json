@@ -1,0 +1,51 @@
+{
+  "label": "MacBook Pro (M1 Max), macOS 27.0.1, FSKit, GitFS 3.0.0 from the Homebrew cask",
+  "revision": "fb3f9b76cef378df2eae6546bc9682df11bf4e84",
+  "system": "Darwin",
+  "release": "27.0.0",
+  "machine": "arm64",
+  "cpus": 10,
+  "python": "3.11.0",
+  "git": "git version 2.53.0",
+  "gitfs": "gitfs 3.0.0",
+  "started": "2026-12-24T17:32:36Z",
+  "load_at_start": 189.48583984375,
+  "options": {
+    "methods": [
+      "gitfs",
+      "gitfs-sync"
+    ],
+    "scenarios": [
+      "latency",
+      "overlap",
+      "overwrite",
+      "interrupted",
+      "fresh",
+      "remount",
+      "syncfail",
+      "concurrent",
+      "upkeep"
+    ],
+    "reps": 3,
+    "quiet": 1.0,
+    "fetch": 2.0,
+    "saves": 15,
+    "ops": 24,
+    "think": [
+      0.4,
+      2.0
+    ],
+    "fleets": [
+      2,
+      4
+    ],
+    "depths": [
+      40,
+      400
+    ],
+    "idle": 15.0,
+    "no_kill": true
+  },
+  "finished": "2026-12-24T18:15:40Z",
+  "load_at_finish": 164.326171875
+}

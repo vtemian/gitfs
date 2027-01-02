@@ -531,6 +531,61 @@ fn platform_filenames_and_binary_content() {
     assert_eq!(read(fs, &old.join(name)), b"\0\xff");
 }
 
+#[test]
+fn accented_directory_names_list_in_current_and_history() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    let parent = Path::new("/current/abc");
+    // Precomposed U+00ED, as most keyboards and Git hosts produce it.
+    let (accented, renamed) = ("gh\u{ed}", "another gh\u{ed} folder");
+    for dir in [parent, &parent.join(accented), &parent.join("plain")] {
+        fs.mkdir(dir, 0o755).unwrap();
+    }
+    write(
+        fs,
+        &format!("/current/abc/{accented}/file.txt"),
+        b"accented",
+    );
+    write(fs, "/current/abc/plain/file.txt", b"plain");
+    assert_eq!(fs.list(parent).unwrap(), [accented, "plain"]);
+    assert_eq!(
+        read(fs, &parent.join(accented).join("file.txt")),
+        b"accented"
+    );
+    fs.commit().unwrap();
+    assert_eq!(
+        content(&fs.repo, &format!("abc/{accented}/file.txt")),
+        b"accented"
+    );
+    let old = snapshot(fs, "/history").join("abc");
+
+    fs.rename(&parent.join(accented), &parent.join(renamed))
+        .unwrap();
+    assert_eq!(fs.list(parent).unwrap(), [renamed, "plain"]);
+    assert_errno(fs.list(&parent.join(accented)), libc::ENOENT);
+    assert_eq!(fs.list(&parent.join(renamed)).unwrap(), ["file.txt"]);
+    assert_eq!(
+        read(fs, &parent.join(renamed).join("file.txt")),
+        b"accented"
+    );
+    fs.commit().unwrap();
+    assert!(!exists(&fs.repo, &format!("abc/{accented}")));
+    let new = snapshot(fs, "/history").join("abc");
+    assert_ne!(new, old);
+    // Snapshots are exact Git trees, including mkdir's placeholders.
+    for (dir, name) in [(&old, accented), (&new, renamed)] {
+        assert_eq!(fs.list(dir).unwrap(), [".keep", name, "plain"]);
+        assert_eq!(fs.list(&dir.join(name)).unwrap(), [".keep", "file.txt"]);
+        assert_eq!(
+            fs.stat(&dir.join(name)).unwrap().st_mode & libc::S_IFMT,
+            libc::S_IFDIR
+        );
+        assert_eq!(read(fs, &dir.join(name).join("file.txt")), b"accented");
+        assert_eq!(read(fs, &dir.join("plain/file.txt")), b"plain");
+    }
+    assert_errno(fs.list(&new.join(accented)), libc::ENOENT);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn checkout_evicts_names_without_replacing_in_flight_listings() {
@@ -556,6 +611,29 @@ fn checkout_evicts_names_without_replacing_in_flight_listings() {
     assert!(Arc::ptr_eq(&again, &updated));
     fs.release(old).unwrap();
     fs.release(fresh).unwrap();
+}
+
+#[test]
+fn prepared_checkout_does_not_replace_a_new_local_commit() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    let before = fs.repo.head().unwrap().target().unwrap();
+    upstream(&f.remote, &[("file", Some(b"peer"))]);
+    let id = fetch(&fs.repo, &fs.config).unwrap();
+    let mut changed = crate::fs::CheckoutChanges::default();
+    let plan = fs.prepare_checkout(id, &mut changed, true).unwrap();
+    assert!(changed.current.contains(Path::new("file")));
+    assert!(changed.days.is_empty());
+    assert_eq!(fs.repo.head().unwrap().target(), Some(before));
+    assert_eq!(read(fs, Path::new("/current/file")), b"original");
+
+    write(fs, "/current/local", b"mine");
+    fs.commit().unwrap();
+    let newer = fs.repo.head().unwrap().target();
+    assert!(fs.install_checkout(plan, &mut changed, true).is_err());
+    assert_eq!(fs.repo.head().unwrap().target(), newer);
+    assert_eq!(read(fs, Path::new("/current/local")), b"mine");
+    assert_eq!(read(fs, Path::new("/current/file")), b"original");
 }
 
 #[test]
@@ -626,6 +704,46 @@ fn rejects_stale_push_and_preserves_both_parents() {
 }
 
 #[test]
+fn conflicting_line_keeps_independent_edits_in_the_same_note() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    let base = b"lead: none\n\n## A\nidle\n\n## B\nidle\n";
+    let local = b"lead: a\n\n## A\ndone-a\n\n## B\nidle\n";
+    let peer = b"lead: b\n\n## A\nidle\n\n## B\ndone-b\n";
+    let merged = b"lead: a\n\n## A\ndone-a\n\n## B\ndone-b\n";
+    upstream(
+        &f.remote,
+        &[
+            ("memory.md", Some(base)),
+            ("opaque", Some(base)),
+            (".gitattributes", Some(b"opaque -merge\n")),
+        ],
+    );
+    fs.integrate(fetch(&fs.repo, &fs.config).unwrap()).unwrap();
+    write(fs, "/current/memory.md", local);
+    write(fs, "/current/opaque", local);
+    fs.commit().unwrap();
+    let ours = fs.repo.head().unwrap().target().unwrap();
+    let theirs = upstream(
+        &f.remote,
+        &[("memory.md", Some(peer)), ("opaque", Some(peer))],
+    );
+    let id = fetch(&fs.repo, &fs.config).unwrap();
+    let mut changed = crate::fs::CheckoutChanges::default();
+    assert!(fs.checkout(id, Some(&mut changed)).unwrap());
+    assert_eq!(read(fs, Path::new("/current/memory.md")), merged);
+    assert_eq!(read(fs, Path::new("/current/opaque")), local);
+    assert!(changed.current.contains(Path::new("memory.md")));
+    assert!(!changed.current.contains(Path::new("opaque")));
+    push(&fs.repo, &fs.config).unwrap();
+    let head = f.remote.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.parent_ids().collect::<Vec<_>>(), [ours, theirs]);
+    assert_eq!(fs.progress.last_conflict, Some(head.id()));
+    assert_eq!(fs.progress.pending_conflicts, 2);
+    assert_eq!(content(&f.remote, "memory.md"), merged);
+}
+
+#[test]
 fn conflicting_remote_deletion_keeps_local_file() {
     let mut f = fixture("");
     write(&mut f.fs, "/current/file", b"kept");
@@ -661,8 +779,18 @@ fn worker_suspends_page_reuse_until_successful_invalidation() {
         state.lock().unwrap().invalidate = Some(Arc::new(move |paths| {
             let shared = weak.upgrade().unwrap();
             let fs = shared.lock().unwrap();
-            assert!(!fs.keep_pages);
             assert!(paths.current.contains(Path::new("file")));
+            #[cfg(target_os = "macos")]
+            if fs.checkout_lookups.is_some() {
+                // FSKit first revokes the old name before the checkout.
+                // The original descriptor must still read the old bytes.
+                assert!(fs.keep_pages);
+                let mut bytes = [0; 8];
+                assert_eq!(fs.read(id, &mut bytes, 0).unwrap(), bytes.len());
+                assert_eq!(&bytes, b"original");
+                return Ok(true);
+            }
+            assert!(!fs.keep_pages);
             let error = fs.read(id, &mut [0], 0).unwrap_err();
             assert_eq!(error.raw_os_error(), Some(libc::ESTALE));
             sent.send(()).unwrap();
@@ -1601,4 +1729,164 @@ fn writable_search_rechecks_directory_access_and_recovers_after_overflow() {
     );
     fs.truncate(&note, 5, None).unwrap();
     assert_eq!(fs.search(dir, 0, "match").unwrap(), br#"["note"]"#);
+}
+
+#[test]
+fn alternate_transfers_leave_origin_and_its_credentials_alone() {
+    for options in ["", "depth=1"] {
+        let mut f = fixture(options);
+        let fs = &mut f.fs;
+        let mut cfg = (*fs.config).clone();
+        cfg.credentials.username = "primary".into();
+        cfg.credentials.password = "private".into();
+        cfg.credentials.ssh_key = Some("/primary/key".into());
+        cfg.credentials.ssh_user = "primary-user".into();
+        let other = url::Url::from_file_path(f.remote.path()).unwrap();
+        let endpoint = repository::Endpoint::new(&cfg, Some(other.as_str()));
+        assert!(endpoint.credentials.username.is_empty());
+        assert!(endpoint.credentials.password.is_empty());
+        assert!(endpoint.credentials.ssh_key.is_none());
+        assert!(endpoint.credentials.ssh_user.is_empty());
+        let offline = "ssh://git@127.0.0.1:1/unreachable";
+        fs.repo.remote_set_url("origin", offline).unwrap();
+        let tip = upstream(&f.remote, &[("peer", Some(b"remote"))]);
+        let id = endpoint
+            .fetch(&fs.repo, &cfg, "refs/gitfs/fallback")
+            .unwrap();
+        assert_eq!(id, tip);
+        fs.integrate(id).unwrap();
+        write(fs, "/current/local", b"saved");
+        fs.commit().unwrap();
+        endpoint.push(&fs.repo, &cfg).unwrap();
+        assert_eq!(content(&f.remote, "local"), b"saved");
+        assert_eq!(fs.repo.find_remote("origin").unwrap().url(), Some(offline));
+        assert_eq!(fs.repo.remotes().unwrap().len(), 1);
+    }
+}
+
+// Exercise both Git implementations without a network service or credentials.
+// Only this disposable checkout rewrites the HTTPS URL to the local bare repo.
+fn fallback_fixture(options: &str) -> Fixture {
+    let f = fixture(&format!(
+        "fallback_url=https://backup.invalid/project.git,{options}"
+    ));
+    let local = url::Url::from_file_path(f.remote.path()).unwrap();
+    f.fs.repo
+        .config()
+        .unwrap()
+        .set_str(
+            &format!("url.{local}.insteadOf"),
+            "https://backup.invalid/project.git",
+        )
+        .unwrap();
+    f
+}
+
+const OFFLINE_SSH: &str = "ssh://git@127.0.0.1:1/unreachable";
+const TRACKING: &str = "refs/remotes/origin/main";
+
+#[test]
+fn fallback_handles_a_fetch_outage_and_final_push() {
+    for options in ["merge_timeout=60", "depth=1,merge_timeout=60"] {
+        let f = fallback_fixture(options);
+        f.fs.repo.remote_set_url("origin", OFFLINE_SSH).unwrap();
+        upstream(&f.remote, &[("peer", Some(b"remote"))]);
+        let state = Arc::new(Mutex::new(f.fs));
+        let worker = Worker::start(state.clone()).unwrap();
+        write(&mut state.lock().unwrap(), "/current/local", b"saved");
+        worker.finish().unwrap();
+        let fs = state.lock().unwrap();
+        let head = f.remote.head().unwrap().target().unwrap();
+        assert_eq!(fs.progress.last_push, Some((head, "fallback HTTPS")));
+        assert_eq!(fs.repo.refname_to_id(TRACKING).unwrap(), head);
+        assert_eq!(content(&f.remote, "local"), b"saved");
+        assert_eq!(content(&f.remote, "peer"), b"remote");
+        fs.repo
+            .remote_set_url("origin", f.remote.path().to_str().unwrap())
+            .unwrap();
+        assert_eq!(
+            failover::fetch(&fs.repo, &fs.config).unwrap(),
+            failover::Fetched::Origin(head)
+        );
+    }
+}
+
+#[test]
+fn fallback_rechecks_the_tip_after_an_interrupted_push() {
+    for already_accepted in [false, true] {
+        let mut f = fallback_fixture("merge_timeout=60");
+        let fs = &mut f.fs;
+        let base = failover::fetch(&fs.repo, &fs.config).unwrap();
+        write(fs, "/current/local", b"saved");
+        fs.commit().unwrap();
+        let head = fs.repo.head().unwrap().target().unwrap();
+        if already_accepted {
+            // Publish without updating origin/main, as if the acknowledgement was lost.
+            let url = f.remote.path().to_str().unwrap();
+            repository::Endpoint::new(&fs.config, Some(url))
+                .push(&fs.repo, &fs.config)
+                .unwrap();
+            assert_eq!(fs.repo.refname_to_id(TRACKING).unwrap(), base.tip());
+            // A second push would fail, but fetching the accepted tip still works.
+            fs.repo
+                .config()
+                .unwrap()
+                .set_str(
+                    &format!("url.{OFFLINE_SSH}.pushInsteadOf"),
+                    "https://backup.invalid/project.git",
+                )
+                .unwrap();
+        }
+        fs.repo
+            .remote_set_pushurl("origin", Some(OFFLINE_SSH))
+            .unwrap();
+        assert_eq!(
+            failover::push(&fs.repo, &fs.config, base, head).unwrap(),
+            "fallback HTTPS"
+        );
+        assert_eq!(f.remote.head().unwrap().target().unwrap(), head);
+        assert_eq!(fs.repo.refname_to_id(TRACKING).unwrap(), head);
+    }
+}
+
+#[test]
+fn fallback_never_bypasses_a_rejection_or_overwrites_a_competing_push() {
+    for offline in [false, true] {
+        let mut f = fallback_fixture("merge_timeout=60");
+        let fs = &mut f.fs;
+        let base = failover::fetch(&fs.repo, &fs.config).unwrap();
+        write(fs, "/current/local", b"saved");
+        fs.commit().unwrap();
+        let head = fs.repo.head().unwrap().target().unwrap();
+        let peer = upstream(&f.remote, &[("peer", Some(b"change"))]);
+        if offline {
+            fs.repo
+                .remote_set_pushurl("origin", Some(OFFLINE_SSH))
+                .unwrap();
+        }
+        assert!(failover::push(&fs.repo, &fs.config, base, head).is_err());
+        assert_eq!(f.remote.head().unwrap().target().unwrap(), peer);
+        // Only a connection failure warrants a new fetch.
+        assert_eq!(
+            fs.repo.refname_to_id(TRACKING).unwrap(),
+            if offline { peer } else { base.tip() }
+        );
+    }
+}
+
+#[test]
+fn fallback_cannot_rewind_the_tracking_branch() {
+    let f = fallback_fixture("merge_timeout=60");
+    let fs = &f.fs;
+    let old = fs.repo.refname_to_id(TRACKING).unwrap();
+    let newer = upstream(&f.remote, &[("peer", Some(b"new"))]);
+    assert_eq!(fetch(&fs.repo, &fs.config).unwrap(), newer);
+    f.remote
+        .reference("refs/heads/main", old, true, "stale mirror")
+        .unwrap();
+    fs.repo.remote_set_url("origin", OFFLINE_SSH).unwrap();
+    let err = failover::fetch(&fs.repo, &fs.config).unwrap_err();
+    assert!(err.to_string().contains("last known origin tip"));
+    assert_eq!(fs.repo.refname_to_id(TRACKING).unwrap(), newer);
+    assert!(fs.repo.find_reference("refs/gitfs/fallback").is_err());
 }
