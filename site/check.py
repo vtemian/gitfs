@@ -110,9 +110,13 @@ def check_search(root, pages):
     directory = (root / "llms.txt").read_text()
     if directory != (root / "llm.txt").read_text() or not directory.startswith("# GitFS\n\n> "):
         raise ValueError("Both LLM directory paths must serve the same GitFS overview")
-    links = re.findall(r"^- \[[^\n]+?\]\((https://gitfs\.md/[^)]*)\): .+", directory, re.M)
-    if sorted(links) != sorted(locations):
-        raise ValueError("The LLM directory must describe each sitemap page exactly once")
+    entries = [line for line in directory.splitlines() if f"]({domain}/" in line]
+    expected = [
+        f"- [{page.title}]({domain}{path}): {page.meta['description']}"
+        for path, page in pages.items()
+    ]
+    if sorted(entries) != sorted(expected):
+        raise ValueError("The LLM directory must match every page's URL, title and description exactly once")
     if any("/llms.txt" not in page.links for page in pages.values()):
         raise ValueError("Missing link to /llms.txt")
     feed = ElementTree.parse(root / "blog/index.xml")

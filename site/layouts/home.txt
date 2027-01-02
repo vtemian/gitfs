@@ -4,16 +4,20 @@
 
 ## Project
 
-- [GitFS]({{ site.BaseURL }}): See how two coding sessions share a project note.
+{{ template "entry" . }}
 - [Source code]({{ site.Params.repo }}): Read the Rust implementation and report issues.
 - [Releases]({{ site.Params.repo }}/releases): Download GitFS and read release notes.
 {{ range slice "guides" "docs" "blog" }}
 {{ with site.GetPage . -}}
 ## {{ if eq .Section "docs" }}Documentation{{ else }}{{ .Section | title }}{{ end }}
 
-- [{{ .LinkTitle }}]({{ .Permalink }}): {{ .Description }}
+{{ template "entry" . }}
 {{- range .RegularPages }}
-- [{{ .Title }}]({{ .Permalink }}): {{ .Description }}
+{{ template "entry" . }}
 {{- end }}
 {{ end -}}
 {{ end -}}
+{{ define "entry" -}}
+{{ $meta := partial "metadata.html" . -}}
+- [{{ $meta.title }}]({{ .Permalink }}): {{ $meta.description }}
+{{- end }}
