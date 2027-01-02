@@ -4,6 +4,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /gitfs
 COPY Cargo.toml Cargo.lock Makefile ./
 COPY src/ src/
+# The option table tests compare the built-in help with the manual.
+COPY docs/arguments.md docs/arguments.md
 COPY tests/mount.rs tests/mount.rs
 COPY tests/mount/github.rs tests/mount/github.rs
 RUN cargo test --locked --all-targets --no-run

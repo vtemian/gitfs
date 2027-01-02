@@ -53,7 +53,7 @@ DOCKER_RUN := docker run --rm --network=none --device=/dev/fuse --cap-add=SYS_AD
 
 docker-context:
 	mkdir -p target
-	COPYFILE_DISABLE=1 tar --format=ustar -cf $(DOCKER_CONTEXT_TAR) Dockerfile.test .dockerignore Makefile Cargo.toml Cargo.lock src tests/mount.rs tests/mount/github.rs
+	COPYFILE_DISABLE=1 tar --format=ustar -cf $(DOCKER_CONTEXT_TAR) Dockerfile.test .dockerignore Makefile Cargo.toml Cargo.lock src docs/arguments.md tests/mount.rs tests/mount/github.rs
 
 test-docker: docker-context
 	$(DOCKER_BUILD) < $(DOCKER_CONTEXT_TAR)
