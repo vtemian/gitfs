@@ -486,6 +486,33 @@ fn ignore_rules_and_symlink_boundaries() {
 }
 
 #[test]
+fn snapshot_copy_preserves_restricted_modes_without_spurious_commits() {
+    let mut f = fixture("");
+    let fs = &mut f.fs;
+    let path = Path::new("/current/file");
+    let before = fs.repo.head().unwrap().target();
+    for mode in [0o444, 0o644, 0o440, 0o640, 0o400, 0o600] {
+        fs.chmod(path, mode).unwrap();
+        assert_eq!(fs.stat(path).unwrap().st_mode & 0o777, mode as libc::mode_t);
+        fs.commit().unwrap();
+        assert_eq!(fs.repo.head().unwrap().target(), before);
+    }
+    for mode in [0o200, 0o602, 0o664, 0o1755, 0o2755, 0o4755] {
+        assert_errno(fs.chmod(path, mode), libc::EINVAL);
+    }
+    assert_eq!(fs.stat(path).unwrap().st_mode, libc::S_IFREG | 0o600);
+    for mode in [0o555, 0o500, 0o700] {
+        fs.chmod(path, mode).unwrap();
+        fs.commit().unwrap();
+        let old = snapshot(fs, "/history");
+        assert_eq!(
+            fs.stat(&old.join("file")).unwrap().st_mode,
+            libc::S_IFREG | 0o555
+        );
+    }
+}
+
+#[test]
 fn hard_links_modes_and_noop_batch() {
     let mut f = fixture("");
     let fs = &mut f.fs;
