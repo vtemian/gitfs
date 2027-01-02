@@ -173,6 +173,7 @@ fn notifier(
     let fallback = cfg.initial_attribute_timeout();
     let requested = cfg.attribute_timeout();
     Arc::new(move |paths| {
+        let (root, history) = (paths.rebase(&root), paths.rebase(&history));
         let mut names: Vec<_> = paths.current.into_iter().map(|p| root.join(p)).collect();
         if !paths.days.is_empty() {
             names.push(history.clone());

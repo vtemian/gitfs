@@ -1,3 +1,4 @@
+mod branches;
 mod cache;
 mod config;
 mod control;
@@ -43,7 +44,7 @@ fn run() -> Result<()> {
     let cfg = Arc::new(cfg);
     let (checkout, repo) = Checkout::clone(&cfg)?;
     startup::phase(startup::HISTORY);
-    let fs = Filesystem::new(repo, cfg.clone()).with_context(|| {
+    let fs: Filesystem = branches::open(repo, &cfg).with_context(|| {
         format!(
             "filesystem initialization failed, checkout retained at {}",
             checkout.path.display()
